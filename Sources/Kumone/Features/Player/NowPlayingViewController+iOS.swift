@@ -472,11 +472,10 @@ final class NowPlayingQueueSheetController: UINavigationController {
     init(colors: ArtworkColors) {
         let content = UIViewController()
         super.init(rootViewController: content)
-        overrideUserInterfaceStyle = .dark
         content.title = String(localized: "播放队列")
         content.navigationItem.largeTitleDisplayMode = .never
         let background = NowPlayingGradientView()
-        background.gradient.colors = [colors.primaryColor.cgColor, colors.secondaryColor.cgColor]
+        background.gradient.colors = [colors.primaryColor.withAlphaComponent(0.55).cgColor, colors.secondaryColor.withAlphaComponent(0.55).cgColor]
         background.gradient.startPoint = .zero
         background.gradient.endPoint = CGPoint(x: 1, y: 1)
         let dim = UIView()
