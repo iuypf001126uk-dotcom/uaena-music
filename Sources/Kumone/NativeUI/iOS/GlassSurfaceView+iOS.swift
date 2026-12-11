@@ -287,6 +287,7 @@ final class GlassSurfaceView: UIView {
 /// 填充 alpha 跟随全局透明度：默认 0.85 时浅色约 26%、深色约 12% 白，
 /// 底下渐变透得出来；滑杆拉实则同步变实。
 enum GlassStyle {
+    @MainActor
     static func cardFill() -> UIColor {
         let t = SettingsManager.shared.glassTransparency
         return UIColor { traits in

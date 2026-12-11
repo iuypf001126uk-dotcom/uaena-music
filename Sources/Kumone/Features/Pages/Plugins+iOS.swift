@@ -179,7 +179,7 @@ enum UaenaPluginParser {
     }
 
     /// 订阅条目内嵌 script 时直接组装插件；无 script 返回 nil（需下载）。
-    static func plugin(from entry: UaenaRemotePluginEntry, source: String) -> UaenaPlugin? {
+    fileprivate static func plugin(from entry: UaenaRemotePluginEntry, source: String) -> UaenaPlugin? {
         guard let script = entry.script?.trimmingCharacters(in: .whitespacesAndNewlines),
               !script.isEmpty else { return nil }
         return UaenaPlugin(
@@ -196,7 +196,7 @@ enum UaenaPluginParser {
     }
 
     /// 解析订阅仓库清单：数组，或 {"name","plugins":[…]}。
-    static func parseIndex(data: Data) throws -> (name: String?, entries: [UaenaRemotePluginEntry]) {
+    fileprivate static func parseIndex(data: Data) throws -> (name: String?, entries: [UaenaRemotePluginEntry]) {
         guard data.count <= maxIndexBytes else { throw UaenaPluginError.scriptTooLarge }
         let decoder = JSONDecoder()
         if let entries = try? decoder.decode([UaenaRemotePluginEntry].self, from: data) {
