@@ -64,6 +64,6 @@
 
 ## .codaplugin 平台插件审计（2026-12-11，用户提供 5 个文件）
 - bodian/kugou/netease/qishui/qq 五个插件：无 eval/atob/WebSocket/sendBeacon，index.js 域名均为各平台官方域（波点 bd-api/mlyric/bodian-oia.kuwo.cn；酷狗 *.kugou.com；网易 *.music.163.com 等；QQ *.qq.com/微信扫码域；汽水 api.qishui.com/beta-luna.douyin.com）。
-- 唯一风险：qishui 插件把含 Cookie 的完整请求头 POST 到第三方签名服务 http://103.236.75.83:8899/sign（明文 HTTP，SodaM 公开签名服务），涉及账号凭据外发。处置：宿主 hosts 白名单强制拒绝该 IP，签名请求拦截报错，凭据不外发；汽水扫码登录走我们原生实现不受影响。是否放行由用户决定，默认不放行。
+- 唯一风险：qishui 插件把含 Cookie 的完整请求头 POST 到第三方签名服务 http://103.236.75.83:8899/sign（明文 HTTP，SodaM 公开签名服务），涉及账号凭据外发。处置：0.5.2 宿主白名单曾强制拒绝该 IP；用户 2026-12-11 知情后明确决定放行，0.5.3 起精确放行（仅汽水插件 + 该 IP + 8899 端口 + http，其余插件/端口/IP 仍拦截），每次签名请求在运行日志记录去向（脱敏，不记 Cookie 原文）。
 - 插件声明来源：bodian-music-api(AGPL-3.0)、Beans-Music(MIT)、KuGouMusicApi(MIT)、qishui-api(MIT)、libresoda(AGPL-3.0)、api-enhanced(MIT)、MeloX(GPL-3.0) 等，见各 plugin.json 描述。私人使用不公开，App 内不写致谢。
 - CodaTweak（meizijiu-18/CodaTweak，1 star，无许可证，2026-12-11 更新）：给 Coda 本体注入的 Safari 风格底栏 dylib（hook CodaCore.PlayerService，只认 CodaIOS 可执行名）。二进制不能直接装进我们 App（无 CodaCore 类，加载无效/崩溃），不打包 dylib；效果原生复刻：Safari 式收缩底栏（左圆钮+中间迷你播放胶囊跑马灯+右圆钮）、胶囊左右滑切歌、点按进播放页、滚动收缩形变，适配我们自己的播放服务与导航，透明度比视频更透。

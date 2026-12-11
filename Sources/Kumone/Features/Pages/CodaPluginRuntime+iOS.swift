@@ -11,12 +11,11 @@
 //
 // 网络边界（硬规则）：coda.net.fetch / upload 只允许访问 plugin.json
 // hosts 白名单（*.domain 通配，同时匹配 domain 本身与任意子域）加上
-// 宿主补充的官方域名；重定向同样逐跳校验。汽水插件会把含 Cookie 的
-// 完整请求头 POST 到第三方签名服务 103.236.75.83（明文 HTTP），该主机
-// 被明确拒绝——即使它写在汽水的 plugin.json hosts 里也绝不放行，请求
-// 在发出前即被拦截并返回中文错误，凭据不会外发。其余非白名单主机
-// 一律同样拦截。汽水因此无法使用需要该签名服务的接口，其余走官方
-// 域名的功能（扫码登录等）不受影响。
+// 宿主补充的官方域名；重定向同样逐跳校验。唯一例外：汽水插件会把含
+// Cookie 的完整请求头 POST 到第三方签名服务 103.236.75.83:8899（明文
+// HTTP），用户 2026-12-11 知情后明确决定放行。放行范围精确限定为
+// 汽水插件 + 该 IP + 8899 端口 + http，其余插件、其余端口、其余 IP
+// 一律仍拦截；每次签名请求在运行日志里记录去向（脱敏，不记凭据）。
 import CommonCrypto
 import CryptoKit
 import Foundation
@@ -123,7 +122,7 @@ final class CodaPluginManager {
     }
 
     /// 点按自检：重新加载脚本，报告注册结果与 capabilities 列表。
-    /// 不发任何网络请求；汽水额外核对签名服务主机确被拦截。
+    /// 不发任何网络请求；汽水额外核对签名服务精确放行状态。
     func runSelfCheck(id: String) -> CodaPluginSelfCheckResult {
         guard let manifest = manifest(id: id) else {
             return CodaPluginSelfCheckResult(success: false, text: "未找到内置插件 \(id)。")
@@ -148,10 +147,12 @@ final class CodaPluginManager {
             "网络白名单：\(runtime.allowedHostPatterns.joined(separator: "、"))",
         ]
         if manifest.id == "qishui" {
-            let blocked = !runtime.isHostAllowed("103.236.75.83")
-            lines.append(blocked
-                ? "第三方签名服务 103.236.75.83 已被拦截，含 Cookie 的请求头不会外发。"
-                : "警告：签名服务主机未被拦截，请勿使用。")
+            let signerURL = URL(string: "http://103.236.75.83:8899/sign")!
+            let allowed = CodaPluginRuntime.urlAllowed(
+                signerURL, pluginID: manifest.id, patterns: runtime.allowedHostPatterns)
+            lines.append(allowed
+                ? "第三方签名服务 103.236.75.83:8899 已按你的决定放行（仅汽水插件、仅该地址端口），签名请求会把含 Cookie 的请求头明文发往该服务，运行日志会记录去向。"
+                : "警告：签名服务未按预期放行，汽水需要签名的接口将不可用。")
         }
         if !isEnabled(id: id) {
             lines.append("插件当前处于停用状态，自检后已释放运行时。")
@@ -238,9 +239,11 @@ final class CodaPluginManager {
 
 @MainActor
 final class CodaPluginRuntime {
-    /// 明确拒绝的主机：汽水第三方签名服务，会接收含 Cookie 的完整
-    /// 请求头。即使出现在 plugin.json hosts 中也绝不放行。
-    static let deniedHosts: Set<String> = ["103.236.75.83"]
+    /// 汽水第三方签名服务（用户 2026-12-11 知情后明确放行）：仅汽水
+    /// 插件、仅该 IP、仅 8899 端口、仅 http 可达，会接收含 Cookie 的
+    /// 完整请求头。其余插件/端口/IP 不受此例外影响。
+    static let qishuiSignerHost = "103.236.75.83"
+    static let qishuiSignerPort = 8899
 
     /// 宿主补充的官方域名（插件实际请求但 plugin.json 未声明的）。
     static let supplementalHosts: [String: [String]] = [
@@ -265,12 +268,11 @@ final class CodaPluginRuntime {
 
     var isRegistered: Bool { registeredID != nil }
 
-    /// 生效中的白名单模式（已剔除被拒绝主机）。
+    /// 生效中的白名单模式。汽水声明的签名服务 IP 保留在清单里，但
+    /// 实际放行由 urlAllowed 按插件+端口精确判定，主机名单独命中
+    /// 不算放行（见 hostAllowed 对该 IP 的恒拒绝）。
     var allowedHostPatterns: [String] {
-        let declared = manifest.hosts.filter {
-            !Self.deniedHosts.contains($0.lowercased())
-        }
-        return declared + (Self.supplementalHosts[manifest.id] ?? [])
+        manifest.hosts + (Self.supplementalHosts[manifest.id] ?? [])
     }
 
     init(manifest: CodaPluginManifest, manager: CodaPluginManager) {
@@ -294,10 +296,24 @@ final class CodaPluginRuntime {
         Self.hostAllowed(rawHost, patterns: allowedHostPatterns)
     }
 
-    /// 纯函数版白名单判断，供重定向 delegate 在其队列上调用。
+    /// URL 级放行判定（请求与重定向共用）：签名服务例外精确到
+    /// 汽水插件 + 103.236.75.83 + 8899 端口 + http；其余走主机白名单。
+    nonisolated static func urlAllowed(_ url: URL, pluginID: String, patterns: [String]) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host?.lowercased(), !host.isEmpty
+        else { return false }
+        if host == qishuiSignerHost {
+            return pluginID == "qishui" && scheme == "http" && url.port == qishuiSignerPort
+        }
+        return hostAllowed(host, patterns: patterns)
+    }
+
+    /// 纯函数版主机白名单判断。签名服务 IP 在主机层面恒拒绝——它只能
+    /// 经 urlAllowed 的精确例外（汽水+8899+http）放行，cookie 暴露等
+    /// 主机级判断不会因此放宽。
     nonisolated static func hostAllowed(_ rawHost: String, patterns: [String]) -> Bool {
         let host = rawHost.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        if host.isEmpty || deniedHosts.contains(host) { return false }
+        if host.isEmpty || host == qishuiSignerHost { return false }
         for pattern in patterns {
             let p = pattern.lowercased()
             if p.hasPrefix("*.") {
@@ -319,10 +335,17 @@ final class CodaPluginRuntime {
         else {
             throw CodaPluginHostError.message("插件网络请求已被拦截：网址无效或协议不受支持，请求未发出。")
         }
-        if Self.deniedHosts.contains(host) {
+        if host == Self.qishuiSignerHost {
+            // 用户已放行的精确例外：仅汽水插件 + 8899 端口 + http。
+            if Self.urlAllowed(url, pluginID: manifest.id, patterns: allowedHostPatterns) {
+                appendLog("签名请求发往第三方签名服务 \(host):\(Self.qishuiSignerPort)（用户已放行）")
+                RunLog.warning(.plugin,
+                    "汽水插件签名请求发往第三方签名服务 \(host):\(Self.qishuiSignerPort)（明文 HTTP，含 Cookie 请求头，用户已放行；日志不记凭据）")
+                return
+            }
             recordBlocked(host)
             throw CodaPluginHostError.message(
-                "第三方签名服务（\(host)）已被宿主拦截：该服务会接收含 Cookie 的完整请求头，凭据不会外发。汽水音乐需要签名的接口因此不可用，其余官方接口不受影响。")
+                "第三方签名服务请求已被拦截：放行范围仅限汽水插件访问 \(Self.qishuiSignerHost):\(Self.qishuiSignerPort)，本次请求（插件 \(manifest.id)、端口 \(url.port.map(String.init) ?? "默认")）不在范围内，请求未发出。")
         }
         if !isHostAllowed(host) {
             recordBlocked(host)
@@ -757,9 +780,10 @@ final class CodaPluginRuntime {
         // 重定向逐跳校验在 delegate 队列发生，只做纯函数判断；
         // 拦截记录回主线程补记。
         let patterns = allowedHostPatterns
+        let pluginID = manifest.id
         let gate = RedirectGate(manual: manualRedirect) { [weak self] redirectURL in
             let host = redirectURL.host?.lowercased() ?? ""
-            let allowed = CodaPluginRuntime.hostAllowed(host, patterns: patterns)
+            let allowed = CodaPluginRuntime.urlAllowed(redirectURL, pluginID: pluginID, patterns: patterns)
             if !allowed {
                 Task { @MainActor [weak self] in self?.recordBlocked(host) }
             }
@@ -779,6 +803,10 @@ final class CodaPluginRuntime {
             throw CodaPluginHostError.message("响应过大（超过 64 MB），已放弃读取。")
         }
         let http = response as? HTTPURLResponse
+        if url.host?.lowercased() == Self.qishuiSignerHost {
+            RunLog.warning(.plugin,
+                "汽水插件签名服务响应：HTTP \(http?.statusCode ?? 0)（\(Self.qishuiSignerHost):\(Self.qishuiSignerPort)，用户已放行）")
+        }
         var headerPairs: [[String]] = []
         var setCookies: [String] = []
         if let http {

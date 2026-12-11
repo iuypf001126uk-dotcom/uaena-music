@@ -7,6 +7,36 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## 0.5.3 - 2026-12-11
+
+### Improved
+
+- **Qishui plugin**: the third-party signing service (103.236.75.83:8899) is now allowed for the Qishui plugin only, per the owner's informed decision; every signing request is recorded in the in-app run log without credentials. All other plugins, ports and IPs remain blocked.
+
+---
+
+### 改进
+
+- **汽水插件**：按机主知情决定，第三方签名服务（103.236.75.83:8899）仅对汽水插件精确放行；每次签名请求记入运行日志（脱敏）。其余插件、端口与 IP 仍拦截。
+
+## 0.5.2 - 2026-12-11
+
+### Added
+
+- **Glass UI**: high-transparency liquid glass everywhere with a global transparency slider; Safari-style collapsing bottom bar; player layout with quality badge and source-preference sheet.
+- **Login**: QR-first sign-in for all five platforms, phone code second, no Cookie entry; QR auto-refresh and save-to-album.
+- **Plugins**: .codaplugin host with per-plugin host allowlists; Bodian/KuGou/NetEase/QQ plugins built in.
+- **More**: listening stats, Shazam recognition, Ximalaya crosstalk, local karaoke, combined search first, in-app run log, iPhone/iPad/Mac unified.
+
+---
+
+### 新增
+
+- **玻璃界面**：全 App 高透明液态玻璃与全局透明度滑杆；Safari 式可收缩底栏；播放页音质徽章与音源优选。
+- **登录**：五平台二维码首选、手机号次之、无 Cookie 入口；二维码自动刷新与保存相册。
+- **插件**：.codaplugin 宿主与逐插件域名白名单；波点/酷狗/网易云/QQ 插件内置。
+- **其他**：听歌统计、听歌识曲、喜马拉雅相声、本地 K 歌、综合搜索优先、App 内运行日志、三端统一。
+
 ## 0.5.1 - 2026-12-11
 
 ### Fixed
