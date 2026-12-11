@@ -259,11 +259,11 @@ enum PlatformLoginService {
         request.setValue(qishuiUA, forHTTPHeaderField: "User-Agent")
         request.setValue("https://api.qishui.com/", forHTTPHeaderField: "Referer")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              (object["message"] as? String) == "success",
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard let object, (object["message"] as? String) == "success",
               let payload = object["data"] as? [String: Any],
               let token = payload["token"] as? String, !token.isEmpty else {
-            let desc = (object["data"] as? [String: Any])?["description"] as? String
+            let desc = (object?["data"] as? [String: Any])?["description"] as? String
             throw PlatformLoginError.message(desc ?? String(localized: "二维码获取失败，请重试"))
         }
         var imageData = Data()
