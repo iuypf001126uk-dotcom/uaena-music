@@ -212,6 +212,7 @@ final class SettingsManager: ObservableObject {
     enum Keys {
         static let quality = "settings.audioQuality"
         static let sourceMode = "settings.sourceMode"
+        static let comprehensiveFixedSource = "settings.comprehensiveFixedSource"
         static let wifiQuality = "settings.wifiQuality"
         static let cellularQuality = "settings.cellularQuality"
         static let preferAtmos = "settings.preferAtmos"
@@ -299,6 +300,19 @@ final class SettingsManager: ObservableObject {
     /// 音源优选：音源模式（自动/官方/自定义）。
     @Published var sourceMode: SourceMode {
         didSet { UserDefaults.standard.set(sourceMode.rawValue, forKey: Keys.sourceMode) }
+    }
+
+    /// 综合搜索固定音源（LX 自定义源 id）：nil = 自动用筛选出的
+    /// 优质音源竞速锁定；固定后综合搜索点播优先走该音源，
+    /// 失败明示并回退其他优质音源。综合搜索不用官方取链。
+    @Published var comprehensiveFixedSourceID: String? {
+        didSet {
+            if let comprehensiveFixedSourceID {
+                UserDefaults.standard.set(comprehensiveFixedSourceID, forKey: Keys.comprehensiveFixedSource)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Keys.comprehensiveFixedSource)
+            }
+        }
     }
 
     /// 音源优选：Wi-Fi（及有线等非蜂窝网络）下的期望音质。
@@ -529,9 +543,13 @@ final class SettingsManager: ObservableObject {
     var canResolveUnblockedTracks: Bool {
         // 音源优选选了「官方」时第三方/自定义源不参与取流；「自动」与
         // 「自定义」沿用现有竞速链路（官方无地址或试听时多源竞速）。
+        // enableUnblock 只是 pyncmd 内置解析源的开关（默认关），
+        // 不能当全部音源总闸：此前它关着时 LX 自定义源从未参与
+        // 取链（用户问「音源有在起作用吗」根因）。自定义源启用
+        // 即参与；pyncmd 仅其开关开启时参与。
         sourceMode != .official
-            && enableUnblock
-            && (!enabledAudioSourceIDs.isEmpty || CustomSourceStore.shared.hasEnabledSources)
+            && (CustomSourceStore.shared.hasEnabledSources
+                || (enableUnblock && !enabledAudioSourceIDs.isEmpty))
     }
 
     /// The 热搜 list on the search page; off hides it (#101).
@@ -803,6 +821,7 @@ final class SettingsManager: ObservableObject {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
         sourceMode = defaults.string(forKey: Keys.sourceMode).flatMap(SourceMode.init) ?? .auto
+        comprehensiveFixedSourceID = defaults.string(forKey: Keys.comprehensiveFixedSource)
         enableAudioCache = defaults.flag(Keys.enableAudioCache, default: true)
         // A size somebody chose stays chosen; the untouched default becomes automatic.
         audioCacheAutomatic = defaults.object(forKey: Keys.audioCacheAutomatic) as? Bool

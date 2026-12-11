@@ -78,8 +78,20 @@ struct PlatformSong: Hashable, Sendable, Identifiable {
 @MainActor
 enum PlatformTrackRegistry {
     private(set) static var songs: [Int: PlatformSong] = [:]
-    static func register(_ list: [PlatformSong]) {
-        for song in list { songs[song.trackID] = song }
+    /// 综合搜索点播的曲目：不用官方取链，统一走 LX 音源
+    /// （固定音源优先，未固定用筛选出的优质音源竞速）。
+    private(set) static var comprehensiveTrackIDs: Set<Int> = []
+    static func register(_ list: [PlatformSong], comprehensive: Bool = false) {
+        for song in list {
+            songs[song.trackID] = song
+            if comprehensive { comprehensiveTrackIDs.insert(song.trackID) }
+        }
+    }
+    static func markComprehensive(trackID: Int) {
+        comprehensiveTrackIDs.insert(trackID)
+    }
+    static func isComprehensive(trackID: Int) -> Bool {
+        comprehensiveTrackIDs.contains(trackID)
     }
     static func song(forTrackID id: Int) -> PlatformSong? { songs[id] }
 }

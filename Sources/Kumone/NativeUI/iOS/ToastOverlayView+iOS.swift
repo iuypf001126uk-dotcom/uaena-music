@@ -81,8 +81,9 @@ final class ToastOverlayView: PassthroughView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            // 避开状态栏/导航栏/搜索框与取消按钮：落在导航栏下方。
-            stack.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 64),
+            // 落在迷你条上方：最高层显示但不压搜索框/分类标签
+            // （顶部位置曾压住搜索页标签行，2026-12-12 截图）。
+            stack.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -168),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),

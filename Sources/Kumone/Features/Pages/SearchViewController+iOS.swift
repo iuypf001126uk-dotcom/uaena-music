@@ -536,7 +536,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
     /// resolution tries the platform's official URL first and falls back
     /// to the enabled LX sources automatically.
     private func resolvePlatformSong(_ song: PlatformSong) {
-        PlatformTrackRegistry.register(platformSongs)
+        // 综合搜索（未选平台）不用官方取链，走 LX 优质/固定音源；
+        // 分平台标签页仍走官方优先。
+        PlatformTrackRegistry.register(platformSongs, comprehensive: selectedPlatform == nil)
         PlayerService.shared.play(tracks: platformSongs.map(\.asTrack),
                                   source: .none, startAt: song.asTrack)
     }
@@ -1084,6 +1086,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         switch dataSource.itemIdentifier(for: indexPath) {
         case .song(let id):
             guard let track = model.songs.first(where: { $0.id == id }) else { return }
+            if selectedPlatform == nil {
+                PlatformTrackRegistry.markComprehensive(trackID: track.id)
+            }
             if playability(of: track) == .playable { model.play(track) }
         case .artist(let id):
             if id < 0, let artist = derivedArtists.first(where: { $0.id == id }) {

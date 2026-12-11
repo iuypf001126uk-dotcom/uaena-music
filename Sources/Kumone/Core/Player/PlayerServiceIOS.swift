@@ -871,6 +871,18 @@ final class PlayerService: ObservableObject {
                                       generation: generation, resumeAt: resumeAt)
             return
         }
+        // 综合搜索点播：不用官方取链，统一走 LX 音源——用户固定
+        // 音源优先，失败明示并回退筛选出的优质音源竞速锁定；
+        // 未固定直接优质音源竞速。音源间切换，不回退官方。
+        if PlatformTrackRegistry.isComprehensive(trackID: track.id) {
+            if await resolveViaComprehensiveSources(track, generation: generation, resumeAt: resumeAt) {
+                return
+            }
+            guard generation == resolveGeneration else { return }
+            lastResolveFailure = String(localized: "综合搜索音源未能取链（固定/优质音源均失败），未回退官方")
+            handleUnplayable(track)
+            return
+        }
         // Platform song (酷狗 etc.): official URL first, then the enabled
         // LX / third-party sources in order — never straight to an error.
         if let platformSong = PlatformTrackRegistry.song(forTrackID: track.id) {
@@ -886,16 +898,16 @@ final class PlayerService: ObservableObject {
                 failure = error.localizedDescription
             }
             guard generation == resolveGeneration else { return }
-            // 官方地址不可用先自动切其他启用平台同曲（列表明示
-            // 「另有酷狗/波点」就必须真切），再试 LX 音源，
-            // 都失败才报错，不连续跳歌刷提示。
-            if await resolveViaOtherPlatform(platformSong, track: track,
-                                             generation: generation, resumeAt: resumeAt) {
+            // 官方不可用先走 LX 音源，再切其他启用平台同曲；
+            // 不切网易云（周杰伦等在网易云多为灰歌，切过去不合理，
+            // 2026-12-12 截图）。都失败才报错，不刷提示。
+            if allowsUnblock,
+               await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt) {
                 return
             }
             guard generation == resolveGeneration else { return }
-            if allowsUnblock,
-               await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt) {
+            if await resolveViaOtherPlatform(platformSong, track: track,
+                                             generation: generation, resumeAt: resumeAt) {
                 return
             }
             guard generation == resolveGeneration else { return }
@@ -1031,7 +1043,7 @@ final class PlayerService: ObservableObject {
     private func resolveViaOtherPlatform(_ origin: PlatformSong, track: Track,
                                          generation: Int, resumeAt: TimeInterval) async -> Bool {
         let candidates = PlatformAccountStore.shared.enabledInOrder
-            .filter { $0 != origin.platform }
+            .filter { $0 != origin.platform && $0 != .netease }
         func normalize(_ text: String) -> String {
             text.lowercased().filter { !$0.isWhitespace && !"·・-—_()（）[]【】".contains($0) }
         }
@@ -1057,14 +1069,44 @@ final class PlayerService: ObservableObject {
         return false
     }
 
+    /// 综合搜索取链：固定音源先单独试，失败明示后回退其余
+    /// 优质音源竞速（UnblockService 按成功率/延迟排序竞速验活）。
+    private func resolveViaComprehensiveSources(
+        _ track: Track, generation: Int, resumeAt: TimeInterval
+    ) async -> Bool {
+        let providers = AudioSourceLineup.current()
+        guard !providers.isEmpty else {
+            ToastCenter.shared.show(String(localized: "综合搜索无可用音源：请在音源优选启用音源"))
+            RunLog.warning(.playback, "综合搜索无可用音源《\(track.name)》")
+            return false
+        }
+        if let fixedID = SettingsManager.shared.comprehensiveFixedSourceID,
+           let fixed = providers.first(where: { $0.id.rawValue == "custom:\(fixedID)" }) {
+            if await resolveAndLoadUnblocked(track, generation: generation,
+                                             resumeAt: resumeAt, providers: [fixed]) {
+                return true
+            }
+            guard generation == resolveGeneration else { return false }
+            ToastCenter.shared.show(String(localized: "固定音源\(fixed.displayName)取链失败，已回退优质音源竞速"))
+            RunLog.warning(.playback, "固定音源失败回退竞速：\(fixed.displayName)《\(track.name)》")
+            let rest = providers.filter { $0.id != fixed.id }
+            guard !rest.isEmpty else { return false }
+            return await resolveAndLoadUnblocked(track, generation: generation,
+                                                 resumeAt: resumeAt, providers: rest)
+        }
+        return await resolveAndLoadUnblocked(track, generation: generation,
+                                             resumeAt: resumeAt, providers: providers)
+    }
+
     private func resolveAndLoadUnblocked(
         _ track: Track,
         generation: Int,
         requiresActivePlayback: Bool = false,
-        resumeAt: TimeInterval = 0
+        resumeAt: TimeInterval = 0,
+        providers explicitProviders: [any AudioSourceProvider]? = nil
     ) async -> Bool {
         // Built-in and imported custom sources, in the user's order.
-        let providers = AudioSourceLineup.current()
+        let providers = explicitProviders ?? AudioSourceLineup.current()
         guard !providers.isEmpty else { return false }
 
         guard generation == resolveGeneration,

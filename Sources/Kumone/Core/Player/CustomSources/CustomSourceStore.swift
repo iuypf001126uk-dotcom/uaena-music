@@ -183,6 +183,12 @@ final class CustomSourceStore: ObservableObject {
         effectiveOrder.compactMap { id -> (any AudioSourceProvider)? in
             if Self.excludedBuiltInIDs.contains(id) { return nil }
             if id.isBuiltIn {
+                // pyncmd 由设置-播放的独立开关控制（默认关）；
+                // 其余内置源看启用集合。自定义源不受 pyncmd 开关影响。
+                if id == .pyncmd {
+                    return SettingsManager.shared.enableUnblock
+                        ? UnblockService.builtInProvider(for: id) : nil
+                }
                 return preferences.enabledAudioSourceIDs.contains(id) ? UnblockService.builtInProvider(for: id) : nil
             }
             guard let record = record(for: id), record.isEnabled else { return nil }

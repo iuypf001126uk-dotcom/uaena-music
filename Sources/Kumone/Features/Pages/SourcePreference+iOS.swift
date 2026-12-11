@@ -248,6 +248,7 @@ final class SourcePreferenceViewController: UIViewController {
 
         contentStack.spacing = 22
         contentStack.addArrangedSubview(makeModeCard())
+        contentStack.addArrangedSubview(makeComprehensiveCard())
         contentStack.addArrangedSubview(makeQualityCard())
         contentStack.addArrangedSubview(makeBestButton())
         groupsStack.axis = .vertical
@@ -400,6 +401,54 @@ extension SourcePreferenceViewController {
         modeDescriptionLabel.numberOfLines = 0
         stack.addArrangedSubview(modeDescriptionLabel)
         return makeSection(title: String(localized: "音源"), card: card)
+    }
+
+    /// 综合搜索固定音源：可选一个已启用 LX 音源固定用于综合
+    /// 搜索取链，可取消恢复优质音源竞速。综合搜索不用官方。
+    private func makeComprehensiveCard() -> UIView {
+        let (card, stack) = makeCard()
+        let title = makeLabel(String(localized: "综合搜索固定音源"),
+                              style: .subheadline, weight: .semibold)
+        let detail = makeLabel("", style: .footnote, color: .secondaryLabel)
+        detail.numberOfLines = 0
+        let button = UIButton(type: .system)
+        button.tintColor = .systemRed
+        button.contentHorizontalAlignment = .leading
+        func refresh() {
+            let items = CustomSourceStore.shared.items.filter(\.isEnabled)
+            if let fixedID = settings.comprehensiveFixedSourceID,
+               let fixed = items.first(where: { $0.id == fixedID }) {
+                button.setTitle(String(localized: "已固定：\(fixed.metadata.name)（点按更换）"), for: .normal)
+                detail.text = String(localized: "综合搜索点播优先走该音源，失败明示并回退优质音源竞速；不用官方取链。")
+            } else {
+                button.setTitle(String(localized: "自动（优质音源竞速）· 点按固定一个"), for: .normal)
+                detail.text = items.isEmpty
+                    ? String(localized: "暂无已启用音源：先在设置里启用 LX 音源，综合搜索才能取链。")
+                    : String(localized: "未固定时用测速验活筛选出的优质音源竞速锁定；不用官方取链。")
+            }
+            var actions: [UIAction] = [
+                UIAction(title: String(localized: "自动（优质音源竞速）"),
+                         state: settings.comprehensiveFixedSourceID == nil ? .on : .off) { [weak self] _ in
+                    self?.settings.comprehensiveFixedSourceID = nil
+                    refresh()
+                },
+            ]
+            for item in items {
+                actions.append(UIAction(
+                    title: item.metadata.name,
+                    state: settings.comprehensiveFixedSourceID == item.id ? .on : .off) { [weak self] _ in
+                    self?.settings.comprehensiveFixedSourceID = item.id
+                    refresh()
+                })
+            }
+            button.menu = UIMenu(children: actions)
+            button.showsMenuAsPrimaryAction = true
+        }
+        refresh()
+        stack.addArrangedSubview(title)
+        stack.addArrangedSubview(button)
+        stack.addArrangedSubview(detail)
+        return makeSection(title: String(localized: "综合搜索"), card: card)
     }
 
     private func makeQualityCard() -> UIView {
@@ -572,11 +621,6 @@ extension SourcePreferenceViewController {
         case .custom:
             modeDescriptionLabel.text = String(localized:
                 "优先自定义音源竞速，最先返回且满足期望音质者播放。")
-        }
-        if settings.sourceMode != .official, !settings.enableUnblock,
-           CustomSourceStore.shared.hasEnabledSources {
-            modeDescriptionLabel.text = (modeDescriptionLabel.text ?? "") + String(localized:
-                " 注意：内置解析源开关未开启时，自定义源暂不参与播放取流（本页查询不受影响）。")
         }
     }
 
