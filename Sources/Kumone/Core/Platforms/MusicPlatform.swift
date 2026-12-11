@@ -144,14 +144,19 @@ struct KugouPlatformAdapter: PlatformAdapter {
             URLQueryItem(name: "pagesize", value: String(max(1, min(limit, 50)))),
         ]
         guard let url = components.url else { throw PlatformAdapterError.badResponse(.kugou) }
-        let (data, _) = try await URLSession.shared.data(from: url)
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("UaenaMusic", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let dataObject = object["data"] as? [String: Any],
               let info = dataObject["info"] as? [[String: Any]] else {
             throw PlatformAdapterError.badResponse(.kugou)
         }
+        var seen = Set<String>()
         return info.compactMap { item in
-            guard let hash = item["hash"] as? String,
+            guard let hash = item["hash"] as? String, !hash.isEmpty,
+                  seen.insert(hash).inserted,
                   let title = item["songname"] as? String else { return nil }
             let cover = ((item["trans_param"] as? [String: Any])?["union_cover"] as? String)?
                 .replacingOccurrences(of: "{size}", with: "240")
