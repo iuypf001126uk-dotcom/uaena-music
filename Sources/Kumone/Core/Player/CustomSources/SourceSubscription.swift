@@ -128,8 +128,9 @@ final class SourceSubscriptionStore: ObservableObject {
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let tree = object?["tree"] as? [[String: Any]] ?? []
         return tree.compactMap { entry in
-            guard let path = entry["path"] as? String, path.hasSuffix(".js"),
-                  !path.hasPrefix("archive/"),
+            // 只取每个音源的 latest.js（pdone 共 19 个，含 archive/ikun、
+            // archive/sixyin 两个归档音源，全部纳入默认启用参与竞速）。
+            guard let path = entry["path"] as? String, path.hasSuffix("/latest.js"),
                   let downloadURL = URL(string: "https://raw.githubusercontent.com/\(repo)/HEAD/\(path)") else { return nil }
             let folder = path.split(separator: "/").dropLast().last.map(String.init)
             let file = path.split(separator: "/").last.map(String.init) ?? path

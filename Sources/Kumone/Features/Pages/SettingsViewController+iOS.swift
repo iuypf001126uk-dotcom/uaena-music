@@ -188,6 +188,12 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
         })
         addRow.image = "plus.circle"
         rows.append(addRow)
+        var speedRow = SettingsRow(id: "sourceSpeedTest", title: String(localized: "一键测速全部音源并按延迟排序"),
+                                   kind: .button(destructive: false, busy: false) { [weak self] in
+            self?.speedTestAllSources()
+        })
+        speedRow.image = "gauge.with.dots.needle.67percent"
+        rows.append(speedRow)
         var sortRow = SettingsRow(id: "sourceSmartSort", title: String(localized: "按成功率与速度智能排序"),
                                   kind: .button(destructive: false, busy: false) { [weak self] in
             self?.smartSortSources()
@@ -288,6 +294,26 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             }
         })
         present(alert, animated: true)
+    }
+
+    /// 一键测速：全部已启用音源并行启动计时，延迟 ms/成功率持久保存，
+    /// 测完按延迟排序，列表每项直接显示数字。
+    private func speedTestAllSources() {
+        let targets = sources.items.filter(\.isEnabled)
+        guard !targets.isEmpty else {
+            ToastCenter.shared.show(String(localized: "没有已启用的音源"))
+            return
+        }
+        ToastCenter.shared.show(String(localized: "正在测速 \(targets.count) 个音源…"))
+        Task { @MainActor [weak self] in
+            await withTaskGroup(of: Void.self) { group in
+                for item in targets {
+                    group.addTask { _ = await CustomSourceStore.shared.verify(id: item.id) }
+                }
+            }
+            self?.smartSortSources()
+            ToastCenter.shared.show(String(localized: "测速完成，已按延迟排序"))
+        }
     }
 
     /// 智能排序：成功率优先、均值延迟次之，无统计的排后面。

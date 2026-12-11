@@ -318,13 +318,19 @@ final class CustomSourceStore: ObservableObject {
     func verify(id: String) async -> CustomSourceItem.Status {
         guard let record = records.first(where: { $0.id == id }) else { return .failed(CustomSourceError.notFound.localizedDescription) }
         await runtime.evict(id: id)
+        let started = Date()
         do {
             let capabilities = try await runtime.capabilities(for: record)
             statuses[id] = .ready(sources: capabilities.musicURLSources)
             errors[id] = nil
+            // 测速结果持久保存：列表显示延迟 ms 与成功率。
+            SourceStats.record(sourceID: id, success: true,
+                               latencyMS: Int(Date().timeIntervalSince(started) * 1000))
         } catch {
             statuses[id] = .failed(error.localizedDescription)
             errors[id] = error.localizedDescription
+            SourceStats.record(sourceID: id, success: false,
+                               latencyMS: Int(Date().timeIntervalSince(started) * 1000))
         }
         rebuildItems()
         return statuses[id] ?? .unknown
