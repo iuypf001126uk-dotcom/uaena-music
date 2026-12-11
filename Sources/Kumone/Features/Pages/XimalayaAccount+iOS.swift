@@ -169,7 +169,7 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
             stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
         ])
         navigationItem.leftBarButtonItem = UIBarButtonItem(
-            barButtonSystemItem: .close,
+            systemItem: .close,
             primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
         if let url = URL(string: "https://passport.ximalaya.com/page/web/login") {
             webView.load(URLRequest(url: url))
