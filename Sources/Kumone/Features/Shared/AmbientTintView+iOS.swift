@@ -1,5 +1,6 @@
 #if os(iOS)
 import Combine
+import PhotosUI
 import UIKit
 
 /// Native `MainWindowAmbientBackground`: a non-interactive artwork tint laid
@@ -89,11 +90,25 @@ final class AmbientTintView: UIView {
 /// 深紫灰渐变——绝不纯黑死黑、绝不深色玻璃氛围。玻璃表面透出的就是它。
 /// 自定义背景图存储：图片只存本地 Documents，不上报。
 enum CustomBackgroundStore {
-    static var fileURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("custom-background.jpg")
+    static func fileURL(for key: String = "global") -> URL {
+        let safe = key.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("custom-background-\(safe.isEmpty ? "global" : safe).jpg")
     }
-    static func save(_ image: UIImage) {
+    static var fileURL: URL { fileURL(for: "global") }
+    /// 每弹窗独立参数（opacity/blur/dim），未定制返回 nil 跟随全局。
+    static func params(for key: String) -> [String: Double]? {
+        UserDefaults.standard.dictionary(forKey: "uaena.bgParams.\(key)") as? [String: Double]
+    }
+    static func setParams(_ params: [String: Double]?, for key: String) {
+        if let params {
+            UserDefaults.standard.set(params, forKey: "uaena.bgParams.\(key)")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "uaena.bgParams.\(key)")
+        }
+        NotificationCenter.default.post(name: .customBackgroundChanged, object: key)
+    }
+    static func save(_ image: UIImage, for key: String = "global") {
         // 压缩到最长边 1600，避免原图占空间/解码卡顿。
         let maxSide: CGFloat = 1600
         let scale = min(1, maxSide / max(image.size.width, image.size.height))
@@ -101,14 +116,16 @@ enum CustomBackgroundStore {
         let resized = UIGraphicsImageRenderer(size: size).image { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-        try? resized.jpegData(compressionQuality: 0.85)?.write(to: fileURL, options: .atomic)
-        NotificationCenter.default.post(name: .customBackgroundChanged, object: nil)
+        try? resized.jpegData(compressionQuality: 0.85)?.write(to: fileURL(for: key), options: .atomic)
+        NotificationCenter.default.post(name: .customBackgroundChanged, object: key)
     }
-    static func remove() {
-        try? FileManager.default.removeItem(at: fileURL)
-        NotificationCenter.default.post(name: .customBackgroundChanged, object: nil)
+    static func remove(for key: String = "global") {
+        try? FileManager.default.removeItem(at: fileURL(for: key))
+        NotificationCenter.default.post(name: .customBackgroundChanged, object: key)
     }
-    static func load() -> UIImage? { UIImage(contentsOfFile: fileURL.path) }
+    static func load(for key: String = "global") -> UIImage? {
+        UIImage(contentsOfFile: fileURL(for: key).path)
+    }
 }
 
 extension Notification.Name {
@@ -116,6 +133,10 @@ extension Notification.Name {
 }
 
 final class GlassBackdropView: UIView {
+    /// 本页面/弹窗的背景定制键；未定制跟随全局。
+    var backgroundKey: String = "global" {
+        didSet { applyBackgroundImage(reload: true) }
+    }
     private let gradient = CAGradientLayer()
     private let imageView = UIImageView()
     private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
@@ -190,17 +211,21 @@ final class GlassBackdropView: UIView {
     /// 时整层隐藏，恢复默认低饱和渐变。遮罩保底保证文字对比度。
     private func applyBackgroundImage(reload: Bool = false) {
         let settings = SettingsManager.shared
-        if reload { imageView.image = CustomBackgroundStore.load() }
-        let show = settings.customBackgroundEnabled && imageView.image != nil
+        if reload {
+            imageView.image = CustomBackgroundStore.load(for: backgroundKey)
+                ?? (backgroundKey == "global" ? nil : CustomBackgroundStore.load())
+        }
+        let ownParams = CustomBackgroundStore.params(for: backgroundKey)
+        let show = (ownParams != nil || settings.customBackgroundEnabled) && imageView.image != nil
         imageView.isHidden = !show
         blurView.isHidden = !show
         dimView.isHidden = !show
         guard show else { return }
-        imageView.alpha = CGFloat(min(max(settings.customBackgroundOpacity, 0), 1))
-        blurView.alpha = CGFloat(min(max(settings.customBackgroundBlur, 0), 1))
+        imageView.alpha = CGFloat(min(max(ownParams?["opacity"] ?? settings.customBackgroundOpacity, 0), 1))
+        blurView.alpha = CGFloat(min(max(ownParams?["blur"] ?? settings.customBackgroundBlur, 0), 1))
         let dark = traitCollection.userInterfaceStyle == .dark
         // 暗化滑杆 + 0.08 保底遮罩：浅色压白、深色压黑。
-        let dim = min(max(settings.customBackgroundDim, 0), 1) * 0.7 + 0.08
+        let dim = min(max(ownParams?["dim"] ?? settings.customBackgroundDim, 0), 1) * 0.7 + 0.08
         dimView.backgroundColor = (dark ? UIColor.black : UIColor.white).withAlphaComponent(CGFloat(dim))
     }
 
@@ -251,11 +276,177 @@ extension UIViewController {
     /// 添加其它子视图之前调用；重复调用只铺一次。
     func installGlassBackdrop() {
         view.backgroundColor = .clear
-        guard !view.subviews.contains(where: { $0 is GlassBackdropView }) else { return }
+        let key = String(describing: type(of: self))
+        if let existing = view.subviews.first(where: { $0 is GlassBackdropView }) as? GlassBackdropView {
+            existing.backgroundKey = key
+            return
+        }
         let backdrop = GlassBackdropView()
+        backdrop.backgroundKey = key
         backdrop.frame = view.bounds
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.insertSubview(backdrop, at: 0)
+        installBackgroundCustomizeButton(key: key)
+    }
+
+    /// 右上角玻璃图标按钮：点开本页面/弹窗的背景定制小面板
+    /// （选图、透明度/模糊/暗化、玻璃透明度、恢复默认）。
+    private func installBackgroundCustomizeButton(key: String) {
+        let button = UIButton(type: .custom)
+        button.setImage(UIImage(systemName: "photo.on.rectangle.angled",
+                                withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)),
+                        for: .normal)
+        button.tintColor = .label
+        button.accessibilityLabel = String(localized: "自定义背景")
+        button.accessibilityIdentifier = "background-customize"
+        button.backgroundColor = UIColor.white.withAlphaComponent(0.18)
+        button.layer.cornerRadius = 18
+        button.layer.cornerCurve = .continuous
+        button.layer.borderWidth = 0.7
+        button.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let panel = BackgroundCustomizeViewController(key: key)
+            panel.modalPresentationStyle = .pageSheet
+            if let sheet = panel.sheetPresentationController {
+                sheet.detents = [.medium()]
+                sheet.prefersGrabberVisible = true
+            }
+            self.present(panel, animated: true)
+        }, for: .touchUpInside)
+        view.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 36),
+            button.heightAnchor.constraint(equalToConstant: 36),
+            button.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+            button.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+        ])
     }
 }
+
+/// 背景定制小面板：按页面/弹窗 key 分别持久化，未定制跟随全局。
+final class BackgroundCustomizeViewController: UIViewController, PHPickerViewControllerDelegate {
+    private let key: String
+    private var params: [String: Double]
+
+    init(key: String) {
+        self.key = key
+        let settings = SettingsManager.shared
+        params = CustomBackgroundStore.params(for: key) ?? [
+            "opacity": settings.customBackgroundOpacity,
+            "blur": settings.customBackgroundBlur,
+            "dim": settings.customBackgroundDim,
+        ]
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = String(localized: "自定义背景")
+        view.backgroundColor = .clear
+        let backdrop = GlassBackdropView()
+        backdrop.backgroundKey = key
+        backdrop.frame = view.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(backdrop, at: 0)
+
+        func label(_ text: String) -> UILabel {
+            let label = UILabel()
+            label.text = text
+            label.font = .preferredFont(forTextStyle: .body)
+            return label
+        }
+        func slider(_ name: String, value: Double,
+                    action: @escaping (Double) -> Void) -> UIStackView {
+            let slider = UISlider()
+            slider.minimumValue = 0
+            slider.maximumValue = 1
+            slider.value = Float(value)
+            slider.accessibilityLabel = name
+            slider.addAction(UIAction { _ in action(Double(slider.value)) }, for: .valueChanged)
+            let row = UIStackView(arrangedSubviews: [label(name), slider])
+            row.axis = .horizontal
+            row.spacing = 12
+            row.alignment = .center
+            return row
+        }
+        func button(_ title: String, destructive: Bool = false,
+                    action: @escaping () -> Void) -> UIButton {
+            var config = GlassStyle.buttonConfiguration()
+            config.title = title
+            config.cornerStyle = .capsule
+            if destructive { config.baseForegroundColor = .systemRed }
+            let button = UIButton(configuration: config)
+            button.heightAnchor.constraint(equalToConstant: 50).isActive = true
+            button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+            return button
+        }
+        let stack = UIStackView(arrangedSubviews: [
+            label(String(localized: "只对当前页面生效，图片只存本机；未定制时跟随全局背景")),
+            button(String(localized: "从相册选择背景图")) { [weak self] in self?.pick() },
+            slider(String(localized: "背景透明度"), value: params["opacity"] ?? 0.85) { [weak self] in
+                self?.update("opacity", $0)
+            },
+            slider(String(localized: "背景模糊"), value: params["blur"] ?? 0.35) { [weak self] in
+                self?.update("blur", $0)
+            },
+            slider(String(localized: "背景暗化"), value: params["dim"] ?? 0.18) { [weak self] in
+                self?.update("dim", $0)
+            },
+            slider(String(localized: "玻璃透明度"), value: SettingsManager.shared.glassTransparency) {
+                SettingsManager.shared.glassTransparency = $0
+            },
+            button(String(localized: "恢复默认（跟随全局）"), destructive: true) { [weak self] in
+                guard let self else { return }
+                CustomBackgroundStore.remove(for: self.key)
+                CustomBackgroundStore.setParams(nil, for: self.key)
+                self.dismiss(animated: true)
+            },
+        ])
+        stack.axis = .vertical
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+        ])
+    }
+
+    private func update(_ name: String, _ value: Double) {
+        params[name] = value
+        CustomBackgroundStore.setParams(params, for: key)
+    }
+
+    private func pick() {
+        var configuration = PHPickerConfiguration(photoLibrary: .shared())
+        configuration.filter = .images
+        configuration.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider,
+              provider.canLoadObject(ofClass: UIImage.self) else { return }
+        let key = key
+        provider.loadObject(ofClass: UIImage.self) { object, _ in
+            guard let image = object as? UIImage else { return }
+            DispatchQueue.main.async {
+                CustomBackgroundStore.save(image, for: key)
+                CustomBackgroundStore.setParams(
+                    CustomBackgroundStore.params(for: key) ?? ["opacity": 0.85, "blur": 0.35, "dim": 0.18],
+                    for: key)
+            }
+        }
+    }
+}
+
 #endif

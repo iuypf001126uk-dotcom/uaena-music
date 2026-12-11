@@ -40,15 +40,15 @@ private final class ExtraGradientView: UIView {
     private func applyColors() {
         if traitCollection.userInterfaceStyle == .dark {
             gradient.colors = [
-                UIColor(red: 0.16, green: 0.13, blue: 0.28, alpha: 1).cgColor,
-                UIColor(red: 0.10, green: 0.18, blue: 0.30, alpha: 1).cgColor,
-                UIColor(red: 0.24, green: 0.12, blue: 0.22, alpha: 1).cgColor,
+                UIColor(red: 0.10, green: 0.11, blue: 0.18, alpha: 1).cgColor,
+                UIColor(red: 0.08, green: 0.10, blue: 0.16, alpha: 1).cgColor,
+                UIColor(red: 0.13, green: 0.10, blue: 0.17, alpha: 1).cgColor,
             ]
         } else {
             gradient.colors = [
-                UIColor(red: 0.98, green: 0.90, blue: 0.94, alpha: 1).cgColor,
-                UIColor(red: 0.88, green: 0.93, blue: 1.00, alpha: 1).cgColor,
-                UIColor(red: 0.92, green: 0.96, blue: 0.90, alpha: 1).cgColor,
+                UIColor(red: 0.93, green: 0.95, blue: 0.98, alpha: 1).cgColor,
+                UIColor(red: 0.96, green: 0.94, blue: 0.96, alpha: 1).cgColor,
+                UIColor(red: 0.90, green: 0.94, blue: 0.98, alpha: 1).cgColor,
             ]
         }
     }
@@ -108,13 +108,17 @@ private func extraMakeButton(_ title: String, symbol: String? = nil,
         config.imagePadding = 6
     }
     config.cornerStyle = .capsule
-    config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18)
+    config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+    config.titleLineBreakMode = .byTruncatingTail
     config.baseBackgroundColor = prominent
         ? UIColor.systemPink.withAlphaComponent(0.42)
         : UIColor.white.withAlphaComponent(0.20)
     config.baseForegroundColor = prominent ? .white : .label
     let button = UIButton(configuration: config)
-    button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+    button.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+    button.titleLabel?.numberOfLines = 1
+    button.titleLabel?.lineBreakMode = .byTruncatingTail
+    button.heightAnchor.constraint(equalToConstant: 54).isActive = true
     return button
 }
 
@@ -679,6 +683,16 @@ private final class KaraokePitchView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ rect: CGRect) {
+        // 参考轨道：每 12 半音一条细网格 + 中央参考带。
+        let grid = UIBezierPath()
+        for midi in stride(from: 48.0, through: 72.0, by: 12.0) {
+            let y = yPosition(midi, in: rect)
+            grid.move(to: CGPoint(x: 10, y: y))
+            grid.addLine(to: CGPoint(x: rect.width - 10, y: y))
+        }
+        UIColor.label.withAlphaComponent(0.10).setStroke()
+        grid.lineWidth = 0.7
+        grid.stroke()
         guard samples.count > 1 else {
             let text = "开始录音后这里显示实时音高线" as NSString
             text.draw(at: CGPoint(x: 14, y: rect.midY - 8), withAttributes: [
@@ -687,21 +701,61 @@ private final class KaraokePitchView: UIView {
             ])
             return
         }
-        // MIDI 45...76 映射到高度。
-        let path = UIBezierPath()
-        var started = false
+        // 中值+指数平滑去尖峰毛刺，无声段断开。
+        var smoothed: [Double] = []
+        var ema: Double = 0
         for (index, midi) in samples.enumerated() {
-            guard midi > 0 else { started = false; continue }
-            let x = rect.width * CGFloat(index) / CGFloat(max(samples.count - 1, 1))
-            let normalized = min(max((midi - 45) / 31, 0), 1)
-            let y = rect.height - 8 - CGFloat(normalized) * (rect.height - 16)
-            if started { path.addLine(to: CGPoint(x: x, y: y)) }
-            else { path.move(to: CGPoint(x: x, y: y)); started = true }
+            guard midi > 0 else { smoothed.append(0); ema = 0; continue }
+            let window = samples[max(0, index - 2)...min(samples.count - 1, index + 2)]
+                .filter { $0 > 0 }.sorted()
+            let median = window.isEmpty ? midi : window[window.count / 2]
+            ema = ema == 0 ? median : ema * 0.55 + median * 0.45
+            smoothed.append(ema)
         }
-        UIColor.systemPink.setStroke()
-        path.lineWidth = 2.5
-        path.lineCapStyle = .round
-        path.stroke()
+        // 逐段着色：与局部中值偏差小=唱准（绿），偏离=琥珀；平滑曲线连接。
+        var segment: [CGPoint] = []
+        var segmentMidis: [Double] = []
+        func flush() {
+            guard segment.count > 1 else { segment = []; segmentMidis = []; return }
+            let median = segmentMidis.sorted()[segmentMidis.count / 2]
+            for i in 1..<segment.count {
+                let hit = abs(segmentMidis[i] - median) <= 1.0
+                let path = UIBezierPath()
+                path.move(to: segment[i - 1])
+                let mid = CGPoint(x: (segment[i - 1].x + segment[i].x) / 2,
+                                  y: (segment[i - 1].y + segment[i].y) / 2)
+                path.addQuadCurve(to: segment[i], controlPoint: mid)
+                (hit ? UIColor.systemGreen : UIColor.systemOrange)
+                    .withAlphaComponent(0.85).setStroke()
+                path.lineWidth = 2.2
+                path.lineCapStyle = .round
+                path.stroke()
+            }
+            segment = []; segmentMidis = []
+        }
+        for (index, midi) in smoothed.enumerated() {
+            guard midi > 0 else { flush(); continue }
+            let x = 10 + (rect.width - 20) * CGFloat(index) / CGFloat(max(smoothed.count - 1, 1))
+            segment.append(CGPoint(x: x, y: yPosition(midi, in: rect)))
+            segmentMidis.append(midi)
+        }
+        flush()
+        // 当前音高点。
+        if let last = smoothed.last, last > 0 {
+            let center = CGPoint(x: rect.width - 10, y: yPosition(last, in: rect))
+            let dot = UIBezierPath(arcCenter: center, radius: 4, startAngle: 0,
+                                   endAngle: .pi * 2, clockwise: true)
+            UIColor.systemGreen.setFill()
+            dot.fill()
+            UIColor.white.withAlphaComponent(0.9).setStroke()
+            dot.lineWidth = 1.2
+            dot.stroke()
+        }
+    }
+
+    private func yPosition(_ midi: Double, in rect: CGRect) -> CGFloat {
+        let normalized = min(max((midi - 45) / 31, 0), 1)
+        return rect.height - 10 - CGFloat(normalized) * (rect.height - 20)
     }
 }
 
@@ -745,7 +799,7 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
     private let nextLyricLabel = extraMakeLabel("", size: 16, color: .secondaryLabel,
                                                 alignment: .center)
     private let statusLabel = extraMakeLabel("", size: 13, color: .secondaryLabel, alignment: .center)
-    private let originalButton = extraMakeButton("原唱播放/暂停", symbol: "playpause.fill")
+    private let originalButton = extraMakeButton("原唱", symbol: "playpause.fill")
     private let recordButton = extraMakeButton("开始录音", symbol: "mic.fill")
     private let playbackButton = extraMakeButton("回放录音", symbol: "play.circle", prominent: false)
     private let accompanimentSwitch = UISwitch()
