@@ -450,11 +450,21 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             },
             caption("toastEnabledCaption",
                     String(localized: "音源切换等提示以液态玻璃胶囊显示在顶部；关掉后不再弹出")),
-            toggle("lockScreenLyrics", String(localized: "锁屏歌词"), settings.lockScreenLyrics) {
+            toggle("lockScreenLyrics", String(localized: "锁屏与灵动岛显示歌词"), settings.lockScreenLyrics) {
                 settings.lockScreenLyrics = $0
             },
+            toggle("notificationLyrics", String(localized: "通知栏显示当前歌词"), settings.notificationLyrics) {
+                settings.notificationLyrics = $0
+            },
             caption("lockScreenLyricsCaption",
-                    String(localized: "当前歌词行显示在锁屏与灵动岛的专辑位置，随播放逐行更新")),
+                    String(localized: "系统播放：当前歌词行显示在锁屏、灵动岛与通知栏播放卡片的专辑位置，随播放逐行更新（iOS 无专用歌词位）")),
+            menu("accentColor", String(localized: "强调色"),
+                 ["red", "teal", "green", "purple", "amber"], selected: settings.accentColor,
+                 name: { ["red": "应援红", "teal": "极光青", "green": "翡翠绿", "purple": "星空紫", "amber": "琥珀金"][$0] ?? $0 }) {
+                settings.accentColor = $0
+            },
+            caption("icloudCaption",
+                    String(localized: "iCloud 同步：自签安装无 iCloud 容器权限，暂不可用；设置与歌单只存本机")),
             toggle("bottomBarCollapse", String(localized: "底栏滚动收缩"), settings.bottomBarCollapseEnabled) {
                 settings.bottomBarCollapseEnabled = $0
             },

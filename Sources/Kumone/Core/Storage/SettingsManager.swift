@@ -240,6 +240,8 @@ final class SettingsManager: ObservableObject {
         static let automixBars = "settings.automixTransitionBars"
         static let automixConfidence = "settings.automixConfidence"
         static let automixMaxRate = "settings.automixMaxRate"
+        static let notificationLyrics = "settings.notificationLyrics"
+        static let accentColor = "settings.accentColor"
         static let bottomBarMarquee = "settings.bottomBarMarqueeEnabled"
         static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
@@ -535,6 +537,14 @@ final class SettingsManager: ObservableObject {
     }
     @Published var automixMaxRate: Double {
         didSet { UserDefaults.standard.set(automixMaxRate, forKey: Keys.automixMaxRate) }
+    }
+
+    /// 通知栏显示当前歌词（2026-12-12 系统播放页），默认关。
+    @Published var notificationLyrics: Bool {
+        didSet { UserDefaults.standard.set(notificationLyrics, forKey: Keys.notificationLyrics) }
+    }
+    @Published var accentColor: String {
+        didSet { UserDefaults.standard.set(accentColor, forKey: Keys.accentColor) }
     }
 
     @Published var bottomBarCollapseEnabled: Bool {
@@ -889,6 +899,8 @@ final class SettingsManager: ObservableObject {
         automixTransitionBars = defaults.object(forKey: Keys.automixBars) as? Int ?? 8
         automixConfidence = defaults.object(forKey: Keys.automixConfidence) as? Double ?? 0.6
         automixMaxRate = defaults.object(forKey: Keys.automixMaxRate) as? Double ?? 0.04
+        notificationLyrics = defaults.flag(Keys.notificationLyrics, default: false)
+        accentColor = defaults.string(forKey: Keys.accentColor) ?? "red"
         bottomBarMarqueeEnabled = defaults.flag(Keys.bottomBarMarquee, default: true)
         enableUnblock = defaults.flag(Keys.unblock, default: false)
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {

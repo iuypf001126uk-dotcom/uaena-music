@@ -267,7 +267,7 @@ final class NowPlayingManager {
     /// 锁屏歌词：iOS 不开放锁屏歌词专用位，只能把当前歌词行放进
     /// 专辑字段随行更新，锁屏/灵动岛展开态可见（2026-12-12）。
     func updateLyricLine(_ line: String?) {
-        guard SettingsManager.shared.lockScreenLyrics else {
+        guard SettingsManager.shared.lockScreenLyrics || SettingsManager.shared.notificationLyrics else {
             if lyricLine != nil { lyricLine = nil; info[MPMediaItemPropertyAlbumTitle] = albumTitle; infoCenter.nowPlayingInfo = info }
             return
         }

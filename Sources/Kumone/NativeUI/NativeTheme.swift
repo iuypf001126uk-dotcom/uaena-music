@@ -14,7 +14,16 @@ typealias PlatformLabel = UILabel
 
 /// Platform color and font tokens mirroring `Theme` for native views.
 enum NativeTheme {
-    static let accent = PlatformColor(red: 0.925, green: 0.286, blue: 0.286, alpha: 1) // #EC4949
+    /// 强调色可调（2026-12-12 通用设置）：读用户选择，默认应援红。
+    static var accent: PlatformColor {
+        switch UserDefaults.standard.string(forKey: "settings.accentColor") {
+        case "teal": return PlatformColor(red: 0.10, green: 0.75, blue: 0.72, alpha: 1)
+        case "green": return PlatformColor(red: 0.16, green: 0.72, blue: 0.42, alpha: 1)
+        case "purple": return PlatformColor(red: 0.55, green: 0.36, blue: 0.96, alpha: 1)
+        case "amber": return PlatformColor(red: 0.96, green: 0.62, blue: 0.10, alpha: 1)
+        default: return PlatformColor(red: 0.925, green: 0.286, blue: 0.286, alpha: 1) // #EC4949
+        }
+    }
     static let accentDeep = PlatformColor(red: 0.788, green: 0.161, blue: 0.161, alpha: 1) // #C92929
     static let accentGradientStart = PlatformColor(red: 0.973, green: 0.357, blue: 0.357, alpha: 1)
 
