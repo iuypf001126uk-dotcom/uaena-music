@@ -38,7 +38,7 @@ enum MusicPlatform: String, CaseIterable, Codable, Hashable, Sendable {
     }
 
     /// Whether search is actually connected for this platform.
-    var searchConnected: Bool { self == .netease || self == .kugou }
+    var searchConnected: Bool { true } // 五平台匿名搜索全部接入，免登录
 
     /// Whether account login is actually connected for this platform.
     var loginConnected: Bool { self == .netease }
@@ -229,26 +229,260 @@ struct KugouPlatformAdapter: PlatformAdapter {
     }
 }
 
-/// Framework stub for platforms that are not connected yet (QQ / 汽水 / 波点).
-/// QQ's open protocol references (e.g. Rain120/qq-music-api, MIT) need
-/// account credentials that expire quickly and carry the highest rights
-/// risk; 汽水 and 波点 have no mature open API base. All three stay stubs
-/// until evaluated properly.
-struct StubPlatformAdapter: PlatformAdapter {
-    let platform: MusicPlatform
+/// QQ 音乐匿名搜索（c.y.qq.com 公开搜索接口）+ vkey 取链。
+/// 协议参考开源项目 Rain120/qq-music-api（MIT）登记的公开端点，自行实现；
+/// 付费曲匿名 vkey 会被拒，此时由已启用 LX 音源竞速兜底。
+struct QQPlatformAdapter: PlatformAdapter {
+    let platform: MusicPlatform = .qq
 
     func searchSongs(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
-        throw PlatformAdapterError.notIntegrated(platform)
+        var components = URLComponents(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp")!
+        components.queryItems = [
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "p", value: "1"),
+            URLQueryItem(name: "n", value: String(max(1, min(limit, 50)))),
+            URLQueryItem(name: "w", value: keywords),
+        ]
+        guard let url = components.url else { throw PlatformAdapterError.badResponse(.qq) }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let song = (object["data"] as? [String: Any])?["song"] as? [String: Any],
+              let list = song["list"] as? [[String: Any]] else {
+            throw PlatformAdapterError.badResponse(.qq)
+        }
+        var seen = Set<String>()
+        return list.compactMap { item in
+            guard let mid = item["songmid"] as? String, !mid.isEmpty,
+                  seen.insert(mid).inserted,
+                  let title = item["songname"] as? String else { return nil }
+            let singers = (item["singer"] as? [[String: Any]] ?? [])
+                .compactMap { $0["name"] as? String }.joined(separator: " / ")
+            let albumMid = item["albummid"] as? String ?? ""
+            let cover = albumMid.isEmpty ? nil
+                : URL(string: "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(albumMid).jpg")
+            return PlatformSong(platform: .qq, platformID: mid, title: title,
+                                artist: singers, album: item["albumname"] as? String ?? "",
+                                durationSeconds: item["interval"] as? Int ?? 0, coverURL: cover)
+        }
     }
+
     func songURL(for song: PlatformSong) async throws -> URL {
-        throw PlatformAdapterError.notIntegrated(platform)
+        let body: [String: Any] = [
+            "comm": ["uin": 0, "format": "json", "ct": 24, "cv": 0],
+            "req_0": ["module": "vkey.GetVkeyServer", "method": "CgiGetVkey",
+                      "param": ["guid": "1234567890", "songmid": [song.platformID],
+                                "songtype": [0], "uin": "0", "loginflag": 1, "platform": "20"]],
+        ]
+        var request = URLRequest(url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!,
+                                 timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await URLSession.shared.data(for: request)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let reqData = (object["req_0"] as? [String: Any])?["data"] as? [String: Any],
+              let info = (reqData["midurlinfo"] as? [[String: Any]])?.first,
+              let purl = info["purl"] as? String, !purl.isEmpty,
+              let sip = (reqData["sip"] as? [String])?.first,
+              let url = URL(string: sip + purl) else {
+            throw PlatformAdapterError.noPlayableURL(.qq)
+        }
+        return url
     }
-    func lyrics(for song: PlatformSong) async throws -> String? {
-        throw PlatformAdapterError.notIntegrated(platform)
+
+    func lyrics(for song: PlatformSong) async throws -> String? { nil }
+    func userPlaylists() async throws -> [String] { throw PlatformAdapterError.notLoggedIn(.qq) }
+}
+
+/// 波点音乐（酷我系）匿名搜索 bd-api.kuwo.cn + mobi.kuwo.cn 取链。
+/// 协议参考开源 CharlesPikachu/musicdl（bodian.py）登记的公开端点，自行实现；
+/// 搜索免登录已实测可用，取链受地区版权限制时由 LX 音源兜底。
+struct BodianPlatformAdapter: PlatformAdapter {
+    let platform: MusicPlatform = .bodian
+
+    private var deviceID: String {
+        let key = "uaena.bodianDevID"
+        if let saved = UserDefaults.standard.string(forKey: key) { return saved }
+        let value = Insecure.MD5.hash(data: Data(UUID().uuidString.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        UserDefaults.standard.set(value, forKey: key)
+        return value
     }
-    func userPlaylists() async throws -> [String] {
-        throw PlatformAdapterError.notIntegrated(platform)
+
+    func searchSongs(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
+        var components = URLComponents(string: "https://bd-api.kuwo.cn/api/search/music/list")!
+        components.queryItems = [
+            URLQueryItem(name: "pn", value: "0"),
+            URLQueryItem(name: "rn", value: String(max(1, min(limit, 50)))),
+            URLQueryItem(name: "keyword", value: keywords),
+            URLQueryItem(name: "correct", value: "1"),
+            URLQueryItem(name: "uid", value: "-1"),
+            URLQueryItem(name: "token", value: ""),
+        ]
+        guard let url = components.url else { throw PlatformAdapterError.badResponse(.bodian) }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        for (field, value) in [("User-Agent", "Dart/3.3 (dart:io)"), ("plat", "win"),
+                               ("api-ver", "application/json"), ("channel", "W1"),
+                               ("net", "wifi"), ("ver", "1.1.5"), ("svrver", "13"),
+                               ("devid", deviceID), ("qimei36", deviceID)] {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = (object["data"] as? [String: Any])?["resultList"] as? [[String: Any]] else {
+            throw PlatformAdapterError.badResponse(.bodian)
+        }
+        var seen = Set<String>()
+        return list.compactMap { item in
+            let rawID = (item["id"] as? NSNumber)?.stringValue ?? item["id"] as? String ?? ""
+            guard !rawID.isEmpty, seen.insert(rawID).inserted,
+                  let title = item["name"] as? String ?? item["songName"] as? String else { return nil }
+            return PlatformSong(platform: .bodian, platformID: rawID, title: title,
+                                artist: item["artist"] as? String ?? "",
+                                album: item["album"] as? String ?? "",
+                                durationSeconds: item["duration"] as? Int ?? 0,
+                                coverURL: (item["albumPic"] as? String).flatMap(URL.init(string:)))
+        }
     }
+
+    func songURL(for song: PlatformSong) async throws -> URL {
+        var components = URLComponents(string: "https://mobi.kuwo.cn/mobi.s")!
+        components.queryItems = [
+            URLQueryItem(name: "f", value: "web"),
+            URLQueryItem(name: "user", value: String(Int.random(in: 1_000_000...10_000_000))),
+            URLQueryItem(name: "source", value: "kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk"),
+            URLQueryItem(name: "type", value: "convert_url_with_sign"),
+            URLQueryItem(name: "br", value: "320kmp3"),
+            URLQueryItem(name: "rid", value: song.platformID),
+        ]
+        guard let url = components.url else { throw PlatformAdapterError.badResponse(.bodian) }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Dart/2.19 (dart:io)", forHTTPHeaderField: "User-Agent")
+        request.setValue("ar", forHTTPHeaderField: "plat")
+        request.setValue("aliopen", forHTTPHeaderField: "channel")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = (object["data"] as? [String: Any])?["url"] as? String,
+              raw.hasPrefix("http"), let stream = URL(string: raw) else {
+            throw PlatformAdapterError.noPlayableURL(.bodian)
+        }
+        return stream
+    }
+
+    func lyrics(for song: PlatformSong) async throws -> String? { nil }
+    func userPlaylists() async throws -> [String] { throw PlatformAdapterError.notLoggedIn(.bodian) }
+}
+
+/// 汽水音乐（Luna）匿名搜索 api.qishui.com/luna/search/track +
+/// PC track_v2 两段取链。协议参考开源 guowenye/qishui-api 与
+/// CharlesPikachu/musicdl（soda.py）登记的公开端点，自行实现；
+/// 官方流可能带加密（PlayAuth），拿不到明文流时由 LX 音源兜底。
+struct QishuiPlatformAdapter: PlatformAdapter {
+    let platform: MusicPlatform = .qishui
+
+    func searchSongs(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
+        var components = URLComponents(string: "https://api.qishui.com/luna/search/track")!
+        components.queryItems = [
+            ("device_platform", "android"), ("os", "android"), ("ssmix", "a"),
+            ("channel", "xiaomi_8478_64"), ("aid", "386088"), ("app_name", "luna"),
+            ("version_code", "100198030"), ("version_name", "19.8.0"),
+            ("manifest_version_code", "100198030"), ("update_version_code", "100198030"),
+            ("resolution", "1080*1920"), ("dpi", "480"), ("device_type", "ABR-AL80"),
+            ("device_brand", "HUAWEI"), ("language", "zh"), ("os_api", "35"),
+            ("os_version", "15"), ("ac", "wifi"), ("device_model", "ABR-AL80"),
+            ("package", "com.luna.music"),
+            ("device_id", "2204957404565290"), ("iid", "2204957404569386"),
+            ("q", keywords), ("cursor", "0"),
+            ("count", String(max(1, min(limit, 20)))),
+        ].map { URLQueryItem(name: $0.0, value: $0.1) }
+        guard let url = components.url else { throw PlatformAdapterError.badResponse(.qishui) }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("LunaPC/3.4.0(388267242)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw PlatformAdapterError.badResponse(.qishui)
+        }
+        // 结果结构：result_groups[].data[].entity.track（不同版本字段略有差异，宽容解析）
+        var tracks: [[String: Any]] = []
+        func collect(_ value: Any) {
+            if let dict = value as? [String: Any] {
+                if let entity = dict["entity"] as? [String: Any],
+                   let track = entity["track"] as? [String: Any] { tracks.append(track) }
+                for child in dict.values { collect(child) }
+            } else if let array = value as? [Any] {
+                for child in array { collect(child) }
+            }
+        }
+        collect(object)
+        var seen = Set<String>()
+        return tracks.compactMap { track in
+            let rawID = (track["id"] as? NSNumber)?.stringValue ?? track["id"] as? String ?? ""
+            guard !rawID.isEmpty, seen.insert(rawID).inserted,
+                  let title = track["name"] as? String else { return nil }
+            let artists = (track["artists"] as? [[String: Any]] ?? [])
+                .compactMap { $0["name"] as? String }.joined(separator: " / ")
+            let album = track["album"] as? [String: Any]
+            var cover: URL?
+            if let coverDict = album?["url_cover"] as? [String: Any],
+               let base = (coverDict["urls"] as? [String])?.first,
+               let uri = coverDict["uri"] as? String {
+                cover = URL(string: base + uri + "~c5_500x500.jpg")
+            }
+            let durationMS = (track["duration"] as? NSNumber)?.intValue ?? 0
+            return PlatformSong(platform: .qishui, platformID: rawID, title: title,
+                                artist: artists, album: album?["name"] as? String ?? "",
+                                durationSeconds: durationMS > 10000 ? durationMS / 1000 : durationMS,
+                                coverURL: cover)
+        }
+    }
+
+    func songURL(for song: PlatformSong) async throws -> URL {
+        var components = URLComponents(string: "https://api.qishui.com/luna/pc/track_v2")!
+        components.queryItems = [
+            ("aid", "386088"), ("app_name", "luna_pc"), ("region", "cn"),
+            ("geo_region", "cn"), ("os_region", "cn"), ("device_id", "3753066532709850"),
+            ("iid", "850377327519292"), ("version_name", "3.4.0"),
+            ("version_code", "30040000"), ("channel", "official"),
+            ("device_platform", "windows"), ("device_type", "Windows"),
+            ("os_version", "Windows 10"),
+        ].map { URLQueryItem(name: $0.0, value: $0.1) }
+        guard let url = components.url else { throw PlatformAdapterError.badResponse(.qishui) }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("LunaPC/3.4.0(388267242)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "track_id": song.platformID, "media_type": "track",
+            "queue_type": "search_one_track", "scene_name": "search",
+        ])
+        let (data, _) = try await URLSession.shared.data(for: request)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let playerInfo = (object["track_player"] as? [String: Any])?["url_player_info"] as? String,
+              let infoURL = URL(string: playerInfo) else {
+            throw PlatformAdapterError.noPlayableURL(.qishui)
+        }
+        let (infoData, _) = try await URLSession.shared.data(from: infoURL)
+        guard let info = try? JSONSerialization.jsonObject(with: infoData) as? [String: Any],
+              let list = ((info["Result"] as? [String: Any])?["Data"] as? [String: Any])?["PlayInfoList"] as? [[String: Any]] else {
+            throw PlatformAdapterError.noPlayableURL(.qishui)
+        }
+        // 只用无加密的明文流；带 PlayAuth 的加密流不硬解，交给 LX 音源兜底。
+        for item in list where (item["PlayAuth"] as? String ?? "").isEmpty {
+            if let raw = item["MainPlayUrl"] as? String ?? item["BackupPlayUrl"] as? String,
+               let stream = URL(string: raw) { return stream }
+        }
+        throw PlatformAdapterError.noPlayableURL(.qishui)
+    }
+
+    func lyrics(for song: PlatformSong) async throws -> String? { nil }
+    func userPlaylists() async throws -> [String] { throw PlatformAdapterError.notLoggedIn(.qishui) }
 }
 
 enum PlatformAdapters {
@@ -256,7 +490,9 @@ enum PlatformAdapters {
         switch platform {
         case .netease: return NeteasePlatformAdapter()
         case .kugou: return KugouPlatformAdapter()
-        case .qishui, .qq, .bodian: return StubPlatformAdapter(platform: platform)
+        case .qq: return QQPlatformAdapter()
+        case .bodian: return BodianPlatformAdapter()
+        case .qishui: return QishuiPlatformAdapter()
         }
     }
 }
@@ -312,10 +548,8 @@ final class PlatformAccountStore: ObservableObject {
                 return profile.nickname
             }
             return String(localized: "未登录")
-        case .kugou:
-            return String(localized: "未登录 · 搜索已接入")
-        case .qishui, .qq, .bodian:
-            return String(localized: "未登录 · 待接入")
+        case .kugou, .qishui, .qq, .bodian:
+            return String(localized: "免登录搜索 · 账号待接入")
         }
     }
 

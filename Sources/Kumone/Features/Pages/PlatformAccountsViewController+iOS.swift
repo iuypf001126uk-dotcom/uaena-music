@@ -51,7 +51,7 @@ final class PlatformAccountsViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         section == 0
-            ? String(localized: "轻点卡片登录或查看账号；关闭的平台不参与聚合搜索与首页栏目。目前网易云登录与酷狗搜索已接入，其余平台待接入。")
+            ? String(localized: "五平台搜索全部免登录接入（探索页可切换/聚合）；登录只用于账号歌单与会员音质。关闭的平台不参与聚合搜索。")
             : String(localized: "导出内容包含网易云登录凭据，请勿分享给他人。")
     }
 
@@ -94,10 +94,8 @@ final class PlatformAccountsViewController: UITableViewController {
             } else {
                 AppRouter.shared.openLogin()
             }
-        case .kugou:
-            showMessage(String(localized: "酷狗音乐搜索已接入（探索页搜索可切换到酷狗）；账号登录尚未接入。"))
-        case .qishui, .qq, .bodian:
-            showMessage(String(localized: "\(platform.displayName)尚未接入，敬请期待。"))
+        case .kugou, .qishui, .qq, .bodian:
+            showMessage(String(localized: "\(platform.displayName)免登录搜索已接入（探索页搜索可切换）；播放优先官方地址，拿不到自动走已启用音源竞速。账号登录后续接入。"))
         }
     }
 
