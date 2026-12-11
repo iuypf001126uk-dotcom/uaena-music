@@ -1,0 +1,49 @@
+name: iOS unsigned IPA debug
+
+# Manual only: this is a private repo and macOS runner minutes are limited,
+# so builds happen on demand, not on every push.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-debug
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Archive iOS app (unsigned)
+        run: |
+          xcodebuild archive -jobs 1 \
+            -workspace ios/KumoneIOS.xcworkspace \
+            -scheme KumoneIOS \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/UaenaMusic.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/UaenaMusic.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+          echo "App bundle: $APP"
+          test -n "$APP"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry UaenaMusic-unsigned.ipa Payload
+          ls -lh UaenaMusic-unsigned.ipa
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: UaenaMusic-unsigned-ipa
+          path: ${{ runner.temp }}/UaenaMusic-unsigned.ipa
+          if-no-files-found: error
