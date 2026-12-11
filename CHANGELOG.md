@@ -20,6 +20,9 @@
 - **Account list borders**: hard white frames removed for faint glass cards, subtitle no longer overlaps the enable switch, bottom clearance increased.
 - **Login status check**: QR pages add an "我已扫码，检查登录状态" button with immediate result, live waiting countdown, success auto-closes and refreshes account state; switching to QR dismisses the keyboard.
 - **Glass row cards & dynamics**: list rows are independent high-transparency glass cards (highlight edge, faint stroke, rounded, spaced) with spring press feedback; bottom-bar collapse/pill slide and player press animations retained.
+- **Typography**: card titles/subtitles/badges bumped a size with clearer hierarchy.
+- **相声 tab**: bottom bar is now 推荐/探索/相声/音乐库; the Ximalaya crosstalk zone sits beside Explore with full-screen custom background.
+- **Customize button placement**: all pages put it in the navigation bar beside existing controls, never overlapping content buttons.
 - **Now playing redesign**: large clear-glass play disc with symmetric glass skip buttons, bigger artwork radius, clearer title/time, and Chinese labels under every bottom-row button (歌词/隔空/音效/音源/K歌/音量/列表).
 
 ### Added
@@ -41,6 +44,9 @@
 - **账号列表边框**：取消生硬白框改极淡玻璃卡，副标题不再压「启用」开关，底部安全间距补足。
 - **登录状态检查**：扫码页加「我已扫码，检查登录状态」按钮立即出结果，等待状态实时倒计时，成功自动关闭并刷新账号状态；切扫码自动收键盘。
 - **玻璃行卡与动态**：列表每行独立高透玻璃卡（边缘高光、细描边、圆角、行间留白）+弹簧按压反馈；底栏收缩/胶囊滑动与播放钮按压动画保留。
+- **字体排版**：卡片标题/副标题/徽章字号上调一档，层级更分明。
+- **相声专区**：底栏改推荐/探索/相声/音乐库，喜马拉雅相声专区在探索旁，全屏自定义背景。
+- **定制按钮位置**：全 App 进导航栏与既有控件并排，绝不遮挡内容按钮。
 - **播放页重做**：中央大圆形清玻璃播放钮+对称玻璃切歌钮、封面圆角加大、标题与时间更清晰，底部功能排每钮带中文标签（歌词/隔空/音效/音源/K歌/音量/列表）。
 
 ### 新增

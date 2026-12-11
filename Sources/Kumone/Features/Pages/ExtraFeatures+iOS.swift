@@ -128,7 +128,7 @@ private func extraMakeButton(_ title: String, symbol: String? = nil,
 @MainActor
 private func extraInstallGradient(on viewController: UIViewController) {
     // 与全 App 一致的高透明彩色背板，不再用单独的淡渐变。
-    viewController.installGlassBackdrop()
+    viewController.installGlassBackdrop(inNavigationBar: true)
 }
 
 /// 远程封面加载（带内存缓存），失败保持占位图。

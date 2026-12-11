@@ -41,12 +41,12 @@ final class FeatureCardView: UIView {
         coverShade.colors = [UIColor.black.withAlphaComponent(0.1).cgColor, UIColor.black.withAlphaComponent(0.68).cgColor]
         icon.tintColor = .white
         icon.contentMode = .topLeft
-        dateLabel.font = .systemFont(ofSize: 10, weight: .bold)
+        dateLabel.font = .systemFont(ofSize: 11, weight: .bold)
         dateLabel.textColor = .white
         dateLabel.textAlignment = .center
-        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
+        titleLabel.font = .systemFont(ofSize: 17, weight: .bold)
         titleLabel.textColor = .white
-        subtitleLabel.font = .systemFont(ofSize: 11)
+        subtitleLabel.font = .systemFont(ofSize: 12.5)
         subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.75)
         for view in [icon, dateLabel, titleLabel, subtitleLabel] {
             view.layer.shadowColor = UIColor.black.cgColor

@@ -15,8 +15,8 @@
 import UIKit
 
 final class CoverCardView: UIView {
-    static let titleFont = UIFont.systemFont(ofSize: 13, weight: .medium)
-    static let subtitleFont = UIFont.systemFont(ofSize: 11)
+    static let titleFont = UIFont.systemFont(ofSize: 15, weight: .medium)
+    static let subtitleFont = UIFont.systemFont(ofSize: 12.5)
     static let titleLineHeight: CGFloat = ceil(titleFont.lineHeight)
     static let subtitleLineHeight: CGFloat = ceil(subtitleFont.lineHeight)
     static let spacing: CGFloat = 8
@@ -61,7 +61,7 @@ final class CoverCardView: UIView {
         border.fillColor = nil
         border.lineWidth = 0.5
         layer.addSublayer(border)
-        captionLabel.font = .systemFont(ofSize: 10, weight: .medium)
+        captionLabel.font = .systemFont(ofSize: 11, weight: .medium)
         captionLabel.textColor = UIColor.white.withAlphaComponent(0.9)
         titleLabel.font = Self.titleFont
         titleLabel.textColor = .label
@@ -152,7 +152,7 @@ final class PlayCountBadgeView: UIView {
                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 8, weight: .bold))
         icon.tintColor = .white
         icon.contentMode = .center
-        label.font = .systemFont(ofSize: 10, weight: .semibold)
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
         label.textColor = .white
         for view in [blur, shade, icon, label] { addSubview(view) }
         isUserInteractionEnabled = false
@@ -186,8 +186,8 @@ final class ArtistCardView: UIView {
         var fontSize: CGFloat
         var showsBorder: Bool
 
-        static let standard = Metrics(imageSize: 128, spacing: 10, fontSize: 13, showsBorder: true)
-        static let collection = Metrics(imageSize: 128, spacing: 10, fontSize: 13, showsBorder: false)
+        static let standard = Metrics(imageSize: 128, spacing: 10, fontSize: 14.5, showsBorder: true)
+        static let collection = Metrics(imageSize: 128, spacing: 10, fontSize: 14.5, showsBorder: false)
         static let similarCompact = Metrics(imageSize: 80, spacing: 8, fontSize: 12, showsBorder: false)
         static let similarRegular = Metrics(imageSize: 100, spacing: 8, fontSize: 12, showsBorder: false)
 

@@ -5,12 +5,13 @@ import UIKit
 
 /// iPhone tabs.
 enum IOSTab: String, Hashable, CaseIterable {
-    case home, explore, fm, search, library
+    case home, explore, xiangsheng, fm, search, library
 
     var title: String {
         switch self {
         case .home: return String(localized: "推荐")
         case .explore: return String(localized: "探索")
+        case .xiangsheng: return String(localized: "相声")
         case .fm: return String(localized: "漫游")
         case .search: return String(localized: "搜索")
         case .library: return String(localized: "音乐库")
@@ -22,6 +23,7 @@ enum IOSTab: String, Hashable, CaseIterable {
         switch self {
         case .home: return "house"
         case .explore: return "safari"
+        case .xiangsheng: return "theatermasks"
         case .fm: return "wave.3.right.circle"
         case .search: return "magnifyingglass"
         case .library: return "music.note.list"
@@ -238,6 +240,7 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         switch tab {
         case .home: return HomeViewController()
         case .explore: return ExploreViewController()
+        case .xiangsheng: return XimalayaCrosstalkViewController()
         case .fm: return FMViewController()
         case .search: return SearchViewController(query: "")
         case .library: return IOSLibraryViewController()
@@ -252,12 +255,12 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
 
     // MARK: Tab customization (#110)
 
-    /// Uaena Music信息架构（参考用户视频布局）：固定三标签
-    /// 推荐 / 探索 / 音乐库 + 悬浮播放条。漫游与搜索不再占标签位：
+    /// Uaena Music信息架构：固定四标签
+    /// 推荐 / 探索 / 相声 / 音乐库 + 悬浮播放条。漫游与搜索不再占标签位：
     /// 搜索入口在推荐与探索页的导航栏，漫游从推荐页卡片进入。
     /// 旧的标签开关设置保留但不再影响标签栏。
     private static func tabs(explore: Bool, fm: Bool, search: Bool) -> [IOSTab] {
-        [.home, .explore, .library]
+        [.home, .explore, .xiangsheng, .library]
     }
 
     /// The tab whose stack is selected now.
