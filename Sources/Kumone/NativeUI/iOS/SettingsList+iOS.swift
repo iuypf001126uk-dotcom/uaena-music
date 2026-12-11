@@ -253,15 +253,21 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         }
     }
 
+    private static func firstButton(in view: UIView) -> UIButton? {
+        if let button = view as? UIButton { return button }
+        for subview in view.subviews {
+            if let found = firstButton(in: subview) { return found }
+        }
+        return nil
+    }
+
     private func refreshCollapseChevrons() {
         for (index, section) in sections.enumerated() {
             let path = IndexPath(item: 0, section: index)
             guard let header = collectionView.supplementaryView(
                 forElementKind: UICollectionView.elementKindSectionHeader, at: path)
                 as? UICollectionViewListCell,
-                  let accessory = header.accessories.first
-            else { continue }
-            guard let button = accessory.customViewConfiguration?.customView as? UIButton
+                  let button = Self.firstButton(in: header)
             else { continue }
             let isCollapsed = collapsedSections.contains(section.id)
             button.setImage(UIImage(systemName: isCollapsed ? "chevron.right" : "chevron.down",
