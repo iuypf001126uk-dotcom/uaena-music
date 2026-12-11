@@ -10,7 +10,7 @@ import WebKit
 /// to the platform's official endpoints and the local Keychain.
 @MainActor
 final class PlatformLoginViewController: UIViewController {
-    private let platform: MusicPlatform
+    private var platform: MusicPlatform
     private let qrImageView = UIImageView()
     private let statusLabel = UILabel()
     private let phoneField = UITextField()
@@ -23,6 +23,9 @@ final class PlatformLoginViewController: UIViewController {
     private var pollTask: Task<Void, Never>?
     /// 当前二维码的一次状态查询（「我已扫码」按钮立即查，不用干等轮询）。
     private var manualPoll: (() async throws -> PlatformLoginService.QRLoginState)?
+    private var platformButtons: [MusicPlatform: UIButton] = [:]
+    private let qqChannel = UISegmentedControl(items: ["QQ", String(localized: "微信"), String(localized: "QQ音乐")])
+    private let spinner = UIActivityIndicatorView(style: .large)
 
     init(platform: MusicPlatform) {
         self.platform = platform
@@ -34,7 +37,7 @@ final class PlatformLoginViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = String(localized: "\(platform.displayName)登录")
+        title = String(localized: "登录账号")
         installGlassBackdrop(inNavigationBar: true)
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(close))
@@ -73,11 +76,33 @@ final class PlatformLoginViewController: UIViewController {
         // QQ 无手机号登录通道：去掉假标签只留扫码（2026-12-11
         // 装机反馈填完才报「请用扫码登录」）。网易云走独立登录页。
         // 波点手机号接口实测 404 为假入口，同 QQ 只留扫码。
-        if platform == .qq || platform == .netease || platform == .bodian {
+        if platform == .qq || platform == .bodian {
             segment.isHidden = true
         }
         segment.addAction(UIAction { [weak self] _ in self?.segmentChanged() }, for: .valueChanged)
+        // 五平台图标排（视频形式）：点选切换并自动获取该平台二维码，
+        // 选中红色高亮；喜马拉雅在账号管理第六入口。
+        let platformRow = UIStackView()
+        platformRow.axis = .horizontal
+        platformRow.distribution = .fillEqually
+        platformRow.spacing = 8
+        for item in [MusicPlatform.netease, .qq, .kugou, .qishui, .bodian] {
+            var config = UIButton.Configuration.tinted()
+            config.title = item.shortName
+            config.cornerStyle = .capsule
+            config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 4, bottom: 10, trailing: 4)
+            let button = UIButton(configuration: config)
+            button.addAction(UIAction { [weak self] _ in self?.switchPlatform(item) }, for: .touchUpInside)
+            platformButtons[item] = button
+            platformRow.addArrangedSubview(button)
+        }
+        stack.addArrangedSubview(platformRow)
         stack.addArrangedSubview(segment)
+        GlassStyle.styleSegmented(qqChannel)
+        qqChannel.selectedSegmentIndex = 0
+        qqChannel.isHidden = platform != .qq
+        qqChannel.addAction(UIAction { [weak self] _ in self?.updateQQChannelHint() }, for: .valueChanged)
+        stack.addArrangedSubview(qqChannel)
 
         // QR first (default).
         qrStack.axis = .vertical
@@ -98,8 +123,18 @@ final class PlatformLoginViewController: UIViewController {
         qrStack.addArrangedSubview(makeButton(String(localized: "我已扫码，检查登录状态")) { [weak self] in
             self?.checkLoginNow()
         })
-        qrStack.addArrangedSubview(makeButton(String(localized: "刷新二维码")) { [weak self] in
+        spinner.color = .systemRed
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        qrImageView.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: qrImageView.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: qrImageView.centerYAnchor),
+        ])
+        qrStack.addArrangedSubview(makeButton(String(localized: "刷新二维码"), primary: true) { [weak self] in
             self?.startQR()
+        })
+        qrStack.addArrangedSubview(makeButton(String(localized: "取消")) { [weak self] in
+            self?.close()
         })
         qrStack.addArrangedSubview(makeButton(String(localized: "保存二维码到相册")) { [weak self] in
             self?.saveQRToAlbum()
@@ -209,7 +244,7 @@ final class PlatformLoginViewController: UIViewController {
         field.heightAnchor.constraint(equalToConstant: 48).isActive = true
     }
 
-    private func makeButton(_ title: String, destructive: Bool = false,
+    private func makeButton(_ title: String, destructive: Bool = false, primary: Bool = false,
                             action: @escaping () -> Void) -> UIButton {
         // 玻璃按钮：iOS 26 用系统 glass configuration，旧系统半透明
         // tinted，不要实心蓝大按钮。
@@ -221,6 +256,11 @@ final class PlatformLoginViewController: UIViewController {
             config.baseBackgroundColor = destructive
                 ? UIColor.systemRed.withAlphaComponent(0.35)
                 : UIColor.systemBlue.withAlphaComponent(0.28)
+        }
+        if primary {
+            config = .filled()
+            config.baseBackgroundColor = .systemRed
+            config.baseForegroundColor = .white
         }
         config.title = title
         config.cornerStyle = .capsule
@@ -255,8 +295,42 @@ final class PlatformLoginViewController: UIViewController {
 
     // MARK: QR login (all platforms)
 
+    private func switchPlatform(_ item: MusicPlatform) {
+        guard item != platform else { return }
+        platform = item
+        title = String(localized: "登录账号")
+        segment.isHidden = platform == .qq || platform == .bodian
+        qqChannel.isHidden = platform != .qq
+        segment.selectedSegmentIndex = 0
+        qrStack.isHidden = false
+        phoneStack.isHidden = true
+        startQR()
+    }
+
+    private func updateQQChannelHint() {
+        let names = ["QQ", String(localized: "微信"), String(localized: "QQ音乐")]
+        let name = names[max(0, min(qqChannel.selectedSegmentIndex, 2))]
+        statusLabel.text = qqChannel.selectedSegmentIndex == 1
+            ? String(localized: "请使用微信扫描二维码并确认登录（微信可能不支持相册识别，需另一台设备扫码）")
+            : String(localized: "请使用\(name)扫描二维码并确认登录")
+    }
+
+    private func refreshPlatformSelection() {
+        for (item, button) in platformButtons {
+            var config = button.configuration
+            config?.baseBackgroundColor = item == platform
+                ? UIColor.systemRed.withAlphaComponent(0.85)
+                : UIColor.systemBlue.withAlphaComponent(0.16)
+            config?.baseForegroundColor = item == platform ? .white : .label
+            button.configuration = config
+        }
+    }
+
     private func startQR() {
         pollTask?.cancel()
+        refreshPlatformSelection()
+        spinner.startAnimating()
+        qrImageView.image = nil
         statusLabel.textColor = .secondaryLabel
         statusLabel.text = String(localized: "正在获取二维码…")
         pollTask = Task { @MainActor [weak self] in
@@ -274,6 +348,7 @@ final class PlatformLoginViewController: UIViewController {
                         }
                     }
                     self.qrImageView.image = UIImage(data: session.imageData)
+                    self.spinner.stopAnimating()
                     self.statusLabel.text = self.scanHint()
                     var failures = 0
                     var elapsed = 0
@@ -321,22 +396,43 @@ final class PlatformLoginViewController: UIViewController {
                     let session = try await PlatformLoginService.qishuiQRSession()
                     self.manualPoll = { try await PlatformLoginService.qishuiQRPoll(session) }
                     self.qrImageView.image = UIImage(data: session.imageData)
+                    self.spinner.stopAnimating()
                     self.statusLabel.text = self.scanHint()
                     try await self.pollLoop { try await PlatformLoginService.qishuiQRPoll(session) }
                 case .kugou:
                     let session = try await PlatformLoginService.kugouQRSession()
                     self.manualPoll = { try await PlatformLoginService.kugouQRPoll(session) }
                     self.qrImageView.image = UIImage(data: session.imageData)
+                    self.spinner.stopAnimating()
                     self.statusLabel.text = self.scanHint()
                     try await self.pollLoop { try await PlatformLoginService.kugouQRPoll(session) }
                 case .bodian:
                     let session = try await PlatformLoginService.bodianQRSession()
                     self.manualPoll = { try await PlatformLoginService.bodianQRPoll(session) }
                     self.qrImageView.image = Self.qrImage(content: session.qrContent)
+                    self.spinner.stopAnimating()
                     self.statusLabel.text = self.scanHint()
                     try await self.pollLoop { try await PlatformLoginService.bodianQRPoll(session) }
                 case .netease:
-                    self.statusLabel.text = String(localized: "网易云音乐请在账号管理页扫码登录")
+                    let unikey = try await MusicAPI.qrKey()
+                    let poll: () async throws -> PlatformLoginService.QRLoginState = {
+                        let check = try await MusicAPI.qrCheck(unikey: unikey)
+                        switch check.code {
+                        case 800: return .expired
+                        case 802: return .scanned
+                        case 803:
+                            return .success(PlatformCredential(
+                                nickname: check.nickname ?? String(localized: "网易云用户"),
+                                cookies: [:], token: nil, userID: nil))
+                        default: return .waiting
+                        }
+                    }
+                    self.manualPoll = poll
+                    self.qrImageView.image = Self.qrImage(
+                        content: MusicAPI.qrLoginURL(unikey: unikey) ?? unikey)
+                    self.spinner.stopAnimating()
+                    self.statusLabel.text = self.scanHint()
+                    try await self.pollLoop(poll)
                 }
             } catch {
                 if !Task.isCancelled { self.showError(error) }

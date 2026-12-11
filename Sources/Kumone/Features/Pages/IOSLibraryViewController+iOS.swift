@@ -239,7 +239,10 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         switch item {
         case .login:
             collectionView.deselectItem(at: indexPath, animated: true)
-            AppRouter.shared.openLogin()
+            let login = PlatformLoginViewController(platform: .netease)
+            let nav = UINavigationController(rootViewController: login)
+            nav.modalPresentationStyle = .pageSheet
+            present(nav, animated: true)
             return
         case .platforms:
             collectionView.deselectItem(at: indexPath, animated: true)
