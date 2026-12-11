@@ -544,7 +544,7 @@ private final class AccountSwitcherViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        view.backgroundColor = UIColor.black.withAlphaComponent(0.45)
         let catcher = UIControl()
         catcher.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchUpInside)
         view.addPinnedSubview(catcher)
@@ -595,6 +595,35 @@ private final class AccountSwitcherViewController: UIViewController {
         manage.addAction(UIAction { [weak self] _ in
             self?.dismiss(animated: true) { self?.onManage?() }
         }, for: .touchUpInside)
+        // 透明度调节（2026-12-12 用户要求，与背景定制同款滑杆，
+        // 不加图片上传）：绑定全局玻璃透明度，实时生效并持久化，
+        // 同类玻璃弹窗一并跟随。弹窗太透看不清时往左拉变实。
+        let opacityRow = UIStackView()
+        opacityRow.axis = .horizontal
+        opacityRow.spacing = 10
+        opacityRow.alignment = .center
+        let opacityLabel = UILabel()
+        opacityLabel.text = String(localized: "透明度")
+        opacityLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        opacityLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let opacityValue = UILabel()
+        opacityValue.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        opacityValue.textColor = .secondaryLabel
+        opacityValue.setContentHuggingPriority(.required, for: .horizontal)
+        let opacitySlider = UISlider()
+        opacitySlider.minimumValue = 0
+        opacitySlider.maximumValue = 1
+        opacitySlider.value = Float(SettingsManager.shared.glassTransparency)
+        opacityValue.text = "\(Int((SettingsManager.shared.glassTransparency * 100).rounded()))%"
+        opacitySlider.addAction(UIAction { _ in
+            let value = (Double(opacitySlider.value) * 20).rounded() / 20
+            SettingsManager.shared.glassTransparency = value
+            opacityValue.text = "\(Int((value * 100).rounded()))%"
+        }, for: .valueChanged)
+        opacityRow.addArrangedSubview(opacityLabel)
+        opacityRow.addArrangedSubview(opacitySlider)
+        opacityRow.addArrangedSubview(opacityValue)
+        stack.addArrangedSubview(opacityRow)
         stack.addArrangedSubview(manage)
         stack.setCustomSpacing(14, after: subtitle)
         stack.setCustomSpacing(16, after: stack.arrangedSubviews[stack.arrangedSubviews.count - 2])

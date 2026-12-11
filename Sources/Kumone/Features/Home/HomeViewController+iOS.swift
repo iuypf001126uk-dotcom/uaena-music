@@ -328,25 +328,9 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             lastShownSourceNote = note
             ToastCenter.shared.show(note)
         }
-        // 参考视频顶部横滑大渐变卡：每个启用平台一张「每日 30 首」，
-        // 左上平台名、底部专属推荐加歌手名单；点选即切换推荐来源
-        // （移到账号管理第一位，推荐仍跟随第一位启用账号）。
-        let artistsLine: String = {
-            let names = model.platformShelves.first?.songs.prefix(4).map(\.artist)
-                ?? model.topArtists.prefix(4).map(\.name)
-            let unique = Array(NSOrderedSet(array: names)) as? [String] ?? names
-            return unique.isEmpty ? "" : unique.joined(separator: "、") + String(localized: " 以及其他")
-        }()
-        var featureItems: [Item] = PlatformAccountStore.shared.enabledInOrder.map { platform in
-            .feature(FeatureCardModel(kind: .daily, platform: platform,
-                                      bigTitle: String(localized: "每日 30 首"),
-                                      artistsLine: platform == model.sourcePlatform ? artistsLine : nil))
-        }
-        if model.sourcePlatform == .netease {
-            featureItems += [.feature(FeatureCardModel(kind: .fm)),
-                             .feature(FeatureCardModel(kind: .heartbeat))]
-        }
-        add(.features, featureItems)
+        // 2026-12-12 用户：「上面这个专属推荐不要，重新排版」——
+        // 顶部专属推荐大标题与每日30首大渐变卡整块去掉，直接以
+        // 歌曲货架排布；平台切换走点头像，第一位启用账号决定推荐。
         for (index, shelf) in model.platformShelves.enumerated() {
             add(.platformShelf(index), shelf.songs.prefix(6).map(Item.platformSong))
         }

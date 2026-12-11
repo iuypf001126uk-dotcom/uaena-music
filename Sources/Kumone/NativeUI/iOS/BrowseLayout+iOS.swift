@@ -155,8 +155,9 @@ enum IOSPageMetrics {
 final class SectionHeaderView: UICollectionReusableView {
     static let reuseIdentifier = "SectionHeaderView"
     static var titleFont: UIFont {
-        let base = UIFont.preferredFont(forTextStyle: .title2)
-        return UIFontMetrics(forTextStyle: .title2).scaledFont(
+        // 2026-12-12 重新排版：分区标题收敛到 title3，不压背景人脸。
+        let base = UIFont.preferredFont(forTextStyle: .title3)
+        return UIFontMetrics(forTextStyle: .title3).scaledFont(
             for: .systemFont(ofSize: base.pointSize, weight: .semibold))
     }
 
