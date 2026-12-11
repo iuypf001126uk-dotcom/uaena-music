@@ -128,7 +128,7 @@ enum CustomBackgroundStore {
     }
     /// 一键用到全局：当前页背景图+四项参数设为全局默认，并清除
     /// 所有逐页定制差异，全 App 页面实时跟随全局。
-    static func applyToGlobal(from key: String, params: [String: Double]) {
+    @MainActor static func applyToGlobal(from key: String, params: [String: Double]) {
         let fm = FileManager.default
         if key != "global" {
             try? fm.removeItem(at: fileURL(for: "global"))
