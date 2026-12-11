@@ -21,7 +21,7 @@ jobs:
 
       - name: Archive iOS app (unsigned)
         run: |
-          xcodebuild archive -jobs 3 \
+          xcodebuild archive -jobs 2 \
             -workspace ios/KumoneIOS.xcworkspace \
             -scheme KumoneIOS \
             -configuration Release \
