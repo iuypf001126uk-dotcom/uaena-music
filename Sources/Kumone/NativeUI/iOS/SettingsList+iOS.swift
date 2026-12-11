@@ -259,7 +259,8 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
             guard let header = collectionView.supplementaryView(
                 forElementKind: UICollectionView.elementKindSectionHeader, at: path)
                 as? UICollectionViewListCell,
-                  case let .customView(configuration: config)? = header.accessories.first,
+                  let accessory = header.accessories.first,
+                  case .customView(let config) = accessory,
                   let button = config.customView as? UIButton
             else { continue }
             let isCollapsed = collapsedSections.contains(section.id)
