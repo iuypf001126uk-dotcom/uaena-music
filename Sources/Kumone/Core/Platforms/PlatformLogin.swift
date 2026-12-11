@@ -326,6 +326,10 @@ enum PlatformLoginService {
 
     enum QRLoginState {
         case waiting, scanned, expired
+        /// 2046 二次验证：服务端给出官方验证页 URL，打开完成后再轮询
+        /// （2026-12-12 用户抓包确认：status new 后返回 2046 +
+        /// verify_ways + url，此前只抛错导致一直等待）。
+        case secondVerification(URL)
         case success(PlatformCredential)
     }
 
@@ -346,9 +350,14 @@ enum PlatformLoginService {
               let payload = object["data"] as? [String: Any] else {
             throw PlatformLoginError.message(String(localized: "登录状态查询失败"))
         }
+        let errorCode = (payload["error_code"] as? NSNumber)?.intValue ?? 0
+        if errorCode == 2046, let urlText = payload["url"] as? String,
+           let url = URL(string: urlText) {
+            return .secondVerification(url)
+        }
         switch payload["status"] as? String ?? "" {
         case "new", "waiting", "":
-            if (payload["error_code"] as? NSNumber)?.intValue ?? 0 != 0 {
+            if errorCode != 0 {
                 let desc = payload["description"] as? String
                 throw PlatformLoginError.message(desc ?? String(localized: "登录失败"))
             }

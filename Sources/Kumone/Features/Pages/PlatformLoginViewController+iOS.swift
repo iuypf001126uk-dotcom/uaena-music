@@ -160,6 +160,14 @@ final class PlatformLoginViewController: UIViewController {
     /// 页面完成登录/二次验证，会话 Cookie 同步回账号管理核实。
     /// 扫码/手机号保留作备选。QQ/汽水优先此路线绕开轮询卡点。
     private func openOfficialWebLogin() {
+        // 汽水网页入口实测跳抖音宣传落地页（sso.douyin.com 裸域名
+        // 无 aid/next 参数被导流下载页），下线假入口，改手机号。
+        if platform == .qishui {
+            segment.selectedSegmentIndex = 1
+            segmentChanged()
+            statusLabel.text = String(localized: "汽水网页登录会跳到抖音宣传页，已下线该入口；请用手机号验证码登录，或扫码后按提示完成二次验证")
+            return
+        }
         pollTask?.cancel()
         let web = OfficialWebLoginViewController(platform: platform) { [weak self] credential in
             self?.finish(credential)
@@ -355,6 +363,11 @@ final class PlatformLoginViewController: UIViewController {
                 case .expired:
                     self.statusLabel.text = String(localized: "二维码已失效，正在自动刷新，请扫新码")
                     self.startQR()
+                case .secondVerification(let url):
+                    self.statusLabel.text = String(localized: "需要完成二次验证，正在打开官方验证页…")
+                    if let manualPoll = self.manualPoll {
+                        self.openSecondVerification(url: url, resume: manualPoll)
+                    }
                 case .success(let credential):
                     self.finish(credential)
                 }
@@ -405,11 +418,35 @@ final class PlatformLoginViewController: UIViewController {
                 statusLabel.text = String(localized: "二维码已失效，正在自动刷新…")
                 startQR()
                 return
+            case .secondVerification(let url):
+                statusLabel.text = String(localized: "已扫码确认，需要完成二次验证，正在打开官方验证页…")
+                RunLog.info(.login, "\(platform.shortName) 扫码需二次验证（2046），打开官方验证页 \(url.host ?? "")")
+                openSecondVerification(url: url, resume: poll)
+                return
             case .success(let credential):
                 finish(credential)
                 return
             }
         }
+    }
+
+    /// 打开服务端给出的官方二次验证页，关闭后恢复轮询同一二维码。
+    private func openSecondVerification(url: URL, resume poll: @escaping () async throws -> PlatformLoginService.QRLoginState) {
+        let web = OfficialWebLoginViewController(platform: platform, customURL: url) { [weak self] credential in
+            self?.finish(credential)
+        }
+        web.onClose = { [weak self] in
+            guard let self else { return }
+            self.statusLabel.text = String(localized: "验证完成，正在确认登录状态…")
+            self.pollTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                do { try await self.pollLoop(poll) }
+                catch { if !Task.isCancelled { self.showError(error) } }
+            }
+        }
+        let nav = UINavigationController(rootViewController: web)
+        nav.modalPresentationStyle = .pageSheet
+        present(nav, animated: true)
     }
 
     private static func qrImage(content: String) -> UIImage? {
@@ -518,9 +555,13 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
     private let statusLabel = UILabel()
     private var timer: Timer?
     private var finished = false
+    private let customURL: URL?
+    var onClose: (() -> Void)?
 
-    init(platform: MusicPlatform, onSuccess: @escaping (PlatformCredential) -> Void) {
+    init(platform: MusicPlatform, customURL: URL? = nil,
+         onSuccess: @escaping (PlatformCredential) -> Void) {
         self.platform = platform
+        self.customURL = customURL
         self.onSuccess = onSuccess
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
@@ -542,6 +583,7 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
     /// 扫码仍是主通道；网易云 = music.163.com/login。
     /// 喜马拉雅走独立页 m.ximalaya.com/login（已实测）。
     private var loginURL: URL {
+        if let customURL { return customURL }
         switch platform {
         case .qq: return URL(string: "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&daid=383&pt_3rd_aid=100497308&s_url=https%3A%2F%2Fy.qq.com%2F")!
         case .qishui: return URL(string: "https://sso.douyin.com/")!
@@ -553,10 +595,12 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
 
     private var desktopUserAgent: String? {
         switch platform {
-        case .qq, .kugou, .netease:
+        case .kugou, .netease:
             return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                 + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-        case .qishui, .bodian:
+        case .qq, .qishui, .bodian:
+            // QQ 用移动 UA：桌面 UA 使 ptlogin 桌面版缩小渲染、
+            // 二维码极小（2026-12-12 截图）。
             return nil
         }
     }
@@ -618,7 +662,12 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
         ])
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,
-            primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+            primaryAction: UIAction { [weak self] _ in
+                self?.dismiss(animated: true) { self?.onClose?() }
+            })
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            systemItem: .refresh,
+            primaryAction: UIAction { [weak self] _ in self?.webView.reload() })
         webView.customUserAgent = desktopUserAgent
         RunLog.info(.login, "\(platform.shortName) 打开官方登录页 \(loginURL.host ?? "")")
         webView.load(URLRequest(url: loginURL))
@@ -647,6 +696,8 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // 脱敏记录最终域名，下次跳转异常可定位（不记参数/凭据）。
+        RunLog.info(.login, "\(platform.shortName) 官方页已加载 \(webView.url?.host ?? "?")")
         Task { @MainActor in await checkCookies() }
     }
 

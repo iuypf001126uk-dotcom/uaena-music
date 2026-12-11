@@ -41,7 +41,7 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.estimatedSectionFooterHeight = 56
         // 悬浮播放条 + 标签栏会盖住列表底部（截图反馈）：按新尺寸
         // （播放条 68 + 间距 10 + 底栏 80）留足安全间距，滚到底最后一行完整露出。
-        let clearance = 16
+        let clearance: CGFloat = 16
         tableView.contentInset.bottom = clearance
         tableView.verticalScrollIndicatorInsets.bottom = clearance
         coalescedChanges(of: store, account) { [weak self] in self?.tableView.reloadData() }
