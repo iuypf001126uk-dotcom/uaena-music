@@ -245,22 +245,26 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         if !reload.isEmpty { snapshot.reloadSections(reload) }
         sectionsBefore = Dictionary(uniqueKeysWithValues: newSections.map { ($0.id, $0) })
         dataSource.apply(snapshot, animatingDifferences: animated)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            guard collapseChanged, let self else { return }
-            // 只刷新可见分组头箭头，不整段 reload 免动画重叠闪烁。
-            for (index, section) in self.sections.enumerated() {
-                let path = IndexPath(item: 0, section: index)
-                guard let header = self.collectionView.supplementaryView(
-                    forElementKind: UICollectionView.elementKindSectionHeader, at: path)
-                    as? UICollectionViewListCell else { continue }
-                let isCollapsed = self.collapsedSections.contains(section.id)
-                if let button = header.accessories.first?.customViewConfiguration?.customView as? UIButton {
-                    button.setImage(UIImage(systemName: isCollapsed ? "chevron.right" : "chevron.down",
-                                            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
-                                    for: .normal)
-                }
+        if collapseChanged {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                self?.refreshCollapseChevrons()
             }
+        }
+    }
+
+    private func refreshCollapseChevrons() {
+        for (index, section) in sections.enumerated() {
+            let path = IndexPath(item: 0, section: index)
+            guard let header = collectionView.supplementaryView(
+                forElementKind: UICollectionView.elementKindSectionHeader, at: path)
+                as? UICollectionViewListCell,
+                  let button = header.accessories.first?.customViewConfiguration?.customView as? UIButton
+            else { continue }
+            let isCollapsed = collapsedSections.contains(section.id)
+            button.setImage(UIImage(systemName: isCollapsed ? "chevron.right" : "chevron.down",
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
+                            for: .normal)
         }
     }
 
