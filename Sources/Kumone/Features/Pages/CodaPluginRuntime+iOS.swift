@@ -17,6 +17,7 @@
 // 汽水插件 + 该 IP + 8899 端口 + http，其余插件、其余端口、其余 IP
 // 一律仍拦截；每次签名请求在运行日志里记录去向（脱敏，不记凭据）。
 import CommonCrypto
+import Compression
 import CryptoKit
 import Foundation
 import JavaScriptCore
@@ -175,8 +176,22 @@ final class CodaPluginManager {
 
     // MARK: 清单发现
 
+    /// 订阅自动更新落盘目录（覆盖内置同 id 插件）。
+    static var updatesDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("UaenaMusic/coda-plugin-updates", isDirectory: true)
+    }
+
+    /// 更新安装后重扫清单并停旧运行时，下次使用加载新版。
+    func reloadManifests() {
+        for runtime in runtimes.values { runtime.stop() }
+        runtimes = [:]
+        manifests = Self.discoverManifests()
+    }
+
     private static func discoverManifests() -> [CodaPluginManifest] {
-        var roots: [URL] = []
+        var roots: [URL] = [updatesDirectory]
         if let url = Bundle.module.url(forResource: "CodaPlugins", withExtension: nil) {
             roots.append(url)
         }
@@ -194,7 +209,7 @@ final class CodaPluginManager {
                 else { continue }
                 if found[manifest.id] == nil { found[manifest.id] = manifest }
             }
-            if !found.isEmpty { break }
+            // 更新目录优先，其余根目录补齐未更新的内置插件。
         }
         return found.values.sorted { lhs, rhs in
             let li = order.firstIndex(of: lhs.id) ?? order.count

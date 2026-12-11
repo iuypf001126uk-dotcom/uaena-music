@@ -34,6 +34,7 @@
 //
 // 持久化：Application Support/UaenaMusic/plugins/ 下的 plugins.json 与
 // subscriptions.json（原子写入），覆盖安装（升级 App）不丢失。
+import CryptoKit
 import JavaScriptCore
 import UIKit
 import UniformTypeIdentifiers
@@ -70,6 +71,7 @@ private struct UaenaRemotePluginEntry: Decodable {
     var author: String?
     var description: String?
     var script: String?
+    var sha256: String?
     var url: String?
     var downloadUrl: String?
 
@@ -382,8 +384,26 @@ final class UaenaPluginStore {
     private(set) var subscriptions: [UaenaPluginSubscription] = []
     private var runtimes: [String: UaenaPluginRuntime] = [:]
 
+    /// 预置插件订阅源（用户 2026-12-11 点选加进 App 自动更新）；
+    /// 可关（自动更新开关）可删（删后不自动加回）可加其他源。
+    static let presetSubscriptionURL =
+        "https://cdn.jsdelivr.net/gh/GJY1026/coda-plugins@main/index.json"
+    static var autoUpdateEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "uaena.pluginAutoUpdate") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "uaena.pluginAutoUpdate") }
+    }
+
     private init() {
         load()
+        if !subscriptions.contains(where: { $0.url == Self.presetSubscriptionURL }),
+           !UserDefaults.standard.bool(forKey: "uaena.presetPluginSourceRemoved") {
+            subscriptions.insert(UaenaPluginSubscription(
+                url: Self.presetSubscriptionURL, name: "常用音乐插件源", addedAt: Date()), at: 0)
+            save()
+        }
+        if Self.autoUpdateEnabled {
+            Task { await CodaPluginAutoUpdater.check(subscriptions: subscriptions) }
+        }
         for plugin in plugins where plugin.isEnabled {
             runtimes[plugin.id] = UaenaPluginRuntime(plugin: plugin)
         }
@@ -485,6 +505,9 @@ final class UaenaPluginStore {
     }
 
     func removeSubscription(url: String) {
+        if url == Self.presetSubscriptionURL {
+            UserDefaults.standard.set(true, forKey: "uaena.presetPluginSourceRemoved")
+        }
         subscriptions.removeAll { $0.url == url }
         save()
     }
@@ -1324,7 +1347,7 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
         case .platformPlugins: return max(platformPlugins.manifests.count, 1)
         case .installed: return max(store.plugins.count, 1) // 空状态占一行
         case .install: return 2
-        case .subscriptions: return store.subscriptions.count + 1 // 末行「添加订阅仓库」
+        case .subscriptions: return store.subscriptions.count + 2 // 首行自动更新开关，末行添加
         case .about: return 1
         case nil: return 0
         }
@@ -1397,8 +1420,14 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
         case .subscriptions:
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: "action", for: indexPath) as! PluginActionCell
-            if indexPath.row < store.subscriptions.count {
-                let subscription = store.subscriptions[indexPath.row]
+            if indexPath.row == 0 {
+                cell.configure(icon: "arrow.triangle.2.circlepath",
+                               title: "自动更新平台插件",
+                               subtitle: UaenaPluginStore.autoUpdateEnabled
+                                   ? "已开：启动时检查订阅源，哈希校验+审计后更新（点按关闭）"
+                                   : "已关：不自动检查（点按开启）")
+            } else if indexPath.row - 1 < store.subscriptions.count {
+                let subscription = store.subscriptions[indexPath.row - 1]
                 let host = URL(string: subscription.url)?.host ?? subscription.url
                 cell.configure(icon: "square.stack.3d.up.fill",
                                title: subscription.name ?? host,
@@ -1436,8 +1465,14 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
         case .install:
             if indexPath.row == 0 { installFromFile() } else { installFromURL() }
         case .subscriptions:
-            if indexPath.row < store.subscriptions.count {
-                openSubscription(store.subscriptions[indexPath.row])
+            if indexPath.row == 0 {
+                UaenaPluginStore.autoUpdateEnabled.toggle()
+                tableView.reloadData()
+                if UaenaPluginStore.autoUpdateEnabled {
+                    Task { await CodaPluginAutoUpdater.check(subscriptions: store.subscriptions) }
+                }
+            } else if indexPath.row - 1 < store.subscriptions.count {
+                openSubscription(store.subscriptions[indexPath.row - 1])
             } else {
                 addSubscription()
             }
@@ -1459,8 +1494,8 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
             }
             return UISwipeActionsConfiguration(actions: [delete])
         case .subscriptions:
-            guard store.subscriptions.indices.contains(indexPath.row) else { return nil }
-            let subscription = store.subscriptions[indexPath.row]
+            guard store.subscriptions.indices.contains(indexPath.row - 1) else { return nil }
+            let subscription = store.subscriptions[indexPath.row - 1]
             let delete = UIContextualAction(style: .destructive, title: "移除订阅") { [weak self] _, _, done in
                 self?.store.removeSubscription(url: subscription.url)
                 done(true)
@@ -1820,3 +1855,119 @@ private final class PluginDetailViewController: UIViewController {
     }
 }
 #endif
+
+// MARK: - 平台插件订阅自动更新
+
+/// 启动时检查订阅源五插件更新：版本变化才下载，SHA-256 哈希校验，
+/// 更新前审计（plugin.json 新增 hosts 域名即拒绝并记日志，脚本
+/// 大小上限），通过后落盘覆盖内置版并重载。可关可删可加源。
+@MainActor
+enum CodaPluginAutoUpdater {
+    static func check(subscriptions: [UaenaPluginSubscription]) async {
+        for subscription in subscriptions {
+            guard let data = try? await PluginHostNetwork.download(
+                urlString: subscription.url, maxBytes: UaenaPluginParser.maxIndexBytes),
+                  let index = try? UaenaPluginParser.parseIndex(data: data) else { continue }
+            for entry in index.entries {
+                await updateIfNeeded(entry)
+            }
+        }
+    }
+
+    private static func updateIfNeeded(_ entry: UaenaRemotePluginEntry) async {
+        let manager = CodaPluginManager.shared
+        guard let installed = manager.manifest(id: entry.resolvedID),
+              let version = entry.version, version != installed.version,
+              let url = entry.downloadURLString,
+              let data = try? await PluginHostNetwork.download(
+                  urlString: url, maxBytes: 8 * 1024 * 1024) else { return }
+        if let expected = entry.sha256?.lowercased() {
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard digest == expected else {
+                RunLog.warning(.plugin, "\(installed.name) 更新哈希校验失败，已拒绝")
+                return
+            }
+        }
+        guard let files = ZipReader.extract(data),
+              let manifestData = files["plugin.json"],
+              let script = files["index.js"], script.count <= 2 * 1024 * 1024,
+              let object = (try? JSONSerialization.jsonObject(with: manifestData)) as? [String: Any],
+              (object["id"] as? String) == installed.id else {
+            RunLog.warning(.plugin, "\(installed.name) 更新包格式异常，已拒绝")
+            return
+        }
+        // 审计：新版声明的 hosts 不得超出旧版（汽水签名放行不变）。
+        let newHosts = Set((object["hosts"] as? [String]) ?? [])
+        let added = newHosts.subtracting(installed.hosts)
+        guard added.isEmpty else {
+            RunLog.warning(.plugin, "\(installed.name) 新版新增域名 \(added.sorted().joined(separator: ","))，审计未通过已拒绝更新")
+            return
+        }
+        let directory = CodaPluginManager.updatesDirectory.appendingPathComponent(installed.id)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try manifestData.write(to: directory.appendingPathComponent("plugin.json"), options: .atomic)
+            try script.write(to: directory.appendingPathComponent("index.js"), options: .atomic)
+            manager.reloadManifests()
+            RunLog.info(.plugin, "\(installed.name) 已自动更新到 \(version)（哈希校验+审计通过）")
+        } catch {
+            RunLog.warning(.plugin, "\(installed.name) 更新落盘失败：\(error.localizedDescription)")
+        }
+    }
+}
+
+/// 最小 ZIP 读取（stored/deflate），只取 plugin.json 与 index.js。
+enum ZipReader {
+    static func extract(_ data: Data) -> [String: Data]? {
+        var files: [String: Data] = [:]
+        var offset = 0
+        func u16(_ at: Int) -> Int { Int(data[at]) | Int(data[at + 1]) << 8 }
+        func u32(_ at: Int) -> Int { u16(at) | u16(at + 2) << 16 }
+        while offset + 30 <= data.count, u32(offset) == 0x0403_4b50 {
+            let method = u16(offset + 8)
+            let compressedSize = u32(offset + 18)
+            let nameLength = u16(offset + 26)
+            let extraLength = u16(offset + 28)
+            let nameStart = offset + 30
+            let bodyStart = nameStart + nameLength + extraLength
+            guard bodyStart + compressedSize <= data.count,
+                  let name = String(data: data[nameStart..<(nameStart + nameLength)], encoding: .utf8)
+            else { return nil }
+            let body = data[bodyStart..<(bodyStart + compressedSize)]
+            let base = (name as NSString).lastPathComponent
+            if base == "plugin.json" || base == "index.js" {
+                if method == 0 {
+                    files[base] = Data(body)
+                } else if method == 8, let inflated = inflate(Data(body)) {
+                    files[base] = inflated
+                } else { return nil }
+            }
+            offset = bodyStart + compressedSize
+        }
+        return files.isEmpty ? nil : files
+    }
+
+    private static func inflate(_ data: Data) -> Data? {
+        var output = Data()
+        let chunk = 1 << 18
+        var buffer = [UInt8](repeating: 0, count: chunk)
+        var stream = compression_stream(dst_ptr: &buffer, dst_size: chunk,
+                                        src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!,
+                                        src_size: 0, state: nil)
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK
+        else { return nil }
+        defer { compression_stream_destroy(&stream) }
+        return data.withUnsafeBytes { raw -> Data? in
+            stream.src_ptr = raw.bindMemory(to: UInt8.self).baseAddress!
+            stream.src_size = data.count
+            while true {
+                stream.dst_ptr = &buffer
+                stream.dst_size = chunk
+                let status = compression_stream_process(&stream, 0)
+                output.append(buffer, count: chunk - stream.dst_size)
+                if status == COMPRESSION_STATUS_END { return output }
+                guard status == COMPRESSION_STATUS_OK else { return nil }
+            }
+        }
+    }
+}
