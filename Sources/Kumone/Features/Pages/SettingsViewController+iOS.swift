@@ -356,6 +356,9 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             caption("lyricsOffsetCaption", String(localized: "歌词比音乐慢时选「提前」，快时选「延后」")),
             toggle("hotSearch", String(localized: "显示热搜"), settings.showHotSearch) { settings.showHotSearch = $0 },
             caption("hotSearchCaption", String(localized: "在搜索页显示热搜榜")),
+            toggle("glassRipple", String(localized: "液态玻璃水面涟漪"), settings.glassRippleEnabled) {
+                settings.glassRippleEnabled = $0
+            },
             toggle("ambient", String(localized: "主界面环境色"), settings.showMainWindowAmbientBackground) {
                 settings.showMainWindowAmbientBackground = $0
             },

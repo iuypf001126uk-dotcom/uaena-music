@@ -146,6 +146,7 @@ final class SettingsManager: ObservableObject {
         static let annotation = "settings.lyricsAnnotation"
         static let verbatimLyrics = "settings.verbatimLyrics"
         static let lyricsOffset = "settings.lyricsOffsetSeconds"
+        static let glassRipple = "settings.glassRippleEnabled"
         static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
         static let unblock = "settings.enableUnblock"
@@ -283,6 +284,10 @@ final class SettingsManager: ObservableObject {
     /// User lyrics timing offset in seconds (positive = lyrics earlier).
     @Published var lyricsOffsetSeconds: Double {
         didSet { UserDefaults.standard.set(lyricsOffsetSeconds, forKey: Keys.lyricsOffset) }
+    }
+    /// Water-on-glass ripple effects on glass surfaces.
+    @Published var glassRippleEnabled: Bool {
+        didSet { UserDefaults.standard.set(glassRippleEnabled, forKey: Keys.glassRipple) }
     }
 
     /// Resolve gray tracks from third-party sources (unblock-style).
@@ -559,6 +564,7 @@ final class SettingsManager: ObservableObject {
             ?? (defaults.bool(forKey: Keys.showRomaji) ? .romaji : .off)
         verbatimLyrics = defaults.flag(Keys.verbatimLyrics, default: true)
         lyricsOffsetSeconds = defaults.double(forKey: Keys.lyricsOffset)
+        glassRippleEnabled = defaults.flag(Keys.glassRipple, default: true)
         enableUnblock = defaults.flag(Keys.unblock, default: true)
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {
             enabledAudioSourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init).filter(\.isBuiltIn))

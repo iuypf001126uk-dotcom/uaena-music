@@ -124,6 +124,33 @@ final class GlassSurfaceView: UIView {
         layer.shadowPath = shadow == nil ? nil : path
     }
 
+    /// Water-on-glass ripple: an expanding ring that fades, like a raindrop
+    /// or a fingertip trailing across the surface. Cheap (one shape layer,
+    /// removed on completion) and purely decorative.
+    func ripple(at point: CGPoint) {
+        guard SettingsManager.shared.glassRippleEnabled, bounds.width > 0 else { return }
+        let ring = CAShapeLayer()
+        let radius: CGFloat = 6
+        ring.path = UIBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius,
+                                                width: radius * 2, height: radius * 2)).cgPath
+        ring.fillColor = nil
+        ring.strokeColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        ring.lineWidth = 1.2
+        layer.addSublayer(ring)
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 1
+        scale.toValue = 6
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.8
+        fade.toValue = 0
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = 0.9
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        ring.add(group, forKey: "ripple")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) { ring.removeFromSuperlayer() }
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
