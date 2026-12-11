@@ -506,18 +506,10 @@ final class PlayerService: ObservableObject {
 
     func previous() {
         if isFMMode { return }
-        if progress > 4 || activeQueue.isEmpty {
-            seek(to: 0)
-            return
-        }
-        var idx = currentIndex - 1
-        if idx < 0 {
-            guard repeatMode == .all else {
-                seek(to: 0)
-                return
-            }
-            idx = activeQueue.count - 1
-        }
+        // 手动上一首真切歌（2026-12-12 用户反馈按钮无作用：此前
+        // 进度>4 秒只回曲首、队首不循环，看起来像没反应）。
+        guard activeQueue.count > 1 else { seek(to: 0); return }
+        let idx = (currentIndex - 1 + activeQueue.count) % activeQueue.count
         currentIndex = idx
         startPlaying(activeQueue[idx])
     }
@@ -740,13 +732,10 @@ final class PlayerService: ObservableObject {
         guard !activeQueue.isEmpty else { return }
         var idx = currentIndex + 1
         if idx >= activeQueue.count {
-            guard repeatMode == .all else {
-                if userInitiated {
-                    ToastCenter.shared.show(String(localized: "已经是最后一首了"))
-                } else {
-                    isPlaying = false
-                    NowPlayingManager.shared.updateElapsed(progress, rate: 0)
-                }
+            // 手动下一首在队尾绕回队首真切歌；自动播完仍按循环模式停。
+            guard repeatMode == .all || userInitiated else {
+                isPlaying = false
+                NowPlayingManager.shared.updateElapsed(progress, rate: 0)
                 return
             }
             idx = 0

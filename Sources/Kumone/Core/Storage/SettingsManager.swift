@@ -234,6 +234,7 @@ final class SettingsManager: ObservableObject {
         static let customBackgroundBlur = "settings.customBackgroundBlur"
         static let customBackgroundDim = "settings.customBackgroundDim"
         static let bottomBarCollapse = "settings.bottomBarCollapseEnabled"
+        static let toastEnabled = "settings.toastEnabled"
         static let bottomBarMarquee = "settings.bottomBarMarqueeEnabled"
         static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
@@ -506,6 +507,11 @@ final class SettingsManager: ObservableObject {
     }
 
     /// 底栏滚动收缩（Safari 式三段收缩态），默认开。
+    /// 顶部提示弹窗开关（2026-12-12 用户要求可关掉/打开），默认开。
+    @Published var toastEnabled: Bool {
+        didSet { UserDefaults.standard.set(toastEnabled, forKey: Keys.toastEnabled) }
+    }
+
     @Published var bottomBarCollapseEnabled: Bool {
         didSet { UserDefaults.standard.set(bottomBarCollapseEnabled, forKey: Keys.bottomBarCollapse) }
     }
@@ -852,6 +858,7 @@ final class SettingsManager: ObservableObject {
         customBackgroundBlur = defaults.object(forKey: Keys.customBackgroundBlur) as? Double ?? 0.35
         customBackgroundDim = defaults.object(forKey: Keys.customBackgroundDim) as? Double ?? 0.18
         bottomBarCollapseEnabled = defaults.flag(Keys.bottomBarCollapse, default: true)
+        toastEnabled = defaults.flag(Keys.toastEnabled, default: true)
         bottomBarMarqueeEnabled = defaults.flag(Keys.bottomBarMarquee, default: true)
         enableUnblock = defaults.flag(Keys.unblock, default: false)
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {

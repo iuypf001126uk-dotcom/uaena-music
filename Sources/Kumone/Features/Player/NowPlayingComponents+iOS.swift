@@ -148,6 +148,10 @@ final class NowPlayingGlyphButton: UIControl {
     required init?(coder: NSCoder) { fatalError() }
 
     var contentAlignment: UIControl.ContentHorizontalAlignment = .center { didSet { setNeedsLayout() } }
+
+    // 无 intrinsic 尺寸时 slot 里按钮宽高为零、点不到（2026-12-12
+    // 左右切歌按钮无作用根因）。给足 56pt 点击区。
+    override var intrinsicContentSize: CGSize { CGSize(width: 56, height: 56) }
     var tint: UIColor {
         get { symbolView.tintColor }
         set { symbolView.tintColor = newValue }

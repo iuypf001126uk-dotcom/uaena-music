@@ -268,8 +268,8 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     private var spacing: CGFloat {
         switch kind {
-        case .immersive: return 22
-        case .classic: return 26
+        case .immersive: return 30
+        case .classic: return 32
         case .karaoke: return 20
         case .minimal: return 4
         case .panel: return 18
@@ -313,6 +313,14 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
         case .panel: return active ? 1 : 0.75
         default: return 1
         }
+    }
+
+    /// 动态歌词（2026-12-12 用户要求不要死板）：离当前行越远越淡、
+    /// 略缩小，行切换时弹簧滚动已在 setActive；逐字高亮走 wipe。
+    private func distanceAlpha(at index: Int) -> CGFloat {
+        guard let activeIndex, kind != .panel else { return 1 }
+        let distance = abs(index - activeIndex)
+        return max(0.35, 1 - CGFloat(distance) * 0.18)
     }
 
     /// `.minimal` rows carry a 12 / 4 pt padding inside their selection pill.
@@ -516,7 +524,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
         cell.lineView.setContent(contents[index])
         cell.frame = frames[index]
         cell.setSelected(kind == .minimal && index == selectedIndex, animated: false)
-        cell.alpha = lineOpacity(active: active)
+        cell.alpha = lineOpacity(active: active) * distanceAlpha(at: index)
         cell.applyScale(lineScale(active: active))
         cell.isAccessibilityElement = true
         cell.accessibilityLabel = lines[index].text.isEmpty ? "♪" : lines[index].text

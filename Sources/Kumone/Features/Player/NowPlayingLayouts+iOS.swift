@@ -344,7 +344,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         let width = bounds.width, height = bounds.height
         var dimension = isVinyl
             ? max(min(width - 64, height * 0.42, 320), 80)
-            : max(min(width - 56, height * 0.42, 360), 60)
+            : max(min(width - 72, height * 0.36, 320), 60) // 封面收敛不压歌名歌词（2026-12-12）
         // Never more than the space between the header and the controls
         // can hold together with the three lyric lines below: on a phone the
         // turntable (1.26 × as tall as wide) plus the lines used not to fit,
@@ -354,7 +354,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         if miniLyricsHeight.constant != linesHeight { miniLyricsHeight.constant = linesHeight }
         let available = expanded.bounds.height
         if available > 0 {
-            let reserved = (isVinyl ? 4 + 14 : 6 + 20) + 88 + 14 + miniLyricsHeight.constant
+            let reserved = (isVinyl ? 4 + 14 : 6 + 20) + 112 + 14 + miniLyricsHeight.constant
             let fit = isVinyl ? (available - reserved) / 1.2584 - 48 : available - reserved
             dimension = max(min(dimension, fit.rounded(.down)), isVinyl ? 80 : 60)
         }

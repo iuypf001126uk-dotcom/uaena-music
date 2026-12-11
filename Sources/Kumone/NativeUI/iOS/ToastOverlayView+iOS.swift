@@ -15,8 +15,10 @@ class PassthroughView: UIView {
 final class ToastBubbleView: UIView {
     // 足够实的底：regular material + 高不透明填充，背景再花
     // 文字也看得清（ultraThin 曾与背景图混成一片）。
-    private let surface = GlassSurfaceView(shape: .rounded(14),
-                                           material: .blur(.systemMaterial))
+    // 与底部导航栏同款高透明液态玻璃（2026-12-12 用户要求，
+    // 不要纯黑实底）。
+    private let surface = GlassSurfaceView(shape: .capsule,
+                                           material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
     private let label = UILabel()
 
     init(message: String) {
@@ -24,15 +26,6 @@ final class ToastBubbleView: UIView {
         surface.shadow = .init(color: UIColor.black.withAlphaComponent(0.15), radius: 8, offset: CGSize(width: 0, height: 4))
         label.text = message
         label.font = .systemFont(ofSize: 14, weight: .semibold)
-        surface.backgroundColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: 0.16, green: 0.15, blue: 0.22, alpha: 0.92)
-                : UIColor.white.withAlphaComponent(0.92)
-        }
-        surface.layer.cornerRadius = 14
-        surface.clipsToBounds = true
-        surface.layer.borderWidth = 0.5
-        surface.layer.borderColor = UIColor.separator.cgColor
         label.textColor = .label
         label.numberOfLines = 0
         label.textAlignment = .center
@@ -81,9 +74,8 @@ final class ToastOverlayView: PassthroughView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            // 落在迷你条上方：最高层显示但不压搜索框/分类标签
-            // （顶部位置曾压住搜索页标签行，2026-12-12 截图）。
-            stack.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -168),
+            // 顶部显示（2026-12-12 用户要求：不要放正中间挡进度条）。
+            stack.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 12),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),

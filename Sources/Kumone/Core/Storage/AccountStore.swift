@@ -271,6 +271,7 @@ final class ToastCenter: ObservableObject {
     /// 排队逐条显示，绝不叠加：同文案去重；「无法播放」类连续
     /// 报错只留一条（跳歌连报曾多条叠在搜索框上看不清）。
     func show(_ message: String) {
+        guard SettingsManager.shared.toastEnabled else { return }
         if current?.message == message || queue.contains(where: { $0.message == message }) { return }
         let isFailure = message.contains("无法播放")
         if isFailure, (current?.message.contains("无法播放") ?? false)

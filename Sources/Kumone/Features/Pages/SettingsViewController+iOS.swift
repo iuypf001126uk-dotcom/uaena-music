@@ -433,6 +433,11 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
                             CustomBackgroundStore.remove()
                             SettingsManager.shared.customBackgroundEnabled = false
                         }),
+            toggle("toastEnabled", String(localized: "顶部提示弹窗"), settings.toastEnabled) {
+                settings.toastEnabled = $0
+            },
+            caption("toastEnabledCaption",
+                    String(localized: "音源切换等提示以液态玻璃胶囊显示在顶部；关掉后不再弹出")),
             toggle("bottomBarCollapse", String(localized: "底栏滚动收缩"), settings.bottomBarCollapseEnabled) {
                 settings.bottomBarCollapseEnabled = $0
             },
