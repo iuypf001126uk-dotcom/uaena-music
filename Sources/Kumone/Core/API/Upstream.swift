@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Request endpoints. Uaena音乐 ships with the service's public hosts
+/// Request endpoints. Uaena Music ships with the service's public hosts
 /// preconfigured; there is no first-launch gate.
 enum Upstream {
 

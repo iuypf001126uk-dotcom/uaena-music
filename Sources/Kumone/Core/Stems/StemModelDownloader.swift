@@ -229,7 +229,7 @@ public final class StemModelDownloader: ObservableObject {
     /// destination, clearing the slot — first checks it still holds the
     /// token, so a stale task can neither unregister its successor (which
     /// would let a third download start) nor overwrite what it publishes.
-    /// Uaena音乐: in-app model downloading from the upstream author's
+    /// Uaena Music: in-app model downloading from the upstream author's
     /// GitHub release was removed. Models already on disk still verify
     /// and load; new ones must be placed in the models directory manually.
     func download(_ spec: StemModelSpec) {

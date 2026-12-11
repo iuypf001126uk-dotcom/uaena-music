@@ -1,4 +1,4 @@
-# Uaena音乐
+# Uaena Music
 
 个人自用的 iOS 原生聚合音乐播放器。界面信息架构参考用户提供的参考视频布局
 （推荐 / 探索 / 音乐库三标签 + 悬浮播放条），代码基于开源项目
@@ -24,7 +24,7 @@
 
 ## 当前完成度（第二里程碑）
 
-- [x] 应用显示名改为「Uaena音乐」，Bundle ID 改为 `app.uaena.music`
+- [x] 应用显示名改为「Uaena Music」，Bundle ID 改为 `app.uaena.music`
 - [x] iPhone 标签栏固定为 推荐 / 探索 / 音乐库 三标签 + 悬浮播放条；
       探索页导航栏带搜索入口
 - [x] 内置灰歌解锁源（pyncmd / 酷狗 / 酷我）**默认关闭**；
@@ -105,6 +105,6 @@
 ## 构建
 
 - iOS：Xcode 打开 `ios/KumoneIOS.xcworkspace`，scheme `KumoneIOS`
-  （内部工程名沿用上游，显示名为 Uaena音乐）；或用上面的
+  （内部工程名沿用上游，显示名为 Uaena Music）；或用上面的
   GitHub Actions workflow 出无签名 IPA
 - macOS：`make app`（沿用上游构建脚本）

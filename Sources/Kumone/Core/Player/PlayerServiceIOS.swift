@@ -852,6 +852,31 @@ final class PlayerService: ObservableObject {
                                 resumeAt: TimeInterval = 0) async {
         let quality = SettingsManager.shared.audioQuality.rawValue
         let allowsUnblock = SettingsManager.shared.canResolveUnblockedTracks
+
+        // Platform song (酷狗 etc.): official URL first, then the enabled
+        // LX / third-party sources in order — never straight to an error.
+        if let platformSong = PlatformTrackRegistry.song(forTrackID: track.id) {
+            var failure: String?
+            do {
+                let url = try await PlatformAdapters.adapter(for: platformSong.platform)
+                    .songURL(for: platformSong)
+                guard generation == resolveGeneration else { return }
+                _ = await loadResolvedURL(track, url: url, durationMS: nil,
+                                          generation: generation, resumeAt: resumeAt)
+                return
+            } catch {
+                failure = error.localizedDescription
+            }
+            guard generation == resolveGeneration else { return }
+            if allowsUnblock,
+               await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt) {
+                return
+            }
+            guard generation == resolveGeneration else { return }
+            lastResolveFailure = String(localized: "\(platformSong.platform.displayName)官方地址不可用，已启用的音源也未能取链\(failure.map { "（\($0)）" } ?? "")")
+            handleUnplayable(track)
+            return
+        }
         let cacheEnabled = SettingsManager.shared.enableAudioCache && !skipsLocalCopies
         lastResolveFailure = nil
         lastRefusalCode = nil
@@ -1425,16 +1450,60 @@ final class PlayerService: ObservableObject {
         if response != nil { serviceAnswered.done = true } else { await savedLookup.value }
         guard generation == resolveGeneration else { return }
         guard let response else {
+            await loadFallbackLyrics(for: track, generation: generation)
             lookForEmbeddedLyricsIfNeeded(track)
             return
         }
         lyrics = LyricsParser.parse(response)
+        if lyrics?.isEmpty == true, !(lyrics?.isInstrumental ?? false) {
+            await loadFallbackLyrics(for: track, generation: generation)
+        }
         updateLyricsCursor(at: progress)
         if usesAutoMixEngine { autoMixBackend?.setCurrentLyrics(response.lrc?.lyric) }
         lookForEmbeddedLyricsIfNeeded(track)
         if let scope, SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
             await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: scope)
         }
+    }
+
+    /// Multi-source lyrics fallback when the service returns none (common
+    /// for platform songs): search NetEase by title+artist for the same
+    /// recording, then LRCLIB's public synced-lyrics API.
+    private func loadFallbackLyrics(for track: Track, generation: Int) async {
+        do {
+            let query = "\(track.name) \(track.artistNames)"
+            if let found = try? await MusicAPI.search(query, type: .songs, limit: 5),
+               let match = (found.songs ?? []).first(where: {
+                   $0.name == track.name && abs($0.durationMS - track.durationMS) < 8000
+               }) ?? (found.songs ?? []).first,
+               match.id != track.id,
+               let response = try? await MusicAPI.lyric(id: match.id) {
+                let parsed = LyricsParser.parse(response)
+                if !parsed.isEmpty {
+                    guard generation == resolveGeneration else { return }
+                    lyrics = parsed
+                    return
+                }
+            }
+        }
+        var components = URLComponents(string: "https://lrclib.net/api/get")!
+        components.queryItems = [
+            URLQueryItem(name: "track_name", value: track.name),
+            URLQueryItem(name: "artist_name", value: track.artistNames),
+            URLQueryItem(name: "duration", value: String(Int(track.duration))),
+        ]
+        guard let url = components.url,
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let lrc = object["syncedLyrics"] as? String, !lrc.isEmpty else { return }
+        let parsed = LyricsParser.parseLRC(lrc)
+        let lines = parsed.enumerated().map { index, line in
+            LyricLine(id: index, time: line.time,
+                      end: index + 1 < parsed.count ? parsed[index + 1].time : line.time + 5,
+                      text: line.text)
+        }
+        guard !lines.isEmpty, generation == resolveGeneration else { return }
+        lyrics = ParsedLyrics(lines: lines)
     }
 
     /// A cloud-drive upload the service has no words for may carry its own

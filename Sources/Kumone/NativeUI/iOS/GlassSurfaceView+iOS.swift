@@ -1,7 +1,7 @@
 #if os(iOS)
 import UIKit
 
-/// A capsule or rounded-rect surface in Uaena音乐's high-transparency liquid
+/// A capsule or rounded-rect surface in Uaena Music's high-transparency liquid
 /// glass style: Liquid Glass (`UIGlassEffect`, clear tint) on iOS 26+ when
 /// asked, otherwise the most transparent system blur
 /// (`.systemUltraThinMaterial`), plus a specular top-edge highlight and a

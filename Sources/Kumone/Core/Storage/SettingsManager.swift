@@ -569,7 +569,7 @@ final class SettingsManager: ObservableObject {
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {
             enabledAudioSourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init).filter(\.isBuiltIn))
         } else {
-            // Uaena音乐: built-in gray-track sources ship OFF by default;
+            // Uaena Music: built-in gray-track sources ship OFF by default;
             // only user-imported LX sources resolve tracks out of the box.
             enabledAudioSourceIDs = []
         }

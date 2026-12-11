@@ -15,8 +15,8 @@ struct ArtworkColors: Equatable {
     var secondaryColor: PlatformColor
 
     static let fallback = ArtworkColors(
-        primaryColor: .sRGB(red: 0.16, green: 0.16, blue: 0.20),
-        secondaryColor: .sRGB(red: 0.09, green: 0.09, blue: 0.12)
+        primaryColor: .sRGB(red: 0.78, green: 0.68, blue: 0.98),
+        secondaryColor: .sRGB(red: 0.94, green: 0.80, blue: 0.96)
     )
 }
 

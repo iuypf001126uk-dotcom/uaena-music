@@ -120,14 +120,20 @@ final class SourceSubscriptionStore: ObservableObject {
     }
 
     private func scriptFiles(repo: String) async throws -> [RepoFile] {
-        let url = URL(string: "https://api.github.com/repos/\(repo)/contents")!
+        // Recursive tree: pdone/lx-music-source keeps each source in its
+        // own folder (changqing/latest.js …); the repo root has no .js,
+        // so a root-only listing imported zero sources.
+        let url = URL(string: "https://api.github.com/repos/\(repo)/git/trees/HEAD?recursive=1")!
         let data = try await downloadData(url)
-        let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
-        return list.compactMap { entry in
-            guard let name = entry["name"] as? String, name.hasSuffix(".js"),
-                  let raw = entry["download_url"] as? String,
-                  let downloadURL = URL(string: raw) else { return nil }
-            return RepoFile(name: String(name.dropLast(3)), downloadURL: downloadURL)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let tree = object?["tree"] as? [[String: Any]] ?? []
+        return tree.compactMap { entry in
+            guard let path = entry["path"] as? String, path.hasSuffix(".js"),
+                  !path.hasPrefix("archive/"),
+                  let downloadURL = URL(string: "https://raw.githubusercontent.com/\(repo)/HEAD/\(path)") else { return nil }
+            let folder = path.split(separator: "/").dropLast().last.map(String.init)
+            let file = path.split(separator: "/").last.map(String.init) ?? path
+            return RepoFile(name: folder ?? String(file.dropLast(3)), downloadURL: downloadURL)
         }
     }
 

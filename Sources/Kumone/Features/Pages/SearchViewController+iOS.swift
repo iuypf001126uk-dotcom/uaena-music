@@ -49,7 +49,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private var hasClipboardLink = false
-    /// Uaena音乐 platform filter: nil is 综合 (NetEase results, as before);
+    /// Uaena Music platform filter: nil is 综合 (NetEase results, as before);
     /// a platform shows that platform's own results or an honest status.
     private var selectedPlatform: MusicPlatform?
     private var platformSongs: [PlatformSong] = []
@@ -225,7 +225,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         }
     }
 
-    // MARK: Platform filter (Uaena音乐)
+    // MARK: Platform filter (Uaena Music)
 
     private func selectPlatform(_ platform: MusicPlatform?) {
         selectedPlatform = platform
@@ -261,19 +261,13 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         }
     }
 
-    /// KuGou playback is not wired into the queue yet (the player is
-    /// NetEase-track based); tapping a result verifies whether a playable
-    /// URL can be obtained and says so honestly.
+    /// Tapping a platform result plays it: the queue is the result list,
+    /// resolution tries the platform's official URL first and falls back
+    /// to the enabled LX sources automatically.
     private func resolvePlatformSong(_ song: PlatformSong) {
-        ToastCenter.shared.show(String(localized: "正在获取\(song.platform.displayName)播放地址…"))
-        Task {
-            do {
-                _ = try await PlatformAdapters.adapter(for: song.platform).songURL(for: song)
-                ToastCenter.shared.show(String(localized: "已获取播放地址，\(song.platform.displayName)播放接入中"))
-            } catch {
-                ToastCenter.shared.show(error.localizedDescription)
-            }
-        }
+        PlatformTrackRegistry.register(platformSongs)
+        PlayerService.shared.play(tracks: platformSongs.map(\.asTrack),
+                                  source: .none, startAt: song.asTrack)
     }
 
     private func pick(_ selection: SearchSuggestionsViewController.Selection) {
@@ -461,8 +455,10 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             layout.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: inset, bottom: 0, trailing: inset)
             return layout
         case .platformSongs:
+            // Self-sizing rows: title + subtitle (歌手·专辑·平台) must
+            // never clip; 56pt fixed height cut the subtitle in half.
             let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
-                                              heightDimension: .absolute(56))
+                                              heightDimension: .estimated(72))
             let layout = NSCollectionLayoutSection(group: .vertical(
                 layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)]))
             layout.interGroupSpacing = 1
@@ -641,6 +637,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             content.text = song.title
             let minutes = song.durationSeconds / 60, seconds = song.durationSeconds % 60
             content.secondaryText = "\(song.artist) · \(song.album) · \(song.platform.displayName) · \(minutes):\(String(format: "%02d", seconds))"
+            content.textProperties.numberOfLines = 1
+            content.secondaryTextProperties.numberOfLines = 1
+            content.imageProperties.maximumSize = CGSize(width: 44, height: 44)
             content.image = UIImage(systemName: "music.note")
             cell.contentConfiguration = content
             cell.accessories = [.disclosureIndicator()]

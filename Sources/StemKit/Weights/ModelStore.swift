@@ -197,7 +197,7 @@ public struct ModelStore: Sendable {
             try? FileManager.default.removeItem(at: destination)
         }
 
-        // Uaena音乐: automatic model downloading was removed; only a
+        // Uaena Music: automatic model downloading was removed; only a
         // verified local copy is used.
         throw ModelStoreError.downloadFailed(
             "模型文件不在本地，应用内下载已移除，请手动将 \(descriptor.fileName) 放入模型目录")

@@ -217,7 +217,7 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
 
     // MARK: Tab customization (#110)
 
-    /// Uaena音乐信息架构（参考用户视频布局）：固定三标签
+    /// Uaena Music信息架构（参考用户视频布局）：固定三标签
     /// 推荐 / 探索 / 音乐库 + 悬浮播放条。漫游与搜索不再占标签位：
     /// 搜索入口在推荐与探索页的导航栏，漫游从推荐页卡片进入。
     /// 旧的标签开关设置保留但不再影响标签栏。

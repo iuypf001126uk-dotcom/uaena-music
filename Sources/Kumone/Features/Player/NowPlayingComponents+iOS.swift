@@ -47,8 +47,8 @@ final class NowPlayingCircleButton: UIControl {
     var circleColor: UIColor? { didSet { circle.backgroundColor = circleColor } }
 
     init(symbol: String, pointSize: CGFloat, weight: UIImage.SymbolWeight = .medium, diameter: CGFloat = 40,
-         hitSize: CGFloat? = nil, tint: UIColor = UIColor.white.withAlphaComponent(0.8),
-         circle color: UIColor? = UIColor.white.withAlphaComponent(0.1)) {
+         hitSize: CGFloat? = nil, tint: UIColor = UIColor.label.withAlphaComponent(0.8),
+         circle color: UIColor? = UIColor.white.withAlphaComponent(0.38)) {
         self.diameter = diameter
         self.pointSize = pointSize
         self.weight = weight
@@ -123,7 +123,7 @@ final class NowPlayingGlyphButton: UIControl {
     private let pointSize: CGFloat
     private let weight: UIImage.SymbolWeight
 
-    init(symbol: String, pointSize: CGFloat, weight: UIImage.SymbolWeight, tint: UIColor = .white) {
+    init(symbol: String, pointSize: CGFloat, weight: UIImage.SymbolWeight, tint: UIColor = .label) {
         self.pointSize = pointSize
         self.weight = weight
         super.init(frame: .zero)
@@ -263,6 +263,9 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
     private let rail = CALayer()
     private let fill = CALayer()
     private let thumb = CALayer()
+    /// Particle ball around the thumb (粒子滑杆标杆).
+    private let particles: [CALayer] = (0..<14).map { _ in CALayer() }
+    private let trail: [CALayer] = (0..<10).map { _ in CALayer() }
     private let elapsedLabel = UILabel()
     private let durationLabel = UILabel()
     private var progress: TimeInterval = 0
@@ -277,18 +280,32 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
         addSubview(trackArea)
         trackArea.layer.addSublayer(rail)
         trackArea.layer.addSublayer(fill)
+        for dot in trail { trackArea.layer.addSublayer(dot) }
         trackArea.layer.addSublayer(thumb)
-        rail.backgroundColor = UIColor.white.withAlphaComponent(0.25).cgColor
-        fill.backgroundColor = UIColor.white.cgColor
-        thumb.backgroundColor = UIColor.white.cgColor
+        for dot in particles { trackArea.layer.addSublayer(dot) }
+        rail.backgroundColor = UIColor.label.withAlphaComponent(0.18).cgColor
+        fill.backgroundColor = UIColor.label.withAlphaComponent(0.75).cgColor
+        thumb.backgroundColor = UIColor.label.cgColor
+        for (i, dot) in particles.enumerated() {
+            let d: CGFloat = i % 3 == 0 ? 3.4 : 2.2
+            dot.bounds = CGRect(x: 0, y: 0, width: d, height: d)
+            dot.cornerRadius = d / 2
+            dot.backgroundColor = UIColor.label.withAlphaComponent(0.85).cgColor
+        }
+        for dot in trail {
+            dot.bounds = CGRect(x: 0, y: 0, width: 3, height: 3)
+            dot.cornerRadius = 1.5
+            dot.backgroundColor = UIColor.label.withAlphaComponent(0.5).cgColor
+            dot.opacity = 0
+        }
         thumb.shadowColor = UIColor.black.cgColor
         thumb.shadowOpacity = 0.3
         thumb.shadowRadius = 1
         thumb.shadowOffset = CGSize(width: 0, height: 1)
-        thumb.opacity = 0
+        thumb.opacity = 1
         for label in [elapsedLabel, durationLabel] {
             label.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-            label.textColor = UIColor.white.withAlphaComponent(0.55)
+            label.textColor = UIColor.label.withAlphaComponent(0.55)
             label.text = Formatters.duration(0)
             addSubview(label)
         }
@@ -358,7 +375,21 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
         thumb.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
         thumb.cornerRadius = diameter / 2
         thumb.position = CGPoint(x: width * fraction, y: midY)
-        thumb.opacity = isDragging ? 1 : 0
+        thumb.opacity = 1
+        // Particle ball: dots orbit the thumb, denser while dragging.
+        let spread: CGFloat = isDragging ? 13 : 8
+        for (i, dot) in particles.enumerated() {
+            let angle = Double(i) / Double(particles.count) * 2 * Double.pi
+            let radius = spread * (i % 2 == 0 ? 1 : 0.62)
+            dot.position = CGPoint(x: width * fraction + cos(angle) * radius,
+                                   y: midY + sin(angle) * radius * 0.55)
+            dot.opacity = isDragging ? 0.95 : 0.55
+        }
+        // Trail behind the ball while dragging.
+        for (i, dot) in trail.enumerated() {
+            dot.position = CGPoint(x: width * fraction - CGFloat(i + 1) * 7, y: midY)
+            dot.opacity = isDragging ? Float(0.55 - Double(i) * 0.05) : 0
+        }
         CATransaction.commit()
         let text = Formatters.duration(isDragging ? dragProgress : progress)
         if elapsedLabel.text != text { elapsedLabel.text = text }
@@ -439,8 +470,8 @@ final class NowPlayingRoutePickerButton: UIView {
     private let circle = UIView()
     private let diameter: CGFloat
 
-    init(diameter: CGFloat = 40, glyphSize: CGFloat = 15, tint: UIColor = UIColor.white.withAlphaComponent(0.8),
-         background: UIColor? = UIColor.white.withAlphaComponent(0.1)) {
+    init(diameter: CGFloat = 40, glyphSize: CGFloat = 15, tint: UIColor = UIColor.label.withAlphaComponent(0.8),
+         background: UIColor? = UIColor.white.withAlphaComponent(0.38)) {
         self.diameter = diameter
         super.init(frame: .zero)
         circle.backgroundColor = background
@@ -500,7 +531,7 @@ final class NowPlayingSoundEffectsButton: UIButton {
         var config = UIButton.Configuration.plain()
         config.contentInsets = .zero
         if showsBackground {
-            config.background.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+            config.background.backgroundColor = UIColor.white.withAlphaComponent(0.38)
             config.background.cornerRadius = diameter / 2
         }
         configuration = config
@@ -526,7 +557,7 @@ final class NowPlayingSoundEffectsButton: UIButton {
 
     private func apply(_ preset: SoundEffectPreset) {
         configuration?.image = UIImage(systemName: "waveform", withConfiguration: UIImage.SymbolConfiguration(pointSize: glyphSize, weight: .medium))
-        configuration?.baseForegroundColor = preset == .original ? UIColor.white.withAlphaComponent(0.76) : NativeTheme.accent
+        configuration?.baseForegroundColor = preset == .original ? UIColor.label.withAlphaComponent(0.76) : NativeTheme.accent
         accessibilityValue = preset.displayName
     }
 
@@ -584,7 +615,7 @@ final class NowPlayingDestinationLinksLabel: UILabel {
     var linkFont: UIFont = .systemFont(ofSize: 13) { didSet { rebuild() } }
     /// When set, the links follow Dynamic Type in this style.
     var textStyle: UIFont.TextStyle? { didSet { applyTextStyle() } }
-    var linkColor: UIColor = UIColor.white.withAlphaComponent(0.62) { didSet { rebuild() } }
+    var linkColor: UIColor = UIColor.label.withAlphaComponent(0.62) { didSet { rebuild() } }
     private var track: Track?
 
     override init(frame: CGRect) {
@@ -717,11 +748,11 @@ final class NowPlayingTrackMetaView: UIView {
     private let stack = UIStackView()
 
     init(titleFont: UIFont, linksFont: UIFont, alignment: UIStackView.Alignment, spacing: CGFloat,
-         linksColor: UIColor = UIColor.white.withAlphaComponent(0.62)) {
+         linksColor: UIColor = UIColor.label.withAlphaComponent(0.62)) {
         super.init(frame: .zero)
         titleLabel.font = titleFont
         titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = .white
+        titleLabel.textColor = .label
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         links.linkFont = linksFont
@@ -788,7 +819,7 @@ final class NowPlayingArtworkView: UIControl {
         clip.layer.cornerCurve = .continuous
         clip.backgroundColor = UIColor.white.withAlphaComponent(0.06)
         placeholder.image = UIImage(systemName: "music.note", withConfiguration: UIImage.SymbolConfiguration(pointSize: 48, weight: .light))
-        placeholder.tintColor = UIColor.white.withAlphaComponent(0.3)
+        placeholder.tintColor = UIColor.label.withAlphaComponent(0.3)
         placeholder.contentMode = .center
         imageView.contentMode = .scaleAspectFill
         addSubview(shadowView)
@@ -887,7 +918,7 @@ final class NowPlayingMiniLyricsView: UIControl {
             label.textAlignment = .center
             label.numberOfLines = 1
             label.lineBreakMode = .byTruncatingTail
-            label.textColor = UIColor.white.withAlphaComponent(index == 1 ? 1 : 0.45)
+            label.textColor = UIColor.label.withAlphaComponent(index == 1 ? 1 : 0.45)
             stack.addArrangedSubview(label)
         }
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -1001,7 +1032,7 @@ final class NowPlayingVolumePopover: UIView {
         addSubview(surface)
         topIcon.image = UIImage(systemName: "speaker.wave.3.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
         for icon in [topIcon, bottomIcon] {
-            icon.tintColor = UIColor.white.withAlphaComponent(0.85)
+            icon.tintColor = UIColor.label.withAlphaComponent(0.85)
             icon.contentMode = .center
             surface.contentView.addSubview(icon)
         }

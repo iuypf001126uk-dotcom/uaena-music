@@ -2,7 +2,7 @@ import Combine
 import CryptoKit
 import Foundation
 
-/// Uaena音乐 multi-platform layer (second milestone).
+/// Uaena Music multi-platform layer (second milestone).
 ///
 /// Five platforms are presented as account cards, in the user's own order.
 /// Only NetEase (the kumone base) and KuGou search are actually wired up;
@@ -56,6 +56,32 @@ struct PlatformSong: Hashable, Sendable, Identifiable {
     let coverURL: URL?
 
     var id: String { "\(platform.rawValue):\(platformID)" }
+
+    /// Stable negative track id (never collides with NetEase ids).
+    var trackID: Int {
+        var hash: UInt64 = 1469598103934665603
+        for byte in id.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        return -Int(hash % 2_000_000_000) - 1
+    }
+
+    var asTrack: Track {
+        Track(id: trackID, name: title,
+              artists: [ArtistRef(id: 0, name: artist)],
+              album: AlbumRef(id: 0, name: album, picUrl: coverURL?.absoluteString),
+              durationMS: durationSeconds * 1000)
+    }
+}
+
+/// Platform songs currently in the play queue, by their negative track id,
+/// so the player can resolve them through the platform adapter first and
+/// the enabled LX sources as fallback.
+@MainActor
+enum PlatformTrackRegistry {
+    private(set) static var songs: [Int: PlatformSong] = [:]
+    static func register(_ list: [PlatformSong]) {
+        for song in list { songs[song.trackID] = song }
+    }
+    static func song(forTrackID id: Int) -> PlatformSong? { songs[id] }
 }
 
 enum PlatformAdapterError: LocalizedError {

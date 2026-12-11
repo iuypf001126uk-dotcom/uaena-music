@@ -1,7 +1,7 @@
 #if os(iOS)
 import UIKit
 
-/// 账号管理 — the five platform account cards (Uaena音乐, layout after the
+/// 账号管理 — the five platform account cards (Uaena Music, layout after the
 /// reference video): coloured card per platform with login state, an
 /// enable switch, drag-to-reorder priority, and login-data export/import
 /// through the clipboard. Only NetEase login is connected so far; KuGou

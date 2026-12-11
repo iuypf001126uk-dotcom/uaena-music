@@ -383,7 +383,7 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
     private let artwork = NowPlayingArtworkView()
     private let meta = NowPlayingTrackMetaView(titleFont: .systemFont(ofSize: 21, weight: .bold),
                                                linksFont: .systemFont(ofSize: 13.5), alignment: .center, spacing: 5,
-                                               linksColor: UIColor.white.withAlphaComponent(0.65))
+                                               linksColor: UIColor.label.withAlphaComponent(0.65))
     private let miniLyrics = NowPlayingMiniLyricsView()
     private let lyrics = NowPlayingLyricsView(kind: .classic)
     private lazy var pager = NowPlayingLyricsPagerView(lyrics: lyrics, horizontalInset: 16)
@@ -657,7 +657,7 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
     private var turntable: TurntableView?
     private let meta = NowPlayingTrackMetaView(titleFont: .systemFont(ofSize: 21, weight: .bold),
                                                linksFont: .systemFont(ofSize: 13.5), alignment: .center, spacing: 5,
-                                               linksColor: UIColor.white.withAlphaComponent(0.65))
+                                               linksColor: UIColor.label.withAlphaComponent(0.65))
     private let scrubber = NowPlayingScrubberView()
     private let controls = NowPlayingClassicControlsRow(showsSoundEffects: true)
     private let lyrics = NowPlayingLyricsView(kind: .classic)
@@ -745,7 +745,7 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
         ])
         noLyrics.text = String(localized: "暂无歌词")
         noLyrics.font = .systemFont(ofSize: 15)
-        noLyrics.textColor = UIColor.white.withAlphaComponent(0.5)
+        noLyrics.textColor = UIColor.label.withAlphaComponent(0.5)
         noLyrics.textAlignment = .center
         right.addPinnedSubview(noLyrics)
         columnSwitch.translatesAutoresizingMaskIntoConstraints = false

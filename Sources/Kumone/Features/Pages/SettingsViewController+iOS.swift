@@ -543,11 +543,11 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
     }
 
     private func versionSection() -> SettingsSection {
-        var row = SettingsRow(id: "version", title: "Uaena音乐", kind: .custom(
+        var row = SettingsRow(id: "version", title: "Uaena Music", kind: .custom(
             reuseKey: "version",
             make: {
                 let name = UILabel()
-                name.text = "Uaena音乐"
+                name.text = "Uaena Music"
                 name.font = .preferredFont(forTextStyle: .headline)
                 name.adjustsFontForContentSizeCategory = true
                 name.textColor = .secondaryLabel

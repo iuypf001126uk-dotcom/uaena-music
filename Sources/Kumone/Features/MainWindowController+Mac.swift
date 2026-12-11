@@ -257,7 +257,7 @@ final class MainRootViewController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // Uaena音乐: no first-launch gate.
+        // Uaena Music: no first-launch gate.
         showShell(animated: false)
     }
 

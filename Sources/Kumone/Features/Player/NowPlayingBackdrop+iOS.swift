@@ -20,7 +20,7 @@ final class NowPlayingBackdropView: UIView {
         glow.colors = [UIColor.white.withAlphaComponent(0.12).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
         glow.startPoint = CGPoint(x: 0.5, y: 0.5)
         glow.endPoint = CGPoint(x: 1, y: 1)
-        shade.colors = [UIColor.black.withAlphaComponent(0).cgColor, UIColor.black.withAlphaComponent(0.35).cgColor]
+        shade.colors = [UIColor.white.withAlphaComponent(0.10).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
         for layer in [base, glow, shade] { self.layer.addSublayer(layer) }
         setColors(.fallback, animated: false)
     }
@@ -38,8 +38,21 @@ final class NowPlayingBackdropView: UIView {
         CATransaction.commit()
     }
 
+    private static func lifted(_ color: UIColor) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, bl: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &bl, alpha: &a)
+        // Blend 55% toward pastel lilac and keep some translucency so the
+        // GlassBackdropView behind shows through.
+        return UIColor(red: r * 0.45 + 0.93 * 0.55,
+                       green: g * 0.45 + 0.86 * 0.55,
+                       blue: bl * 0.45 + 1.00 * 0.55, alpha: 0.82)
+    }
+
     func setColors(_ colors: ArtworkColors, animated: Bool) {
-        let new = [colors.primaryColor.cgColor, colors.secondaryColor.cgColor]
+        // Lift artwork colours toward lilac/white: a luminous clear-glass
+        // wash, never the old deep-blue/black atmosphere.
+        let new = [Self.lifted(colors.primaryColor).cgColor,
+                   Self.lifted(colors.secondaryColor).cgColor]
         if animated, window != nil, !UIAccessibility.isReduceMotionEnabled {
             let animation = CABasicAnimation(keyPath: "colors")
             animation.fromValue = base.presentation()?.colors ?? base.colors

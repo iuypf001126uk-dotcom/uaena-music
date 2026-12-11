@@ -38,15 +38,15 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
 
     private let collapseButton = NowPlayingCircleButton(
         symbol: "chevron.down", pointSize: 14, weight: .semibold, diameter: 36, hitSize: 44,
-        tint: UIColor.white.withAlphaComponent(0.85), circle: UIColor.white.withAlphaComponent(0.12))
+        tint: UIColor.label.withAlphaComponent(0.85), circle: UIColor.white.withAlphaComponent(0.38))
     private let cornerButtons = UIStackView()
     private let cornerEffects = NowPlayingSoundEffectsButton(diameter: 36, glyphSize: 14)
     private let cornerQueue = NowPlayingCircleButton(
         symbol: "list.bullet", pointSize: 14, weight: .semibold, diameter: 36, hitSize: 36,
-        tint: UIColor.white.withAlphaComponent(0.85), circle: UIColor.white.withAlphaComponent(0.12))
+        tint: UIColor.label.withAlphaComponent(0.85), circle: UIColor.white.withAlphaComponent(0.38))
     private let cornerLyrics = NowPlayingCircleButton(
         symbol: "quote.bubble", pointSize: 14, weight: .semibold, diameter: 36, hitSize: 36,
-        tint: UIColor.white.withAlphaComponent(0.85), circle: UIColor.white.withAlphaComponent(0.12))
+        tint: UIColor.label.withAlphaComponent(0.85), circle: UIColor.white.withAlphaComponent(0.38))
 
     private var volumePopover: NowPlayingVolumePopover?
     private var volumeCatcher: UIControl?
@@ -71,7 +71,6 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
 
     override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         super.init(nibName: nil, bundle: nil)
-        overrideUserInterfaceStyle = .dark
     }
 
     @available(*, unavailable)
@@ -83,8 +82,9 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .clear
         view.accessibilityIdentifier = "nowPlayingPage"
+        view.addPinnedSubview(GlassBackdropView())
         view.addPinnedSubview(backdrop)
         view.addPinnedSubview(karaokeBackdrop)
         karaokeBackdrop.isHidden = true
@@ -321,7 +321,6 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
     func openSoundEffects() {
         closeVolume(animated: false)
         let sheet = SoundEffectsViewController.sheet()
-        sheet.overrideUserInterfaceStyle = .dark
         view.presentationAnchor?.present(sheet, animated: true)
     }
 
@@ -481,7 +480,7 @@ final class NowPlayingQueueSheetController: UINavigationController {
         background.gradient.startPoint = .zero
         background.gradient.endPoint = CGPoint(x: 1, y: 1)
         let dim = UIView()
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.22)
         background.addPinnedSubview(dim)
         content.view.addPinnedSubview(background)
         let list = NowPlayingQueueListView(kind: .sheet)
