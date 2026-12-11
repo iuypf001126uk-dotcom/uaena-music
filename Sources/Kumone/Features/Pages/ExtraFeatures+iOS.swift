@@ -1271,6 +1271,7 @@ private struct XimalayaAlbum {
     var nickname: String
     var trackCount: Int
     var isPaid: Bool
+    var year: Int?
 }
 
 /// 喜马拉雅相声曲目；playURL 为空表示付费或接口未给出免费地址，不绕过。
@@ -1296,7 +1297,7 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
     private let statusLabel = extraMakeLabel("正在加载相声专辑…", size: 14,
                                              color: .secondaryLabel, alignment: .center)
     private let noteLabel = extraMakeLabel(
-        "未与喜马拉雅账号关联，收听时长不同步；付费内容不提供播放。",
+        "数据与播放源来自喜马拉雅官方接口；官方未开放第三方账号登录与收听时长上报，听相声不会给喜马拉雅账号加时长，本页只做本地收听统计。付费内容不提供播放。",
         size: 12, color: .secondaryLabel, alignment: .center)
     private let loadMoreButton = extraMakeButton("加载更多专辑", prominent: false)
 
@@ -1307,7 +1308,7 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "喜马拉雅相声"
+        title = "郭德纲于谦相声"
         extraInstallGradient(on: self)
         tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
@@ -1340,7 +1341,34 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
             statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
         ])
+        navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [
+            UIBarButtonItem(title: "排序", primaryAction: UIAction { [weak self] _ in self?.cycleSort() }),
+        ]
         loadAlbums(reset: true)
+    }
+
+    private var sortMode = 0  // 0 热度 1 年份 2 名称
+    private func cycleSort() {
+        sortMode = (sortMode + 1) % 3
+        applySort()
+        let names = ["按热度排序", "按年份排序（新到旧，年份未知在最后）", "按名称排序"]
+        statusLabel.isHidden = false
+        statusLabel.text = names[sortMode]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            if !(self?.albums.isEmpty ?? true) { self?.statusLabel.isHidden = true }
+        }
+    }
+
+    private func applySort() {
+        switch sortMode {
+        case 1:
+            albums.sort { ($0.year ?? 0, $0.playCount) > ($1.year ?? 0, $1.playCount) }
+        case 2:
+            albums.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        default:
+            albums.sort { $0.playCount > $1.playCount }
+        }
+        tableView.reloadData()
     }
 
     private func loadAlbums(reset: Bool) {
@@ -1368,7 +1396,7 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
                 self.statusLabel.isHidden = !self.albums.isEmpty
                 self.statusLabel.text = self.albums.isEmpty ? "暂时没有找到相声专辑，稍后再试" : ""
                 self.loadMoreButton.isHidden = !self.hasMore
-                self.tableView.reloadData()
+                self.applySort()
             } catch {
                 self.statusLabel.isHidden = false
                 self.statusLabel.text = "加载失败：\(error.localizedDescription)\n检查网络后点「加载更多专辑」重试"
@@ -1378,12 +1406,25 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
     }
 
     private static func fetchAlbums(page: Int) async throws -> [XimalayaAlbum] {
+        // 只收郭德纲于谦：双关键词合并去重，再严格过滤标题/主播。
+        var merged: [XimalayaAlbum] = []
+        var seen = Set<Int64>()
+        for keyword in ["郭德纲于谦", "郭德纲相声"] {
+            for album in try await fetchAlbums(page: page, keyword: keyword)
+            where seen.insert(album.id).inserted {
+                merged.append(album)
+            }
+        }
+        return merged
+    }
+
+    private static func fetchAlbums(page: Int, keyword: String) async throws -> [XimalayaAlbum] {
         var components = URLComponents(string: "https://search.ximalaya.com/front/v1")
         components?.queryItems = [
             URLQueryItem(name: "core", value: "album"),
-            URLQueryItem(name: "kw", value: "相声"),
+            URLQueryItem(name: "kw", value: keyword),
             URLQueryItem(name: "page", value: "\(page)"),
-            URLQueryItem(name: "rows", value: "20"),
+            URLQueryItem(name: "rows", value: "30"),
             URLQueryItem(name: "condition", value: "relation"),
             URLQueryItem(name: "device", value: "iPhone"),
         ]
@@ -1400,15 +1441,22 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
         return docs.compactMap { doc in
             guard let id = extraInt64(doc["id"]) else { return nil }
             let rawTitle = (doc["title"] as? String) ?? "未命名专辑"
+            let title = rawTitle.replacingOccurrences(of: "<em>", with: "")
+                .replacingOccurrences(of: "</em>", with: "")
+            let nickname = (doc["nickname"] as? String) ?? ""
+            // 其他人一律不要：标题或主播须含郭德纲/于谦。
+            guard title.contains("郭德纲") || title.contains("于谦")
+                    || nickname.contains("郭德纲") || nickname.contains("于谦") else { return nil }
+            let yearText = (doc["last_uptrack_at"] as? String).map { String($0.prefix(4)) }
             return XimalayaAlbum(
                 id: id,
-                title: rawTitle.replacingOccurrences(of: "<em>", with: "")
-                    .replacingOccurrences(of: "</em>", with: ""),
+                title: title,
                 cover: doc["cover_path"] as? String,
                 playCount: extraInt64(doc["play"]) ?? 0,
-                nickname: (doc["nickname"] as? String) ?? "",
+                nickname: nickname,
                 trackCount: Int(extraInt64(doc["tracks"]) ?? 0),
-                isPaid: (doc["is_paid"] as? Bool) ?? false)
+                isPaid: (doc["is_paid"] as? Bool) ?? false,
+                year: yearText.flatMap(Int.init))
         }
     }
 
@@ -1432,10 +1480,11 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
         cover.backgroundColor = UIColor.white.withAlphaComponent(0.25)
         cover.translatesAutoresizingMaskIntoConstraints = false
         ExtraImageLoader.load(album.cover, into: cover)
-        let paidMark = album.isPaid ? " · 付费专辑" : ""
+        let paidMark = album.isPaid ? " · 付费专辑" : " · 免费"
+        let yearMark = album.year.map { " · \($0)年" } ?? " · 年份未知"
         let titleLabel = extraMakeLabel(album.title, size: 15, weight: .semibold, lines: 2)
         let metaLabel = extraMakeLabel(
-            "\(album.nickname) · 播放 \(extraFormatPlayCount(album.playCount)) · \(album.trackCount) 集\(paidMark)",
+            "\(album.nickname) · 播放 \(extraFormatPlayCount(album.playCount)) · \(album.trackCount) 集\(yearMark)\(paidMark)",
             size: 12, color: .secondaryLabel, lines: 1)
         let textStack = UIStackView(arrangedSubviews: [titleLabel, metaLabel])
         textStack.axis = .vertical

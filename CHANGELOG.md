@@ -23,6 +23,8 @@
 - **Typography**: card titles/subtitles/badges bumped a size with clearer hierarchy.
 - **相声 tab**: bottom bar is now 推荐/探索/相声/音乐库; the Ximalaya crosstalk zone sits beside Explore with full-screen custom background.
 - **Customize button placement**: all pages put it in the navigation bar beside existing controls, never overlapping content buttons.
+- **郭德纲于谦相声**: only Guo Degang / Yu Qian albums (strict filter, dual-keyword merge), sort by popularity/year/name, year and free/paid marks; Ximalaya association limits stated honestly (no third-party login or listen-time reporting), local stats only.
+- **Alternate app icons**: five variants (dark/pink/black-gold/clear/purple) switchable in Settings, red-white lightstick stays default.
 - **Now playing redesign**: large clear-glass play disc with symmetric glass skip buttons, bigger artwork radius, clearer title/time, and Chinese labels under every bottom-row button (歌词/隔空/音效/音源/K歌/音量/列表).
 
 ### Added
@@ -47,6 +49,8 @@
 - **字体排版**：卡片标题/副标题/徽章字号上调一档，层级更分明。
 - **相声专区**：底栏改推荐/探索/相声/音乐库，喜马拉雅相声专区在探索旁，全屏自定义背景。
 - **定制按钮位置**：全 App 进导航栏与既有控件并排，绝不遮挡内容按钮。
+- **郭德纲于谦相声**：只收郭德纲/于谦专辑（严格过滤、双关键词合并），可按热度/年份/名称排序，标注年份与免费/付费；喜马拉雅关联限制如实说明（官方未开放第三方登录与时长上报），只做本地统计。
+- **备用 App 图标**：深色/粉色/黑金/清透/紫色五款设置里点选切换，默认仍红底白应援棒。
 - **播放页重做**：中央大圆形清玻璃播放钮+对称玻璃切歌钮、封面圆角加大、标题与时间更清晰，底部功能排每钮带中文标签（歌词/隔空/音效/音源/K歌/音量/列表）。
 
 ### 新增

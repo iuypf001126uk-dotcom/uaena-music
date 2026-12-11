@@ -441,11 +441,8 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             toggle("bottomBarMarquee", String(localized: "收缩态歌名跑马灯"), settings.bottomBarMarqueeEnabled) {
                 settings.bottomBarMarqueeEnabled = $0
             },
-            // 主图标即定版（红底白应援棒），仓库无 alternate icons，
-            // 不做假切换，只如实展示。
-            SettingsRow(id: "appIcon", title: String(localized: "App 图标"),
-                        kind: .value(String(localized: "红底白应援棒（默认）"))),
-            caption("appIconCaption", String(localized: "当前主图标即定版图标，暂无可切换的备用图标")),
+            appIconRow(),
+            caption("appIconCaption", String(localized: "点选即切换桌面图标，默认红底白应援棒；另有深色、粉色、黑金、清透、紫色五款")),
             toggle("ambient", String(localized: "主界面环境色"), settings.showMainWindowAmbientBackground) {
                 settings.showMainWindowAmbientBackground = $0
             },
@@ -454,6 +451,29 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             rows.append(ambientIntensityRow())
         }
         return SettingsSection(id: "appearance", header: String(localized: "外观"), rows: rows)
+    }
+
+    /// App 图标切换：定版红底白应援棒为默认，五款备用 alternate icon。
+    private func appIconRow() -> SettingsRow {
+        let options: [(String?, String)] = [
+            (nil, String(localized: "红底白应援棒（默认）")),
+            ("AppIconDark", String(localized: "深色版")),
+            ("AppIconPink", String(localized: "粉色版")),
+            ("AppIconBlackGold", String(localized: "黑金版")),
+            ("AppIconGlass", String(localized: "清透版")),
+            ("AppIconPurple", String(localized: "紫色版")),
+        ]
+        let current = UIApplication.shared.alternateIconName
+        let currentTitle = options.first { $0.0 == current }?.1 ?? options[0].1
+        return SettingsRow(
+            id: "appIcon", title: String(localized: "App 图标"),
+            kind: .menu(value: currentTitle, options: options.map { name, title in
+                SettingsMenuOption(title: title, isSelected: name == current) { [weak self] in
+                    UIApplication.shared.setAlternateIconName(name) { _ in
+                        DispatchQueue.main.async { self?.setNeedsRowsUpdate() }
+                    }
+                }
+            }))
     }
 
     /// 歌词字号 (#187): a slider with the percentage and a live preview line.
