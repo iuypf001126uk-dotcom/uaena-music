@@ -438,6 +438,11 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             },
             caption("toastEnabledCaption",
                     String(localized: "音源切换等提示以液态玻璃胶囊显示在顶部；关掉后不再弹出")),
+            toggle("lockScreenLyrics", String(localized: "锁屏歌词"), settings.lockScreenLyrics) {
+                settings.lockScreenLyrics = $0
+            },
+            caption("lockScreenLyricsCaption",
+                    String(localized: "当前歌词行显示在锁屏与灵动岛的专辑位置，随播放逐行更新")),
             toggle("bottomBarCollapse", String(localized: "底栏滚动收缩"), settings.bottomBarCollapseEnabled) {
                 settings.bottomBarCollapseEnabled = $0
             },

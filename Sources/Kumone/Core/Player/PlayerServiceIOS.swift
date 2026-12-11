@@ -520,6 +520,8 @@ final class PlayerService: ObservableObject {
         let index = lyrics?.activeIndex(at: seconds + 0.25 + SettingsManager.shared.lyricsOffsetSeconds)
         if index != lyricsCursor.activeIndex {
             lyricsCursor.activeIndex = index
+            let line = index.flatMap { lyrics?.lines[safe: $0]?.text }
+            NowPlayingManager.shared.updateLyricLine(line?.isEmpty == true ? nil : line)
         }
     }
 

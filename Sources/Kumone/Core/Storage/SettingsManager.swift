@@ -235,6 +235,7 @@ final class SettingsManager: ObservableObject {
         static let customBackgroundDim = "settings.customBackgroundDim"
         static let bottomBarCollapse = "settings.bottomBarCollapseEnabled"
         static let toastEnabled = "settings.toastEnabled"
+        static let lockScreenLyrics = "settings.lockScreenLyrics"
         static let bottomBarMarquee = "settings.bottomBarMarqueeEnabled"
         static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
@@ -510,6 +511,11 @@ final class SettingsManager: ObservableObject {
     /// 顶部提示弹窗开关（2026-12-12 用户要求可关掉/打开），默认开。
     @Published var toastEnabled: Bool {
         didSet { UserDefaults.standard.set(toastEnabled, forKey: Keys.toastEnabled) }
+    }
+
+    /// 锁屏歌词（2026-12-12 用户要求），默认开。
+    @Published var lockScreenLyrics: Bool {
+        didSet { UserDefaults.standard.set(lockScreenLyrics, forKey: Keys.lockScreenLyrics) }
     }
 
     @Published var bottomBarCollapseEnabled: Bool {
@@ -859,6 +865,7 @@ final class SettingsManager: ObservableObject {
         customBackgroundDim = defaults.object(forKey: Keys.customBackgroundDim) as? Double ?? 0.18
         bottomBarCollapseEnabled = defaults.flag(Keys.bottomBarCollapse, default: true)
         toastEnabled = defaults.flag(Keys.toastEnabled, default: true)
+        lockScreenLyrics = defaults.flag(Keys.lockScreenLyrics, default: true)
         bottomBarMarqueeEnabled = defaults.flag(Keys.bottomBarMarquee, default: true)
         enableUnblock = defaults.flag(Keys.unblock, default: false)
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {

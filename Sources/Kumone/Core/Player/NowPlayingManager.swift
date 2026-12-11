@@ -227,6 +227,8 @@ final class NowPlayingManager {
         // be audible yet, so a refusal here is not held against the session.
         reclaimSessionIfNeeded(whilePlaying: false)
         #endif
+        albumTitle = track.album.name
+        lyricLine = nil
         info = [
             MPMediaItemPropertyTitle: track.name,
             MPMediaItemPropertyArtist: track.artistNames,
@@ -257,6 +259,22 @@ final class NowPlayingManager {
                 apply(image)
             }
         }
+    }
+
+    private var albumTitle = ""
+    private var lyricLine: String?
+
+    /// 锁屏歌词：iOS 不开放锁屏歌词专用位，只能把当前歌词行放进
+    /// 专辑字段随行更新，锁屏/灵动岛展开态可见（2026-12-12）。
+    func updateLyricLine(_ line: String?) {
+        guard SettingsManager.shared.lockScreenLyrics else {
+            if lyricLine != nil { lyricLine = nil; info[MPMediaItemPropertyAlbumTitle] = albumTitle; infoCenter.nowPlayingInfo = info }
+            return
+        }
+        guard line != lyricLine, !info.isEmpty else { return }
+        lyricLine = line
+        info[MPMediaItemPropertyAlbumTitle] = line ?? albumTitle
+        infoCenter.nowPlayingInfo = info
     }
 
     func updateElapsed(_ elapsed: TimeInterval, rate: Double) {
