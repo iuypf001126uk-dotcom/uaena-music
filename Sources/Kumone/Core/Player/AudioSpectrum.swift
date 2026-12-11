@@ -218,6 +218,8 @@ private final class SpectrumStore: @unchecked Sendable {
     /// The same tap performs both jobs: shape the PCM first, then analyze what
     /// the listener will actually hear. It owns only preallocated storage.
     private let equalizer = GraphicEqualizerDSP()
+    /// 专业音效链（变调/声场/混响/压缩），EQ 与人声削弱之后。
+    private let proEffects = ProEffectDSP()
     /// 人声削弱低频保留的一阶低通状态（中置低频不抵消，保住贝斯/底鼓）。
     private var vocalLowMid: Float = 0
     #endif
@@ -455,6 +457,8 @@ private final class SpectrumStore: @unchecked Sendable {
         if shapes {
             equalizer.process(bufferList, frames: frames)
             applyVocalReduction(bufferList, frames: frames)
+            proEffects.process(bufferList, frames: frames, channelCount: channelCount,
+                               isInterleaved: isInterleaved, sampleRate: sampleRate)
         }
         #endif
         let abl = UnsafeMutableAudioBufferListPointer(bufferList)

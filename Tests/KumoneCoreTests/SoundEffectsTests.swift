@@ -20,7 +20,11 @@ struct SoundEffectsTests {
     @Test func presetOrderFrequenciesAndCurvesAreStable() {
         #expect(SoundEffectPreset.allCases == [
             .original, .pop, .rock, .electronic, .classical,
-            .jazz, .deepBass, .clearVocal, .custom,
+            .jazz, .deepBass, .clearVocal, .hiphop, .rnb, .folk,
+            .metal, .dance, .acoustic, .piano, .violin, .night,
+            .car, .headphone, .speaker, .live, .podcast, .bright,
+            .appleMaster, .harmanFlagship, .poundingBass, .spatial3D,
+            .vinylTube, .cinemaAtmos, .custom,
         ])
         #expect(EqualizerConfiguration.frequencies == [
             31, 62, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000,

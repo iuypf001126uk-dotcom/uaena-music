@@ -126,8 +126,10 @@ final class PlayerService: ObservableObject {
     /// 倍速（相声/音乐共用播放器，播放页菜单可调 0.75–2 倍）。
     @Published private(set) var playbackRate: Float = 1
     func setPlaybackRate(_ rate: Float) {
-        playbackRate = rate
-        if isPlaying { engine.rate = rate }
+        // 变速不变调：AVPlayer 的 spectral 时间拉伸保持音高。
+        playbackRate = min(max(rate, 0.5), 2)
+        engine.currentItem?.audioTimePitchAlgorithm = .spectral
+        if isPlaying { engine.rate = playbackRate }
     }
     @Published private(set) var isBuffering = false
     @Published private(set) var duration: TimeInterval = 0
@@ -1207,6 +1209,7 @@ final class PlayerService: ObservableObject {
         }
 
         let item = AVPlayerItem(asset: asset)
+        item.audioTimePitchAlgorithm = .spectral
         if let assetTrack,
            let mix = AudioSpectrum.shared.makeAudioMix(for: assetTrack) {
             item.audioMix = mix

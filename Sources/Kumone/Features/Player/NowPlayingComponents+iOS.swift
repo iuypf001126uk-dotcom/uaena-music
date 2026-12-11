@@ -275,9 +275,6 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
     private let rail = CALayer()
     private let fill = CALayer()
     private let thumb = CALayer()
-    /// Particle ball around the thumb (粒子滑杆标杆).
-    private let particles: [CALayer] = (0..<14).map { _ in CALayer() }
-    private let trail: [CALayer] = (0..<10).map { _ in CALayer() }
     private let elapsedLabel = UILabel()
     private let durationLabel = UILabel()
     private var progress: TimeInterval = 0
@@ -292,36 +289,22 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
         addSubview(trackArea)
         trackArea.layer.addSublayer(rail)
         trackArea.layer.addSublayer(fill)
-        for dot in trail { trackArea.layer.addSublayer(dot) }
         trackArea.layer.addSublayer(thumb)
-        for dot in particles { trackArea.layer.addSublayer(dot) }
-        rail.backgroundColor = UIColor.white.withAlphaComponent(0.38).cgColor
+        rail.backgroundColor = UIColor.white.withAlphaComponent(0.28).cgColor
         fill.backgroundColor = UIColor.white.cgColor
         thumb.backgroundColor = UIColor.white.cgColor
-        for (i, dot) in particles.enumerated() {
-            let d: CGFloat = i % 3 == 0 ? 5.2 : 3.6
-            dot.bounds = CGRect(x: 0, y: 0, width: d, height: d)
-            dot.cornerRadius = d / 2
-            dot.backgroundColor = UIColor.white.cgColor
-            dot.shadowColor = UIColor.black.cgColor
-            dot.shadowOpacity = 0.35
-            dot.shadowRadius = 2
-            dot.shadowOffset = .zero
-        }
-        for dot in trail {
-            dot.bounds = CGRect(x: 0, y: 0, width: 3, height: 3)
-            dot.cornerRadius = 1.5
-            dot.backgroundColor = UIColor.label.withAlphaComponent(0.5).cgColor
-            dot.opacity = 0
-        }
+        thumb.borderColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        thumb.borderWidth = 0.5
         thumb.shadowColor = UIColor.black.cgColor
-        thumb.shadowOpacity = 0.3
-        thumb.shadowRadius = 1
+        thumb.shadowOpacity = 0.35
+        thumb.shadowRadius = 3
         thumb.shadowOffset = CGSize(width: 0, height: 1)
         thumb.opacity = 1
         for label in [elapsedLabel, durationLabel] {
-            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-            label.textColor = UIColor.label.withAlphaComponent(0.72)
+            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+            label.textColor = UIColor.white.withAlphaComponent(0.85)
+            label.shadowColor = UIColor.black.withAlphaComponent(0.25)
+            label.shadowOffset = CGSize(width: 0, height: 1)
             label.text = Formatters.duration(0)
             addSubview(label)
         }
@@ -351,7 +334,6 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
             .sinkDistinctOnMain { [weak self] value in
                 guard let self else { return }
                 self.duration = value
-                self.durationLabel.text = Formatters.duration(value)
                 self.update()
             }
             .store(in: &bag)
@@ -383,32 +365,22 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
         CATransaction.begin()
         CATransaction.setDisableActions(!animatedThumb)
         CATransaction.setAnimationDuration(0.15)
-        rail.frame = CGRect(x: 0, y: midY - 2.5, width: width, height: 5)
+        // 参考视频的细轨：4pt 轨、已播段纯白、单个清晰圆拖头，无粒子簇。
+        rail.frame = CGRect(x: 0, y: midY - 2, width: width, height: 4)
         rail.cornerRadius = 2
-        fill.frame = CGRect(x: 0, y: midY - 2.5, width: max(5, width * fraction), height: 5)
+        fill.frame = CGRect(x: 0, y: midY - 2, width: max(4, width * fraction), height: 4)
         fill.cornerRadius = 2
-        let diameter: CGFloat = isDragging ? 16 : 12
+        let diameter: CGFloat = isDragging ? 18 : 14
         thumb.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
         thumb.cornerRadius = diameter / 2
-        thumb.position = CGPoint(x: width * fraction, y: midY)
+        thumb.position = CGPoint(x: min(max(width * fraction, diameter / 2), max(width - diameter / 2, diameter / 2)), y: midY)
         thumb.opacity = 1
-        // Particle ball: dots orbit the thumb, denser while dragging.
-        let spread: CGFloat = isDragging ? 16 : 11
-        for (i, dot) in particles.enumerated() {
-            let angle = Double(i) / Double(particles.count) * 2 * Double.pi
-            let radius = spread * (i % 2 == 0 ? 1 : 0.62)
-            dot.position = CGPoint(x: width * fraction + cos(angle) * radius,
-                                   y: midY + sin(angle) * radius * 0.55)
-            dot.opacity = isDragging ? 1 : 0.85
-        }
-        // Trail behind the ball while dragging.
-        for (i, dot) in trail.enumerated() {
-            dot.position = CGPoint(x: width * fraction - CGFloat(i + 1) * 7, y: midY)
-            dot.opacity = isDragging ? Float(0.55 - Double(i) * 0.05) : 0
-        }
         CATransaction.commit()
         let text = Formatters.duration(isDragging ? dragProgress : progress)
         if elapsedLabel.text != text { elapsedLabel.text = text }
+        // 右侧显示剩余时间（视频同款 -3:53），等宽数字。
+        let remaining = "-" + Formatters.duration(max(duration - (isDragging ? dragProgress : progress), 0))
+        if durationLabel.text != remaining { durationLabel.text = remaining }
         accessibilityValue = "\(text) / \(Formatters.duration(duration))"
     }
 
@@ -573,7 +545,7 @@ final class NowPlayingSoundEffectsButton: UIButton {
 
     private func apply(_ preset: SoundEffectPreset) {
         configuration?.image = UIImage(systemName: "waveform", withConfiguration: UIImage.SymbolConfiguration(pointSize: glyphSize, weight: .medium))
-        configuration?.baseForegroundColor = preset == .original ? UIColor.label.withAlphaComponent(0.76) : NativeTheme.accent
+        configuration?.baseForegroundColor = preset == .original ? UIColor.white.withAlphaComponent(0.9) : NativeTheme.accent
         accessibilityValue = preset.displayName
     }
 
@@ -764,12 +736,13 @@ final class NowPlayingTrackMetaView: UIView {
     private let stack = UIStackView()
 
     init(titleFont: UIFont, linksFont: UIFont, alignment: UIStackView.Alignment, spacing: CGFloat,
-         linksColor: UIColor = UIColor.label.withAlphaComponent(0.62)) {
+         linksColor: UIColor = UIColor.white.withAlphaComponent(0.72)) {
         super.init(frame: .zero)
         titleLabel.font = titleFont
         titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = .label
-        titleLabel.shadowColor = UIColor.black.withAlphaComponent(0.18)
+        // 自定义背景上也要读得清：白字 + 轻阴影，不再用 label 灰字。
+        titleLabel.textColor = .white
+        titleLabel.shadowColor = UIColor.black.withAlphaComponent(0.35)
         titleLabel.shadowOffset = CGSize(width: 0, height: 1)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -871,12 +844,15 @@ final class NowPlayingArtworkView: UIControl {
 
     func setImage(_ image: UIImage?, animated: Bool) {
         guard image !== imageView.image else { return }
-        let reveal = image != nil && imageView.image == nil
+        let hadImage = imageView.image != nil
         imageView.image = image
         placeholder.isHidden = image != nil
-        if reveal, animated, window != nil, !UIAccessibility.isReduceMotionEnabled {
-            imageView.alpha = 0
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseIn, .allowUserInteraction]) { self.imageView.alpha = 1 }
+        if animated, window != nil, !UIAccessibility.isReduceMotionEnabled {
+            // 切歌交叉淡入 + 轻微缩放（尊重 reduceMotion 时上面已挡住）。
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = hadImage ? 0.35 : 0.25
+            imageView.layer.add(fade, forKey: "artworkCrossfade")
         }
     }
 
@@ -922,29 +898,32 @@ final class NowPlayingArtworkView: UIControl {
 final class NowPlayingMiniLyricsView: UIControl {
     private let player = PlayerService.shared
     private var bag = CancellableBag()
-    private let labels = (0..<3).map { _ in UILabel() }
+    private let labels = (0..<2).map { _ in UILabel() }
     private var shownIndex: Int??
     private let stack = UIStackView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = 6
         stack.alignment = .fill
         stack.isUserInteractionEnabled = false
         for (index, label) in labels.enumerated() {
-            label.textAlignment = .center
+            // 参考视频歌词左对齐大字：当前行白字突出，下一行淡出。
+            label.textAlignment = .left
             label.numberOfLines = 1
             label.lineBreakMode = .byTruncatingTail
-            label.textColor = UIColor.label.withAlphaComponent(index == 1 ? 1 : 0.45)
+            label.textColor = UIColor.white.withAlphaComponent(index == 0 ? 1 : 0.5)
+            label.shadowColor = UIColor.black.withAlphaComponent(0.3)
+            label.shadowOffset = CGSize(width: 0, height: 1)
             stack.addArrangedSubview(label)
         }
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         // The slot is sized from `preferredHeight`, so the three lines fit.
         applyFonts()
@@ -982,7 +961,7 @@ final class NowPlayingMiniLyricsView: UIControl {
     private func applyFonts() {
         let scale = CGFloat(SettingsManager.shared.lyricsFontScale)
         for (index, label) in labels.enumerated() {
-            label.font = .systemFont(ofSize: (index == 1 ? 17 : 14) * scale, weight: index == 1 ? .bold : .medium)
+            label.font = .systemFont(ofSize: (index == 0 ? 21 : 15) * scale, weight: index == 0 ? .bold : .medium)
         }
     }
 
@@ -1001,9 +980,9 @@ final class NowPlayingMiniLyricsView: UIControl {
         let all = lyrics.lines
         let lines: [LyricLine?]
         if let index, all.indices.contains(index) {
-            lines = [index > 0 ? all[index - 1] : nil, all[index], index + 1 < all.count ? all[index + 1] : nil]
+            lines = [all[index], index + 1 < all.count ? all[index + 1] : nil]
         } else {
-            lines = [nil, nil, all.first]
+            lines = [all.first, all.count > 1 ? all[1] : nil]
         }
         let changed = shownIndex != .some(index)
         shownIndex = .some(index)
@@ -1026,11 +1005,111 @@ final class NowPlayingMiniLyricsView: UIControl {
             let text = line?.text ?? ""
             label.text = text.isEmpty ? " " : text
         }
-        accessibilityLabel = lines[1]?.text ?? lines[2]?.text
+        accessibilityLabel = lines[0]?.text ?? lines[1]?.text
     }
 
     override var isHighlighted: Bool {
         didSet { stack.alpha = isHighlighted ? 0.7 : 1 }
+    }
+}
+
+
+// MARK: - Volume slider row
+
+/// 参考视频控制区下方的横向音量条：小喇叭 · 细轨 · 大喇叭。
+/// 与底部「音量」按钮的竖向浮层共用 PlayerService.volume，互不冲突。
+final class NowPlayingVolumeSliderRow: UIView, NowPlayingDragExclusive {
+    private let rail = CALayer()
+    private let fill = CALayer()
+    private let thumb = CALayer()
+    private let lowIcon = UIImageView()
+    private let highIcon = UIImageView()
+    private var dragging = false
+    private var bag = CancellableBag()
+    static let height: CGFloat = 28
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        lowIcon.image = UIImage(systemName: "speaker.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+        highIcon.image = UIImage(systemName: "speaker.wave.3.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium))
+        for icon in [lowIcon, highIcon] {
+            icon.tintColor = UIColor.white.withAlphaComponent(0.75)
+            icon.contentMode = .center
+            addSubview(icon)
+        }
+        layer.addSublayer(rail)
+        layer.addSublayer(fill)
+        layer.addSublayer(thumb)
+        rail.backgroundColor = UIColor.white.withAlphaComponent(0.28).cgColor
+        fill.backgroundColor = UIColor.white.cgColor
+        thumb.backgroundColor = UIColor.white.cgColor
+        thumb.shadowColor = UIColor.black.cgColor
+        thumb.shadowOpacity = 0.3
+        thumb.shadowRadius = 2
+        thumb.shadowOffset = CGSize(width: 0, height: 1)
+        isAccessibilityElement = true
+        accessibilityTraits = .adjustable
+        accessibilityLabel = String(localized: "音量")
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(handle(_:)))
+        press.minimumPressDuration = 0
+        addGestureRecognizer(press)
+        PlayerService.shared.$volume
+            .sinkOnMain { [weak self] _ in self?.apply() }
+            .store(in: &bag)
+        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var trackRect: CGRect {
+        CGRect(x: 30, y: bounds.midY - 2, width: max(bounds.width - 62, 1), height: 4)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        lowIcon.frame = CGRect(x: 0, y: 0, width: 22, height: bounds.height)
+        highIcon.frame = CGRect(x: bounds.width - 24, y: 0, width: 24, height: bounds.height)
+        apply()
+    }
+
+    private func apply() {
+        let track = trackRect
+        let volume = CGFloat(min(max(PlayerService.shared.volume, 0), 1))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rail.frame = track
+        rail.cornerRadius = 2
+        fill.frame = CGRect(x: track.minX, y: track.minY, width: max(4, track.width * volume), height: 4)
+        fill.cornerRadius = 2
+        let diameter: CGFloat = dragging ? 16 : 12
+        thumb.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+        thumb.cornerRadius = diameter / 2
+        thumb.position = CGPoint(x: track.minX + track.width * volume, y: bounds.midY)
+        CATransaction.commit()
+        accessibilityValue = "\(Int((volume * 100).rounded()))%"
+    }
+
+    @objc private func handle(_ press: UILongPressGestureRecognizer) {
+        switch press.state {
+        case .began, .changed:
+            dragging = true
+            let track = trackRect
+            let x = press.location(in: self).x
+            PlayerService.shared.volume = Float(min(max((x - track.minX) / track.width, 0), 1))
+            apply()
+        default:
+            dragging = false
+            apply()
+        }
+    }
+
+    override func accessibilityIncrement() {
+        PlayerService.shared.volume = min(PlayerService.shared.volume + 0.05, 1)
+    }
+
+    override func accessibilityDecrement() {
+        PlayerService.shared.volume = max(PlayerService.shared.volume - 0.05, 0)
     }
 }
 

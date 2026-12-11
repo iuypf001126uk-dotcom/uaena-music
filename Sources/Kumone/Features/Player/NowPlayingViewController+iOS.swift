@@ -322,7 +322,8 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
 
     func openSoundEffects() {
         closeVolume(animated: false)
-        let sheet = SoundEffectsViewController.sheet()
+        // 音效入口先进专业音效页，详细 EQ 在页内二级进入。
+        let sheet = ProSoundEffectsViewController.sheet()
         view.presentationAnchor?.present(sheet, animated: true)
     }
 

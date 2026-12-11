@@ -26,4 +26,13 @@ void KumoneEqualizerReset(void);
 void KumoneVocalReductionPublish(float strength);
 float KumoneVocalReductionLoad(void);
 
+/// Professional-effect parameters (专业音效), published from the UI thread
+/// and loaded lock-free on the audio thread:
+/// pitchSemitones -12...12 (变调不变速), stereoWidth 0...1 (声场拓宽),
+/// reverbMix 0...1 (混响湿声比例), compression 0...1 (动态压缩强度).
+void KumoneProEffectPublish(float pitchSemitones, float stereoWidth,
+                            float reverbMix, float compression);
+void KumoneProEffectLoad(float *pitchSemitones, float *stereoWidth,
+                         float *reverbMix, float *compression);
+
 #endif

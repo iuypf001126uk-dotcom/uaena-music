@@ -169,20 +169,22 @@ extension PlayerService {
 final class NowPlayingCompactTransportRow: UIStackView {
     private let player = PlayerService.shared
     private var bag = CancellableBag()
-    private let previous = NowPlayingCircleButton(symbol: "backward.fill", pointSize: 20, weight: .semibold,
-                                                  diameter: 54, tint: .label,
-                                                  circle: UIColor.white.withAlphaComponent(0.16))
+    // 参考视频控制区：裸字形五键（随机·上一首·播放·下一首·循环），
+    // 不再是三个玻璃圆钮；播放钮保留白色大圆盘突出。
+    private let previous = NowPlayingGlyphButton(symbol: "backward.fill", pointSize: 27, weight: .semibold, tint: .white)
     private let play: NowPlayingPlayButton
-    private let nextButton = NowPlayingCircleButton(symbol: "forward.fill", pointSize: 20, weight: .semibold,
-                                                    diameter: 54, tint: .label,
-                                                    circle: UIColor.white.withAlphaComponent(0.16))
+    private let nextButton = NowPlayingGlyphButton(symbol: "forward.fill", pointSize: 27, weight: .semibold, tint: .white)
+    private let shuffle = NowPlayingGlyphButton(symbol: "shuffle", pointSize: 17, weight: .semibold,
+                                                tint: UIColor.white.withAlphaComponent(0.75))
+    private let repeatButton = NowPlayingGlyphButton(symbol: "repeat", pointSize: 17, weight: .semibold,
+                                                     tint: UIColor.white.withAlphaComponent(0.75))
     /// `.minimal`: the queue (leading) and order (trailing) buttons flank it.
     private let queue = NowPlayingGlyphButton(symbol: "list.bullet", pointSize: 20, weight: .semibold)
     private let order = NowPlayingGlyphButton(symbol: "repeat", pointSize: 19, weight: .semibold)
     var onQueue: (() -> Void)?
 
     init(minimal: Bool) {
-        play = NowPlayingPlayButton(diameter: minimal ? 74 : 70, glyphSize: 27)
+        play = NowPlayingPlayButton(diameter: minimal ? 74 : 66, glyphSize: 26)
         super.init(frame: .zero)
         axis = .horizontal
         distribution = .fillEqually
@@ -193,6 +195,10 @@ final class NowPlayingCompactTransportRow: UIStackView {
             queue.accessibilityIdentifier = "immersivePlaylistButton"
             queue.addAction(UIAction { [weak self] _ in self?.onQueue?() }, for: .touchUpInside)
             addArrangedSubview(queue)
+        } else {
+            shuffle.accessibilityLabel = String(localized: "随机播放")
+            shuffle.addAction(UIAction { [weak self] _ in self?.player.toggleShuffle() }, for: .touchUpInside)
+            addArrangedSubview(slot(shuffle))
         }
         addArrangedSubview(slot(previous))
         addArrangedSubview(slot(play))
@@ -201,8 +207,12 @@ final class NowPlayingCompactTransportRow: UIStackView {
             order.contentAlignment = .trailing
             order.addAction(UIAction { [weak self] _ in self?.player.cyclePlaybackMode() }, for: .touchUpInside)
             addArrangedSubview(order)
+        } else {
+            repeatButton.accessibilityLabel = String(localized: "循环播放")
+            repeatButton.addAction(UIAction { [weak self] _ in self?.player.cycleRepeatMode() }, for: .touchUpInside)
+            addArrangedSubview(slot(repeatButton))
         }
-        heightAnchor.constraint(equalToConstant: 80).isActive = true
+        heightAnchor.constraint(equalToConstant: 72).isActive = true
         nextButton.accessibilityLabel = String(localized: "下一首")
         previous.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -215,6 +225,17 @@ final class NowPlayingCompactTransportRow: UIStackView {
         player.$isPlaying.sinkDistinctOnMain { [weak self] playing in
             self?.play.isPlaying = playing
         }.store(in: &bag)
+        if !minimal {
+            Publishers.CombineLatest(player.shuffleEnabledPublisher, player.$repeatMode)
+                .sinkOnMain { [weak self] shuffled, mode in
+                    guard let self else { return }
+                    self.shuffle.tint = shuffled ? NativeTheme.accent : UIColor.white.withAlphaComponent(0.75)
+                    self.repeatButton.setSymbol(mode == .one ? "repeat.1" : "repeat")
+                    self.repeatButton.tint = mode != .off ? NativeTheme.accent : UIColor.white.withAlphaComponent(0.75)
+                    self.repeatButton.accessibilityValue = NowPlayingControlsText.repeatValue(mode)
+                }
+                .store(in: &bag)
+        }
         player.$isFMMode.sinkDistinctOnMain { [weak self] fm in
             self?.previous.setSymbol(fm ? "trash" : "backward.fill")
             self?.previous.accessibilityLabel = fm ? String(localized: "不喜欢") : String(localized: "上一首")
@@ -254,21 +275,23 @@ final class NowPlayingCompactTransportRow: UIStackView {
 final class NowPlayingSecondaryControlsRow: UIStackView {
     private let player = PlayerService.shared
     private var bag = CancellableBag()
-    let lyrics = NowPlayingCircleButton(symbol: "quote.bubble", pointSize: 17, diameter: 44,
-                                        tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
-    let route = NowPlayingRoutePickerButton(diameter: 44, glyphSize: 17, tint: UIColor.white.withAlphaComponent(0.72),
-                                            background: UIColor.white.withAlphaComponent(0.08))
-    let soundEffects = NowPlayingSoundEffectsButton(diameter: 44, glyphSize: 17)
-    let volume = NowPlayingCircleButton(symbol: "speaker.wave.2", pointSize: 17, diameter: 44,
-                                        tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
-    let queue = NowPlayingCircleButton(symbol: "list.bullet", pointSize: 17, diameter: 44,
-                                       tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
+    // 底部工具区收进一条高透明玻璃胶囊（布局层提供胶囊底），
+    // 钮本身不再套圆底，避免玻璃叠玻璃；只留图标+中文标签。
+    let lyrics = NowPlayingCircleButton(symbol: "quote.bubble", pointSize: 18, diameter: 40, hitSize: 44,
+                                        tint: UIColor.white.withAlphaComponent(0.9), circle: nil)
+    let route = NowPlayingRoutePickerButton(diameter: 40, glyphSize: 18, tint: UIColor.white.withAlphaComponent(0.9),
+                                            background: nil)
+    let soundEffects = NowPlayingSoundEffectsButton(diameter: 40, glyphSize: 18, showsBackground: false)
+    let volume = NowPlayingCircleButton(symbol: "speaker.wave.2", pointSize: 18, diameter: 40, hitSize: 44,
+                                        tint: UIColor.white.withAlphaComponent(0.9), circle: nil)
+    let queue = NowPlayingCircleButton(symbol: "list.bullet", pointSize: 18, diameter: 40, hitSize: 44,
+                                       tint: UIColor.white.withAlphaComponent(0.9), circle: nil)
     /// 音质选择入口：点开「音源优选」半屏页。
-    let quality = NowPlayingCircleButton(symbol: "dot.radiowaves.left.and.right", pointSize: 17, diameter: 44,
-                                         tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
+    let quality = NowPlayingCircleButton(symbol: "dot.radiowaves.left.and.right", pointSize: 18, diameter: 40, hitSize: 44,
+                                         tint: UIColor.white.withAlphaComponent(0.9), circle: nil)
     /// K 歌直达：听歌时点一下进 K 歌模式，当前歌曲不中断。
-    let karaoke = NowPlayingCircleButton(symbol: "mic.fill", pointSize: 17, diameter: 44,
-                                         tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
+    let karaoke = NowPlayingCircleButton(symbol: "mic.fill", pointSize: 18, diameter: 40, hitSize: 44,
+                                         tint: UIColor.white.withAlphaComponent(0.9), circle: nil)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -311,7 +334,7 @@ final class NowPlayingSecondaryControlsRow: UIStackView {
             }
             top.present(sheet, animated: true)
         }, for: .touchUpInside)
-        heightAnchor.constraint(equalToConstant: 62).isActive = true
+        heightAnchor.constraint(equalToConstant: 58).isActive = true
         player.$volume.map(Self.volumeSymbol).removeDuplicates()
             .sinkOnMain { [weak self] symbol in self?.volume.setSymbol(symbol) }
             .store(in: &bag)
@@ -330,8 +353,10 @@ final class NowPlayingSecondaryControlsRow: UIStackView {
     private static func labeledSlot(_ view: UIView, title: String) -> UIView {
         let label = UILabel()
         label.text = String(localized: String.LocalizationValue(title))
-        label.font = .systemFont(ofSize: 10, weight: .medium)
-        label.textColor = UIColor.label.withAlphaComponent(0.72)
+        label.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        label.textColor = UIColor.white.withAlphaComponent(0.85)
+        label.shadowColor = UIColor.black.withAlphaComponent(0.25)
+        label.shadowOffset = CGSize(width: 0, height: 1)
         label.textAlignment = .center
         let stack = UIStackView(arrangedSubviews: [view, label])
         stack.axis = .vertical

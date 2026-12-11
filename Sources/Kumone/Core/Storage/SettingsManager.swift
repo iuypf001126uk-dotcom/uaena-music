@@ -264,6 +264,9 @@ final class SettingsManager: ObservableObject {
         #if os(iOS)
         static let soundEffectPreset = "settings.soundEffectPreset"
         static let customEqualizerGains = "settings.customEqualizerGains"
+        static let proSoundEnabled = "settings.proSoundEnabled"
+        static let carSoundOptimize = "settings.carSoundOptimize"
+        static let pitchSemitones = "settings.pitchSemitones"
         static let showExploreTab = "settings.showExploreTab"
         static let showFMTab = "settings.showFMTab"
         static let showSearchTab = "settings.showSearchTab"
@@ -711,6 +714,32 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// 专业音效总开关：关 = 直通原声（EQ/空间/混响/压缩全旁通）。
+    @Published var proSoundEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(proSoundEnabled, forKey: Keys.proSoundEnabled)
+            publishSoundEffectParameters()
+        }
+    }
+
+    /// 车载音响优化：低频/人声补偿 + 动态压缩，叠加在当前预设上。
+    @Published var carSoundOptimize: Bool {
+        didSet {
+            UserDefaults.standard.set(carSoundOptimize, forKey: Keys.carSoundOptimize)
+            publishSoundEffectParameters()
+        }
+    }
+
+    /// 升降调半音数（-6...6，变调不变速，音频 tap 内 OLA 变调）。
+    @Published var pitchSemitones: Float {
+        didSet {
+            let clamped = min(max(pitchSemitones, -6), 6)
+            if clamped != pitchSemitones { pitchSemitones = clamped; return }
+            UserDefaults.standard.set(pitchSemitones, forKey: Keys.pitchSemitones)
+            publishSoundEffectParameters()
+        }
+    }
+
     @Published private(set) var customEqualizerGains: [Float] {
         didSet {
             let normalized = EqualizerConfiguration(gains: customEqualizerGains).gains
@@ -760,9 +789,13 @@ final class SettingsManager: ObservableObject {
     }
 
     private func publishSoundEffectParameters() {
-        SoundEffectParameterStore.publish(SoundEffectParameters(
-            preset: soundEffectPreset,
-            custom: customEqualizerConfiguration))
+        SoundEffectParameterStore.publish(
+            SoundEffectParameters(
+                preset: soundEffectPreset,
+                custom: customEqualizerConfiguration,
+                enabled: proSoundEnabled,
+                carOptimize: carSoundOptimize),
+            pitchSemitones: pitchSemitones)
     }
     #endif
 
@@ -851,6 +884,9 @@ final class SettingsManager: ObservableObject {
             from: defaults, key: Keys.soundEffectPreset)
         customEqualizerGains = SoundEffectPreferences.customConfiguration(
             from: defaults, key: Keys.customEqualizerGains).gains
+        proSoundEnabled = defaults.flag(Keys.proSoundEnabled, default: true)
+        carSoundOptimize = defaults.flag(Keys.carSoundOptimize, default: false)
+        pitchSemitones = min(max(defaults.float(forKey: Keys.pitchSemitones), -6), 6)
         publishSoundEffectParameters()
         #endif
         // 网络类型变化时把 audioQuality 切到该网络的期望档位。回调先到

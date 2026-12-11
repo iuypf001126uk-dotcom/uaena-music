@@ -88,3 +88,38 @@ float KumoneVocalReductionLoad(void) {
     return floatFromBits(
         atomic_load_explicit(&vocalReductionBits, memory_order_acquire));
 }
+
+static _Atomic(uint32_t) proPitchBits = 0;
+static _Atomic(uint32_t) proWidthBits = 0;
+static _Atomic(uint32_t) proReverbBits = 0;
+static _Atomic(uint32_t) proCompressionBits = 0;
+
+static float clampFloat(float value, float low, float high) {
+    if (value < low) return low;
+    if (value > high) return high;
+    return value;
+}
+
+void KumoneProEffectPublish(float pitchSemitones, float stereoWidth,
+                            float reverbMix, float compression) {
+    atomic_store_explicit(&proPitchBits,
+        bitsFromFloat(clampFloat(pitchSemitones, -12, 12)), memory_order_relaxed);
+    atomic_store_explicit(&proWidthBits,
+        bitsFromFloat(clampFloat(stereoWidth, 0, 1)), memory_order_relaxed);
+    atomic_store_explicit(&proReverbBits,
+        bitsFromFloat(clampFloat(reverbMix, 0, 1)), memory_order_relaxed);
+    atomic_store_explicit(&proCompressionBits,
+        bitsFromFloat(clampFloat(compression, 0, 1)), memory_order_release);
+}
+
+void KumoneProEffectLoad(float *pitchSemitones, float *stereoWidth,
+                         float *reverbMix, float *compression) {
+    *pitchSemitones = floatFromBits(
+        atomic_load_explicit(&proPitchBits, memory_order_acquire));
+    *stereoWidth = floatFromBits(
+        atomic_load_explicit(&proWidthBits, memory_order_relaxed));
+    *reverbMix = floatFromBits(
+        atomic_load_explicit(&proReverbBits, memory_order_relaxed));
+    *compression = floatFromBits(
+        atomic_load_explicit(&proCompressionBits, memory_order_relaxed));
+}

@@ -74,6 +74,7 @@ final class NowPlayingCompactHeader: UIView {
         linksFont: .preferredFont(forTextStyle: .subheadline), alignment: .leading, spacing: 4)
     let like = NowPlayingLikeButton(pointSize: 21)
     let more = NowPlayingTrackMenu.button(pointSize: 21)
+    let actions = UIStackView()
     static let slotSize: CGFloat = 62
     static let spacing: CGFloat = 13
 
@@ -88,7 +89,8 @@ final class NowPlayingCompactHeader: UIView {
         slotArtwork.isHidden = true
         slot.addPinnedSubview(slotArtwork)
         slot.isAccessibilityElement = false
-        let actions = UIStackView(arrangedSubviews: [like, more])
+        actions.addArrangedSubview(like)
+        actions.addArrangedSubview(more)
         actions.spacing = 0
         let row = UIStackView(arrangedSubviews: [slot, meta, actions])
         row.spacing = Self.spacing
@@ -121,11 +123,16 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
     private let expanded = UIView()
     private let artworkPlaceholder = UIView()
     private let miniLyrics = NowPlayingMiniLyricsView()
-    /// 歌名/歌手在封面下方居中（大封面页），歌词页才用顶部小标题行。
+    /// 参考视频结构：封面下方左对齐大歌名 + 歌手，收藏/更多在标题行右侧。
     private let expandedMeta = NowPlayingTrackMetaView(
-        titleFont: .systemFont(ofSize: 24, weight: .bold),
-        linksFont: .systemFont(ofSize: 15), alignment: .center, spacing: 5,
-        linksColor: UIColor.label.withAlphaComponent(0.65))
+        titleFont: .systemFont(ofSize: 28, weight: .heavy),
+        linksFont: .systemFont(ofSize: 16, weight: .medium), alignment: .leading, spacing: 4,
+        linksColor: UIColor.white.withAlphaComponent(0.72))
+    private let expandedLike = NowPlayingLikeButton(pointSize: 22)
+    private let expandedMore = NowPlayingTrackMenu.button(pointSize: 22)
+    private let volumeRow = NowPlayingVolumeSliderRow()
+    private let secondaryCapsule = GlassSurfaceView(
+        shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
     private let queue = NowPlayingCompactQueueView()
     private let lyrics = NowPlayingLyricsView(kind: .immersive)
     private lazy var pager = NowPlayingLyricsPagerView(lyrics: lyrics, horizontalInset: 32)
@@ -143,11 +150,16 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         isVinyl = vinyl
         super.init(frame: .zero)
         let column = UIView()
-        addPinnedSubview(column, insets: UIEdgeInsets(top: 0, left: 32, bottom: 0, right: 32))
+        addPinnedSubview(column, insets: UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20))
 
-        let controls = UIStackView(arrangedSubviews: [scrubber, transport, secondary])
+        // 底部七钮收进一条高透明玻璃胶囊（跟随全局透明度滑杆）。
+        secondaryCapsule.contentView.addPinnedSubview(secondary, insets: UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10))
+        secondaryCapsule.shadow = .init(color: UIColor.black.withAlphaComponent(0.18), radius: 18, offset: CGSize(width: 0, height: 6))
+        secondaryCapsule.heightAnchor.constraint(equalToConstant: 66).isActive = true
+        let controls = UIStackView(arrangedSubviews: [scrubber, transport, volumeRow, secondaryCapsule])
         controls.axis = .vertical
-        controls.spacing = 12
+        controls.spacing = 10
+        controls.setCustomSpacing(4, after: transport)
         controls.accessibilityIdentifier = "immersiveControls"
         for view in [header, middle, controls] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -163,7 +175,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
             controls.topAnchor.constraint(equalTo: middle.bottomAnchor, constant: 14),
             controls.leadingAnchor.constraint(equalTo: column.leadingAnchor),
             controls.trailingAnchor.constraint(equalTo: column.trailingAnchor),
-            controls.bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: -10),
+            controls.bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: -12),
         ])
 
         // The cover with its three lines (or the turntable).
@@ -174,19 +186,27 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         expanded.addSubview(artworkPlaceholder)
         expandedMeta.translatesAutoresizingMaskIntoConstraints = false
         expanded.addSubview(expandedMeta)
+        expandedLike.translatesAutoresizingMaskIntoConstraints = false
+        expandedMore.translatesAutoresizingMaskIntoConstraints = false
+        expanded.addSubview(expandedLike)
+        expanded.addSubview(expandedMore)
         expanded.addSubview(miniLyrics)
-        artworkSize = artworkPlaceholder.widthAnchor.constraint(equalToConstant: 250)
-        miniLyricsHeight = miniLyrics.heightAnchor.constraint(equalToConstant: isVinyl ? 70 : 96)
+        artworkSize = artworkPlaceholder.widthAnchor.constraint(equalToConstant: 320)
+        miniLyricsHeight = miniLyrics.heightAnchor.constraint(equalToConstant: isVinyl ? 58 : 58)
         NSLayoutConstraint.activate([
             artworkSize,
             artworkPlaceholder.heightAnchor.constraint(equalTo: artworkPlaceholder.widthAnchor, multiplier: isVinyl ? 1.2584 : 1),
             artworkPlaceholder.centerXAnchor.constraint(equalTo: expanded.centerXAnchor),
-            artworkPlaceholder.topAnchor.constraint(greaterThanOrEqualTo: expanded.topAnchor, constant: isVinyl ? 4 : 8),
-            expandedMeta.topAnchor.constraint(equalTo: artworkPlaceholder.bottomAnchor, constant: 18),
-            expandedMeta.centerXAnchor.constraint(equalTo: expanded.centerXAnchor),
-            expandedMeta.widthAnchor.constraint(lessThanOrEqualTo: expanded.widthAnchor),
-            miniLyrics.topAnchor.constraint(equalTo: expandedMeta.bottomAnchor, constant: isVinyl ? 12 : 16),
-            miniLyrics.leadingAnchor.constraint(equalTo: expanded.leadingAnchor),
+            artworkPlaceholder.topAnchor.constraint(greaterThanOrEqualTo: expanded.topAnchor, constant: isVinyl ? 4 : 6),
+            expandedMeta.topAnchor.constraint(equalTo: artworkPlaceholder.bottomAnchor, constant: 20),
+            expandedMeta.leadingAnchor.constraint(equalTo: expanded.leadingAnchor, constant: 4),
+            expandedMeta.trailingAnchor.constraint(lessThanOrEqualTo: expandedLike.leadingAnchor, constant: -6),
+            expandedLike.centerYAnchor.constraint(equalTo: expandedMeta.centerYAnchor),
+            expandedLike.trailingAnchor.constraint(equalTo: expandedMore.leadingAnchor),
+            expandedMore.centerYAnchor.constraint(equalTo: expandedMeta.centerYAnchor),
+            expandedMore.trailingAnchor.constraint(equalTo: expanded.trailingAnchor),
+            miniLyrics.topAnchor.constraint(equalTo: expandedMeta.bottomAnchor, constant: 14),
+            miniLyrics.leadingAnchor.constraint(equalTo: expanded.leadingAnchor, constant: 4),
             miniLyrics.trailingAnchor.constraint(equalTo: expanded.trailingAnchor),
             miniLyricsHeight,
             miniLyrics.bottomAnchor.constraint(lessThanOrEqualTo: expanded.bottomAnchor),
@@ -267,9 +287,11 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
             }
             self.header.setExpanded(expandedShown)
             self.header.meta.alpha = expandedShown ? 0 : 1
+            self.header.actions.alpha = expandedShown ? 0 : 1
             self.lastPageExpanded = expandedShown
             self.layoutFloatingArtwork()
         }
+        header.actions.isUserInteractionEnabled = !expandedShown
         expanded.isUserInteractionEnabled = expandedShown
         queue.isUserInteractionEnabled = host.showsQueue
         pager.isUserInteractionEnabled = host.showsLyrics && !host.showsQueue
@@ -315,17 +337,17 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         let width = bounds.width, height = bounds.height
         var dimension = isVinyl
             ? max(min(width - 64, height * 0.42, 320), 80)
-            : max(min(width * 0.78, height * 0.4, 340), 60)
+            : max(min(width - 40, height * 0.46, 384), 60)
         // Never more than the space between the header and the controls
         // can hold together with the three lyric lines below: on a phone the
         // turntable (1.26 × as tall as wide) plus the lines used not to fit,
         // and Auto Layout dropped the gap so the lines sat on the record.
         // The three lyric lines get the room they need at the lyric size.
-        let linesHeight = max(isVinyl ? 70 : 96, miniLyrics.preferredHeight)
+        let linesHeight = max(58, miniLyrics.preferredHeight)
         if miniLyricsHeight.constant != linesHeight { miniLyricsHeight.constant = linesHeight }
         let available = expanded.bounds.height
         if available > 0 {
-            let reserved = (isVinyl ? 4 + 12 : 8 + 18) + 64 + miniLyricsHeight.constant
+            let reserved = (isVinyl ? 4 + 14 : 6 + 20) + 72 + 14 + miniLyricsHeight.constant
             let fit = isVinyl ? (available - reserved) / 1.2584 - 48 : available - reserved
             dimension = max(min(dimension, fit.rounded(.down)), isVinyl ? 80 : 60)
         }
@@ -360,9 +382,9 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         guard target.width > 0 else { return }
         floatingArtwork.bounds = CGRect(origin: .zero, size: target.size)
         floatingArtwork.center = CGPoint(x: expandedShown ? bounds.midX : target.midX, y: target.midY)
-        floatingArtwork.cornerRadius = expandedShown ? 20 : 16
-        floatingArtwork.shadowRadius = expandedShown ? 36 : 10
-        floatingArtwork.shadowOpacity = expandedShown ? 0.45 : 0.22
+        floatingArtwork.cornerRadius = expandedShown ? 28 : 16
+        floatingArtwork.shadowRadius = expandedShown ? 44 : 10
+        floatingArtwork.shadowOpacity = expandedShown ? 0.5 : 0.22
         floatingArtwork.layoutIfNeeded()
     }
 
@@ -393,9 +415,9 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
 /// page in their place) over the scrubber and the classic controls row.
 final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
     private let artwork = NowPlayingArtworkView()
-    private let meta = NowPlayingTrackMetaView(titleFont: .systemFont(ofSize: 21, weight: .bold),
-                                               linksFont: .systemFont(ofSize: 13.5), alignment: .center, spacing: 5,
-                                               linksColor: UIColor.label.withAlphaComponent(0.65))
+    private let meta = NowPlayingTrackMetaView(titleFont: .systemFont(ofSize: 27, weight: .heavy),
+                                               linksFont: .systemFont(ofSize: 15.5, weight: .medium), alignment: .leading, spacing: 4,
+                                               linksColor: UIColor.white.withAlphaComponent(0.72))
     private let miniLyrics = NowPlayingMiniLyricsView()
     private let lyrics = NowPlayingLyricsView(kind: .classic)
     private lazy var pager = NowPlayingLyricsPagerView(lyrics: lyrics, horizontalInset: 16)
@@ -407,7 +429,8 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         let column = UIView()
-        addPinnedSubview(column, insets: UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16))
+        addPinnedSubview(column, insets: UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20))
+        artwork.cornerRadius = 28
         let middle = UIView()
         let bottom = UIView()
         for view in [middle, bottom] {
@@ -448,10 +471,9 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
             artworkSize,
             artwork.heightAnchor.constraint(equalTo: artwork.widthAnchor),
             meta.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 20),
-            meta.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
-            meta.widthAnchor.constraint(lessThanOrEqualToConstant: 400),
-            meta.widthAnchor.constraint(lessThanOrEqualTo: cover.widthAnchor),
-            miniLyrics.topAnchor.constraint(equalTo: meta.bottomAnchor, constant: 20),
+            meta.leadingAnchor.constraint(equalTo: cover.leadingAnchor, constant: 4),
+            meta.trailingAnchor.constraint(lessThanOrEqualTo: cover.trailingAnchor),
+            miniLyrics.topAnchor.constraint(equalTo: meta.bottomAnchor, constant: 14),
             miniLyrics.leadingAnchor.constraint(equalTo: cover.leadingAnchor),
             miniLyrics.trailingAnchor.constraint(equalTo: cover.trailingAnchor),
             miniLyrics.bottomAnchor.constraint(equalTo: cover.bottomAnchor),
@@ -472,7 +494,7 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
 
     override func layoutSubviews() {
         // `min(w − 64, h × 0.38, 300)` of the page.
-        let dimension = max(min(bounds.width * 0.78, bounds.height * 0.4, 340), 80)
+        let dimension = max(min(bounds.width - 40, bounds.height * 0.44, 384), 80)
         if artworkSize.constant != dimension { artworkSize.constant = dimension }
         super.layoutSubviews()
     }
@@ -522,7 +544,8 @@ final class NowPlayingMinimalLayout: NowPlayingLayoutView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         let column = UIView()
-        addPinnedSubview(column, insets: UIEdgeInsets(top: 0, left: 32, bottom: 32, right: 32))
+        addPinnedSubview(column, insets: UIEdgeInsets(top: 0, left: 20, bottom: 32, right: 20))
+        artwork.cornerRadius = 28
 
         let top = UIView()
         top.translatesAutoresizingMaskIntoConstraints = false
@@ -619,7 +642,7 @@ final class NowPlayingMinimalLayout: NowPlayingLayoutView {
 
     override func layoutSubviews() {
         // `min(contentWidth, h × 0.52, 378)`.
-        let dimension = max(min(bounds.width - 64, bounds.height * 0.52, 378), 80)
+        let dimension = max(min(bounds.width - 40, bounds.height * 0.52, 396), 80)
         if artworkSize.constant != dimension { artworkSize.constant = dimension }
         super.layoutSubviews()
     }
@@ -667,9 +690,9 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
     private let right = UIView()
     private let artwork = NowPlayingArtworkView()
     private var turntable: TurntableView?
-    private let meta = NowPlayingTrackMetaView(titleFont: .systemFont(ofSize: 21, weight: .bold),
-                                               linksFont: .systemFont(ofSize: 13.5), alignment: .center, spacing: 5,
-                                               linksColor: UIColor.label.withAlphaComponent(0.65))
+    private let meta = NowPlayingTrackMetaView(titleFont: .systemFont(ofSize: 27, weight: .heavy),
+                                               linksFont: .systemFont(ofSize: 15.5, weight: .medium), alignment: .leading, spacing: 4,
+                                               linksColor: UIColor.white.withAlphaComponent(0.72))
     private let scrubber = NowPlayingScrubberView()
     private let controls = NowPlayingClassicControlsRow(showsSoundEffects: true)
     private let lyrics = NowPlayingLyricsView(kind: .classic)
