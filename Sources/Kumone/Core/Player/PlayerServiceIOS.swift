@@ -1299,6 +1299,14 @@ final class PlayerService: ObservableObject {
         guard isPlaying else {
             return
         }
+        // 播放锁定：起播后不自动切源；只有真失败才切，且每首最多切
+        // 4 个源，超限明说并停，不无限切源转圈。
+        guard attemptedUnblockSources.count < 4 else {
+            ToastCenter.shared.show(String(localized: "《\(track.name)》多个音源都无法播放，已停止切换，请换一首或稍后重试"))
+            handleUnplayable(track)
+            return
+        }
+        ToastCenter.shared.show(String(localized: "当前音源播放失败，正在切换下一个音源…"))
 
         Task {
             let loaded = await resolveAndLoadUnblocked(

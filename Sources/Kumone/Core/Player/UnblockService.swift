@@ -33,9 +33,8 @@ enum UnblockService {
             !attemptedSources.contains($0.id) && seen.insert($0.id).inserted
                 && (!track.isProgram || $0.id == .pyncmd)
         }.sorted { score($0) > score($1) }
-        let attempted = Set(candidates.map(\.id))
         guard !candidates.isEmpty, !Task.isCancelled else {
-            return Resolution(source: nil, attemptedSources: attempted)
+            return Resolution(source: nil, attemptedSources: [])
         }
         let winner: ResolvedAudioSource? = await withTaskGroup(of: ResolvedAudioSource?.self) { group in
             for provider in candidates {
@@ -53,14 +52,41 @@ enum UnblockService {
                 }
             }
             for await result in group {
-                if let result {
+                // 取到地址不等于能播：先验活（Range 探活），坏地址跳过
+                // 继续等下一个源，不把坏源交给播放器反复切源转圈。
+                if let result, await verifyPlayable(result.url) {
                     group.cancelAll()
                     return result
                 }
             }
             return nil
         }
-        return Resolution(source: winner, attemptedSources: attempted)
+        // 只记真正用上的源：此前把全部候选记为已尝试，赢家播放失败后
+        // 其余源全被排除，只能跳歌并在下一首重复切源（用户反馈根因）。
+        return Resolution(source: winner,
+                          attemptedSources: winner.map { [$0.id] } ?? Set(candidates.map(\.id)))
+    }
+
+    /// 地址验活：Range 请求首 KB，200/206 且非 HTML 才算能播。
+    private static func verifyPlayable(_ url: URL) async -> Bool {
+        var request = URLRequest(url: url, timeoutInterval: 6)
+        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+                         forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  http.statusCode == 200 || http.statusCode == 206, !data.isEmpty else {
+                log.error("verify failed status=\((response as? HTTPURLResponse)?.statusCode ?? -1) host=\(url.host ?? "?")")
+                return false
+            }
+            let type = http.value(forHTTPHeaderField: "Content-Type") ?? ""
+            if type.contains("text/html") { return false }
+            return true
+        } catch {
+            log.error("verify error host=\(url.host ?? "?") \(error.localizedDescription)")
+            return false
+        }
     }
 
     /// 统计分：成功率为主、延迟为辅；无数据给中性分不垫底。
