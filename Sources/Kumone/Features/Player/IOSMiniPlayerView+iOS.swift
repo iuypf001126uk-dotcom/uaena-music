@@ -59,7 +59,7 @@ final class IOSMiniPlayerView: UIView {
         previousButton.accessibilityLabel = String(localized: "上一首")
         nextButton.accessibilityLabel = String(localized: "下一首")
         previousButton.addAction(UIAction { [weak self] _ in self?.player.previous() }, for: .touchUpInside)
-        playButton.addAction(UIAction { [weak self] _ in self?.player.togglePlayPause() }, for: .touchUpInside)
+        playButton.addAction(UIAction { [weak self] _ in self?.player.togglePlayPause(); self?.burstAtPlayButton() }, for: .touchUpInside)
         nextButton.addAction(UIAction { [weak self] _ in self?.player.next() }, for: .touchUpInside)
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
@@ -85,6 +85,12 @@ final class IOSMiniPlayerView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     private var beatTimer: Timer?
+
+    private func burstAtPlayButton() {
+        guard let surface else { return }
+        surface.particleBurst(at: surface.convert(playButton.center, from: playButton.superview),
+                              intensity: 0.7)
+    }
 
     @objc private func handleTrail(_ gesture: UIPanGestureRecognizer) {
         guard let surface else { return }

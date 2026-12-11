@@ -151,6 +151,37 @@ final class GlassSurfaceView: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) { ring.removeFromSuperlayer() }
     }
 
+    /// White particle burst (slider-at-extreme / favourite feedback):
+    /// a bounded ring of dots scattering and fading. Density scales with
+    /// `intensity` (0...1); honours the ripple setting.
+    func particleBurst(at point: CGPoint, intensity: Double = 0.6) {
+        guard SettingsManager.shared.glassRippleEnabled, bounds.width > 0 else { return }
+        let count = Int(10 + 26 * min(1, max(0, intensity)))
+        for i in 0..<count {
+            let dot = CAShapeLayer()
+            let r: CGFloat = CGFloat.random(in: 1.2...2.6)
+            dot.path = UIBezierPath(ovalIn: CGRect(x: point.x - r, y: point.y - r,
+                                                   width: r * 2, height: r * 2)).cgPath
+            dot.fillColor = UIColor.white.withAlphaComponent(0.9).cgColor
+            layer.addSublayer(dot)
+            let angle = Double(i) / Double(count) * 2 * Double.pi + Double.random(in: -0.2...0.2)
+            let distance = CGFloat.random(in: 26...64) * CGFloat(0.6 + intensity)
+            let move = CABasicAnimation(keyPath: "position")
+            move.fromValue = NSValue(cgPoint: point)
+            move.toValue = NSValue(cgPoint: CGPoint(x: point.x + cos(angle) * distance,
+                                                    y: point.y + sin(angle) * distance))
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0
+            let group = CAAnimationGroup()
+            group.animations = [move, fade]
+            group.duration = 0.75
+            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            dot.add(group, forKey: "burst")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { dot.removeFromSuperlayer() }
+        }
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
