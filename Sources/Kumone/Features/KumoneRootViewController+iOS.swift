@@ -58,6 +58,7 @@ public final class KumoneRootViewController: UIViewController {
         }
 
         view.addPinnedSubview(overlay)
+        ToastWindowManager.shared.start()
         overlay.stack.addArrangedSubview(handoffBanner)
         handoffBanner.isHidden = !handoffBanner.isShowing
         handoffBanner.onVisibilityChange = { [weak self] visible in self?.setBannerVisible(visible) }

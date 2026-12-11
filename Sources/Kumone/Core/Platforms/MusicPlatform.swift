@@ -300,17 +300,27 @@ struct QQPlatformAdapter: PlatformAdapter {
     }
 
     func songURL(for song: PlatformSong) async throws -> URL {
+        // 已登录带上账号凭据取链：此前恒 uin=0 匿名，周杰伦等
+        // 会员曲 purl 恒空（录屏连续无法播放根因之一）。
+        let credential = await MainActor.run { PlatformCredentialStore.load(.qq) }
+        let uin = credential?.userID
+            ?? credential?.cookies["uin"]?.replacingOccurrences(of: "o", with: "")
+            ?? "0"
         let body: [String: Any] = [
-            "comm": ["uin": 0, "format": "json", "ct": 24, "cv": 0],
+            "comm": ["uin": Int(uin) ?? 0, "format": "json", "ct": 24, "cv": 0],
             "req_0": ["module": "vkey.GetVkeyServer", "method": "CgiGetVkey",
                       "param": ["guid": "1234567890", "songmid": [song.platformID],
-                                "songtype": [0], "uin": "0", "loginflag": 1, "platform": "20"]],
+                                "songtype": [0], "uin": uin, "loginflag": 1, "platform": "20"]],
         ]
         var request = URLRequest(url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!,
                                  timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        if let credential, !credential.cookies.isEmpty {
+            request.setValue(credential.cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; "),
+                             forHTTPHeaderField: "Cookie")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, _) = try await URLSession.shared.data(for: request)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

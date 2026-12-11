@@ -886,12 +886,20 @@ final class PlayerService: ObservableObject {
                 failure = error.localizedDescription
             }
             guard generation == resolveGeneration else { return }
+            // 官方地址不可用先自动切其他启用平台同曲（列表明示
+            // 「另有酷狗/波点」就必须真切），再试 LX 音源，
+            // 都失败才报错，不连续跳歌刷提示。
+            if await resolveViaOtherPlatform(platformSong, track: track,
+                                             generation: generation, resumeAt: resumeAt) {
+                return
+            }
+            guard generation == resolveGeneration else { return }
             if allowsUnblock,
                await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt) {
                 return
             }
             guard generation == resolveGeneration else { return }
-            lastResolveFailure = String(localized: "\(platformSong.platform.displayName)官方地址不可用，已启用的音源也未能取链\(failure.map { "（\($0)）" } ?? "")")
+            lastResolveFailure = String(localized: "\(platformSong.platform.displayName)官方地址不可用，其他平台同曲与已启用音源也未能取链\(failure.map { "（\($0)）" } ?? "")")
             handleUnplayable(track)
             return
         }
@@ -1018,6 +1026,37 @@ final class PlayerService: ObservableObject {
         _ = await loadResolvedURL(track, url: url, durationMS: data?.time, generation: generation, resumeAt: resumeAt)
     }
 
+    /// 跨平台同曲续播：按账号管理启用顺序逐个平台搜同名同歌手，
+    /// 取到官方地址即播并明示来源。
+    private func resolveViaOtherPlatform(_ origin: PlatformSong, track: Track,
+                                         generation: Int, resumeAt: TimeInterval) async -> Bool {
+        let candidates = PlatformAccountStore.shared.enabledInOrder
+            .filter { $0 != origin.platform }
+        func normalize(_ text: String) -> String {
+            text.lowercased().filter { !$0.isWhitespace && !"·・-—_()（）[]【】".contains($0) }
+        }
+        for platform in candidates {
+            guard generation == resolveGeneration else { return false }
+            let adapter = PlatformAdapters.adapter(for: platform)
+            let results = (try? await adapter.searchSongs(
+                "\(origin.title) \(origin.artist)", limit: 8)) ?? []
+            guard let match = results.first(where: {
+                normalize($0.title) == normalize(origin.title)
+            }) else { continue }
+            guard let url = try? await adapter.songURL(for: match) else { continue }
+            guard generation == resolveGeneration else { return false }
+            PlatformTrackRegistry.register([match])
+            let result = await loadResolvedURL(track, url: url, durationMS: nil,
+                                               generation: generation, resumeAt: resumeAt)
+            if case .loaded = result {
+                ToastCenter.shared.show(String(localized: "已自动切到\(platform.displayName)同曲播放"))
+                RunLog.info(.playback, "跨平台续播：\(origin.platform.shortName) → \(platform.shortName)《\(origin.title)》")
+                return true
+            }
+        }
+        return false
+    }
+
     private func resolveAndLoadUnblocked(
         _ track: Track,
         generation: Int,
@@ -1068,7 +1107,10 @@ final class PlayerService: ObservableObject {
                                  isLoggedIn: AccountStore.shared.isLoggedIn,
                                  vipType: AccountStore.shared.vipType).reason
             ?? lastRefusalCode.map { String(localized: "网易云未给出播放地址（\($0)）") }
-        ToastCenter.shared.show(String(localized: "《\(track.name)》无法播放\(reason.map { "：\($0)" } ?? "")"))
+        // 连续失败只提示第一条与最终停止，不逐首刷屏。
+        if consecutiveFailures == 1 {
+            ToastCenter.shared.show(String(localized: "《\(track.name)》无法播放\(reason.map { "：\($0)" } ?? "")"))
+        }
         guard isPlaying else {
             engine.replaceCurrentItem(with: nil)
             releaseCurrentPlaybackResources()
@@ -1079,6 +1121,7 @@ final class PlayerService: ObservableObject {
             advanceToNext(userInitiated: false)
         } else {
             isPlaying = false
+            ToastCenter.shared.show(String(localized: "多首歌曲都无法播放，已停止自动跳歌，请换平台或稍后重试"))
         }
     }
 

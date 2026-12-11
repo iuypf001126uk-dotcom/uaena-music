@@ -263,17 +263,34 @@ final class ToastCenter: ObservableObject {
     static let shared = ToastCenter()
 
     @Published var current: Toast?
+    private var queue: [Toast] = []
     private var dismissTask: Task<Void, Never>?
 
     private init() {}
 
+    /// 排队逐条显示，绝不叠加：同文案去重；「无法播放」类连续
+    /// 报错只留一条（跳歌连报曾多条叠在搜索框上看不清）。
     func show(_ message: String) {
-        current = Toast(message: message)
+        if current?.message == message || queue.contains(where: { $0.message == message }) { return }
+        let isFailure = message.contains("无法播放")
+        if isFailure, (current?.message.contains("无法播放") ?? false)
+            || queue.contains(where: { $0.message.contains("无法播放") }) { return }
+        queue.append(Toast(message: message))
+        if queue.count > 3 { queue.removeFirst(queue.count - 3) }
+        advance()
+    }
+
+    private func advance() {
+        guard current == nil, !queue.isEmpty else { return }
+        let toast = queue.removeFirst()
+        current = toast
         dismissTask?.cancel()
+        let seconds = min(4.0, max(2.5, Double(toast.message.count) / 18.0))
         dismissTask = Task {
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             current = nil
+            advance()
         }
     }
 }

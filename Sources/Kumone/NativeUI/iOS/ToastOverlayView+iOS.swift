@@ -13,15 +13,26 @@ class PassthroughView: UIView {
 
 /// The glass capsule that shows one `ToastCenter` message (SwiftUI `ToastView`).
 final class ToastBubbleView: UIView {
-    private let surface = GlassSurfaceView(shape: .rounded(10),
-                                           material: .glass(interactive: false, fallback: .systemUltraThinMaterial))
+    // 足够实的底：regular material + 高不透明填充，背景再花
+    // 文字也看得清（ultraThin 曾与背景图混成一片）。
+    private let surface = GlassSurfaceView(shape: .rounded(14),
+                                           material: .blur(.systemMaterial))
     private let label = UILabel()
 
     init(message: String) {
         super.init(frame: .zero)
         surface.shadow = .init(color: UIColor.black.withAlphaComponent(0.15), radius: 8, offset: CGSize(width: 0, height: 4))
         label.text = message
-        label.font = .systemFont(ofSize: 12.5, weight: .medium)
+        label.font = .systemFont(ofSize: 14, weight: .semibold)
+        surface.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.16, green: 0.15, blue: 0.22, alpha: 0.92)
+                : UIColor.white.withAlphaComponent(0.92)
+        }
+        surface.layer.cornerRadius = 14
+        surface.clipsToBounds = true
+        surface.layer.borderWidth = 0.5
+        surface.layer.borderColor = UIColor.separator.cgColor
         label.textColor = .label
         label.numberOfLines = 0
         label.textAlignment = .center
@@ -52,6 +63,11 @@ final class ToastBubbleView: UIView {
 /// messages at the top safe-area edge, sliding in from the top.
 /// `accessoryStack` sits under the toast for other top banners.
 final class ToastOverlayView: PassthroughView {
+    /// 只有最高层窗口里的那份订阅 ToastCenter；页面内嵌的旧
+    /// overlay 不再重复显示（曾与根 overlay 叠出多条）。
+    var isPrimary = false {
+        didSet { if isPrimary { subscribe() } }
+    }
     /// Stack under the toast (8pt apart) for banners that share the top edge.
     let stack = UIStackView()
     private var current: (toast: Toast, view: ToastBubbleView)?
@@ -65,15 +81,20 @@ final class ToastOverlayView: PassthroughView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
+            // 避开状态栏/导航栏/搜索框与取消按钮：落在导航栏下方。
+            stack.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 64),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
         ])
+    }
+
+    private func subscribe() {
         ToastCenter.shared.$current
             .removeDuplicates()
             .sinkOnMain { [weak self] toast in self?.show(toast) }
             .store(in: &bag)
+        show(ToastCenter.shared.current)
     }
 
     @available(*, unavailable)
@@ -128,3 +149,33 @@ final class ToastOverlayView: PassthroughView {
     }
 }
 #endif
+
+/// 提示专用最高层窗口：z-order 高于所有页面、sheet 与 alert，
+/// 无论什么弹窗提示都在最上面；触摸穿透不挡操作。
+@MainActor
+final class ToastWindowManager {
+    static let shared = ToastWindowManager()
+    private var window: UIWindow?
+
+    func start() {
+        guard window == nil,
+              let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })
+                ?? UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first
+        else { return }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.backgroundColor = .clear
+        window.isUserInteractionEnabled = false
+        let controller = UIViewController()
+        controller.view.backgroundColor = .clear
+        let overlay = ToastOverlayView()
+        overlay.isPrimary = true
+        controller.view.addPinnedSubview(overlay)
+        window.rootViewController = controller
+        window.isHidden = false
+        self.window = window
+    }
+}
