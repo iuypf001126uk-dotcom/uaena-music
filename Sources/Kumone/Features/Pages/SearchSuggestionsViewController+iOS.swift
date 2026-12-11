@@ -158,6 +158,7 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
     }
 
     private func applySnapshot() {
+        guard let dataSource else { return }
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         guard !typed.isEmpty else {
@@ -177,7 +178,8 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
         snapshot.appendItems(keywords.map { Item.keyword($0) })
 
         songs = [:]; artists = [:]; albums = [:]; playlists = [:]
-        for category in suggestions.order {
+        var seenCategories = Set<SearchSuggestions.Category>()
+        for category in suggestions.order where seenCategories.insert(category).inserted {
             var items: [Item] = []
             switch category {
             case .songs:

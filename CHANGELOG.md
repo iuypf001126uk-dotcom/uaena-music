@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## 0.5.5 - 2026-12-11
+
+### Fixed
+
+- **Search crash**: the 综合 page appended the `.status` section twice (NetEase loading/empty plus platform-aggregation status) and platform results could repeat song IDs; duplicate diffable section/item identifiers throw and crash the app. All snapshot appends now go through a deduping helper, platform results are deduped by ID, suggestion categories are deduped, and dedupes are recorded in the run log.
+
+---
+
+### 修复
+
+- **搜索闪退**：综合页会把 `.status` 分区添加两次（网易云加载/空状态加平台聚合状态），平台结果也可能重复歌曲 ID；diffable 分区/项标识重复会抛异常闪退。所有快照添加改走去重助手，平台结果按 ID 去重，联想分类去重，去重动作记运行日志。
+
 ## 0.5.4 - 2026-12-11
 
 ### Fixed

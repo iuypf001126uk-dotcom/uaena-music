@@ -293,7 +293,15 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             }
             @MainActor func publish(_ songs: [PlatformSong], status: String?, loading: Bool) {
                 guard stillCurrent() else { return }
-                self.platformSongs = songs.sorted {
+                // Diffable item IDs must be unique: a platform (or the
+                // fallback aggregation) returning the same song twice
+                // crashes snapshot apply. Keep the first copy.
+                var seenIDs = Set<String>()
+                let uniqueSongs = songs.filter { seenIDs.insert($0.id).inserted }
+                if uniqueSongs.count != songs.count {
+                    RunLog.warning(.search, "平台结果去重 \(songs.count - uniqueSongs.count) 条重复歌曲")
+                }
+                self.platformSongs = uniqueSongs.sorted {
                     (enabled.firstIndex(of: $0.platform) ?? 99)
                         < (enabled.firstIndex(of: $1.platform) ?? 99)
                 }
@@ -415,58 +423,69 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
 
     // MARK: Snapshot
 
+    /// Crash-safe snapshot append: NSDiffableDataSourceSnapshot throws
+    /// (闪退) on duplicate section or item identifiers. The 综合 page can
+    /// legitimately produce the same `.status` section twice (NetEase
+    /// loading/empty from `appendResults` plus the platform-aggregation
+    /// status below it), and result lists can repeat IDs, so every append
+    /// goes through here: existing sections are reused and items already
+    /// present are dropped.
+    private func appendUnique(_ section: Section, _ items: [Item],
+                              to snapshot: inout NSDiffableDataSourceSnapshot<Section, Item>) {
+        let existing = Set(snapshot.itemIdentifiers)
+        var seen = Set<Item>()
+        let fresh = items.filter { !existing.contains($0) && seen.insert($0).inserted }
+        if fresh.count != items.count {
+            RunLog.warning(.search, "快照去重分区 \(section) 重复项 \(items.count - fresh.count) 个")
+        }
+        guard !fresh.isEmpty else { return }
+        if snapshot.sectionIdentifiers.contains(section) {
+            snapshot.appendItems(fresh, toSection: section)
+        } else {
+            snapshot.appendSections([section])
+            snapshot.appendItems(fresh)
+        }
+    }
+
     private func applySnapshot(animated: Bool) {
         guard let dataSource else { return }
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         if model.trimmedQuery.isEmpty {
             if hasClipboardLink {
-                snapshot.appendSections([.clipboard])
-                snapshot.appendItems([.clipboard])
+                appendUnique(.clipboard, [.clipboard], to: &snapshot)
             }
             if !history.queries.isEmpty {
-                snapshot.appendSections([.history])
-                snapshot.appendItems(history.queries.map(Item.history))
+                appendUnique(.history, history.queries.map(Item.history), to: &snapshot)
             }
             if settings.showHotSearch, !hotSearches.items.isEmpty {
-                snapshot.appendSections([.hot])
-                snapshot.appendItems(hotSearches.items.map { Item.hot($0.word) })
+                appendUnique(.hot, hotSearches.items.map { Item.hot($0.word) }, to: &snapshot)
             }
-            snapshot.appendSections([.prompt])
-            snapshot.appendItems([.prompt])
+            appendUnique(.prompt, [.prompt], to: &snapshot)
         } else {
-            snapshot.appendSections([.picker])
-            snapshot.appendItems([.picker])
-            snapshot.appendSections([.platformPicker])
-            snapshot.appendItems([.platformPicker])
+            appendUnique(.picker, [.picker], to: &snapshot)
+            appendUnique(.platformPicker, [.platformPicker], to: &snapshot)
             if let selectedPlatform, selectedPlatform != .netease {
                 if platformLoading {
-                    snapshot.appendSections([.status])
-                    snapshot.appendItems([.loading])
+                    appendUnique(.status, [.loading], to: &snapshot)
                 } else if !platformSongs.isEmpty {
                     if let platformStatus {
-                        snapshot.appendSections([.status])
-                        snapshot.appendItems([.platformStatus(platformStatus)])
+                        appendUnique(.status, [.platformStatus(platformStatus)], to: &snapshot)
                     }
-                    snapshot.appendSections([.platformSongs])
-                    snapshot.appendItems(platformSongs.map { .platformSong($0.id) })
+                    appendUnique(.platformSongs, platformSongs.map { .platformSong($0.id) }, to: &snapshot)
                 } else {
-                    snapshot.appendSections([.status])
-                    snapshot.appendItems([.platformStatus(platformStatus
-                        ?? String(localized: "没有找到相关结果"))])
+                    appendUnique(.status, [.platformStatus(platformStatus
+                        ?? String(localized: "没有找到相关结果"))], to: &snapshot)
                 }
             } else {
                 appendResults(to: &snapshot)
                 if selectedPlatform == nil {
                     if platformLoading && platformSongs.isEmpty {
-                        snapshot.appendSections([.status])
-                        snapshot.appendItems([.loading])
+                        appendUnique(.status, [.loading], to: &snapshot)
                     } else if let platformStatus, platformSongs.isEmpty {
-                        snapshot.appendSections([.status])
-                        snapshot.appendItems([.platformStatus(platformStatus)])
+                        appendUnique(.status, [.platformStatus(platformStatus)], to: &snapshot)
                     }
                     if !platformSongs.isEmpty {
-                        snapshot.appendSections([.platformSongs])
-                        snapshot.appendItems(platformSongs.map { .platformSong($0.id) })
+                        appendUnique(.platformSongs, platformSongs.map { .platformSong($0.id) }, to: &snapshot)
                     }
                 }
             }
@@ -483,8 +502,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
     private func appendResults(to snapshot: inout NSDiffableDataSourceSnapshot<Section, Item>) {
         let tab = model.tab
         if model.isLoading && model.isEmpty(tab == .all ? .all : tab) {
-            snapshot.appendSections([.status])
-            snapshot.appendItems([.loading])
+            appendUnique(.status, [.loading], to: &snapshot)
             return
         }
         func unique<T>(_ values: [T], id: (T) -> Int) -> [Int] {
@@ -495,28 +513,23 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         case .all:
             let songs = unique(Array(model.songs.prefix(6)), id: \.id)
             if !songs.isEmpty {
-                snapshot.appendSections([.songs])
-                snapshot.appendItems(songs.map(Item.song))
+                appendUnique(.songs, songs.map(Item.song), to: &snapshot)
             }
             let artists = unique(Array(model.artists.prefix(8)), id: \.id)
             if !artists.isEmpty {
-                snapshot.appendSections([.artists])
-                snapshot.appendItems(artists.map(Item.artist))
+                appendUnique(.artists, artists.map(Item.artist), to: &snapshot)
             }
             let albums = unique(Array(model.albums.prefix(8)), id: \.id)
             if !albums.isEmpty {
-                snapshot.appendSections([.albums])
-                snapshot.appendItems(albums.map(Item.album))
+                appendUnique(.albums, albums.map(Item.album), to: &snapshot)
             }
             let playlists = unique(Array(model.playlists.prefix(8)), id: \.id)
             if !playlists.isEmpty {
-                snapshot.appendSections([.playlists])
-                snapshot.appendItems(playlists.map(Item.playlist))
+                appendUnique(.playlists, playlists.map(Item.playlist), to: &snapshot)
             }
             let radios = unique(Array(model.radios.prefix(8)), id: \.id)
             if !radios.isEmpty {
-                snapshot.appendSections([.radios])
-                snapshot.appendItems(radios.map(Item.radio))
+                appendUnique(.radios, radios.map(Item.radio), to: &snapshot)
             }
         case .songs:
             appendSection(.songs, unique(model.songs, id: \.id).map(Item.song), to: &snapshot)
@@ -530,16 +543,14 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             appendSection(.radios, unique(model.radios, id: \.id).map(Item.radio), to: &snapshot)
         }
         if model.isEmpty(tab), !model.isLoading, model.loadedTabs.contains(tab) {
-            snapshot.appendSections([.status])
-            snapshot.appendItems([.empty])
+            appendUnique(.status, [.empty], to: &snapshot)
         }
     }
 
     private func appendSection(_ section: Section, _ items: [Item],
                                to snapshot: inout NSDiffableDataSourceSnapshot<Section, Item>) {
         guard !items.isEmpty else { return }
-        snapshot.appendSections([section])
-        snapshot.appendItems(items)
+        appendUnique(section, items, to: &snapshot)
     }
 
     /// Playing song and likes changed: redraw the song rows on screen only.
@@ -743,7 +754,8 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                   let song = self?.platformSongs.first(where: { $0.id == id }) else { return }
             var content = cell.defaultContentConfiguration()
             content.text = song.title
-            let minutes = song.durationSeconds / 60, seconds = song.durationSeconds % 60
+            let totalSeconds = max(0, song.durationSeconds)
+            let minutes = totalSeconds / 60, seconds = totalSeconds % 60
             content.secondaryText = "\(song.artist) · \(song.album) · \(song.platform.displayName) · \(minutes):\(String(format: "%02d", seconds))"
             content.textProperties.numberOfLines = 1
             content.secondaryTextProperties.numberOfLines = 1

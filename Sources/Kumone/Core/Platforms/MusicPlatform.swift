@@ -122,10 +122,11 @@ struct NeteasePlatformAdapter: PlatformAdapter {
 
     func searchSongs(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
         let result = try await MusicAPI.search(keywords, type: .songs, limit: limit)
-        return (result.songs ?? []).map { track in
+        var seen = Set<Int>()
+        return (result.songs ?? []).filter { seen.insert($0.id).inserted }.map { track in
             PlatformSong(platform: .netease, platformID: String(track.id),
                          title: track.name, artist: track.artistNames,
-                         album: track.album.name, durationSeconds: Int(track.duration),
+                         album: track.album.name, durationSeconds: max(0, track.durationMS / 1000),
                          coverURL: track.album.picUrl.flatMap(URL.init(string:)))
         }
     }
