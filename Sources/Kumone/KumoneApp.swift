@@ -57,8 +57,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let consumed = MainActor.assumeIsolated { Self.interceptKeyEvent(event) == nil }
             return consumed ? nil : event
         }
-        // Sparkle starts with the app, as it did behind the SwiftUI menu.
-        _ = UpdaterManager.shared
         installRouter()
         menuBar.start()
         PlaybackLifecycleMac.shared.start()

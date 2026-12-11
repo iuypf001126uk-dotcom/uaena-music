@@ -13,7 +13,8 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
     UISearchBarDelegate, UISearchControllerDelegate {
     private enum Section: Hashable {
         case clipboard, history, hot, prompt
-        case picker, status, songs, artists, albums, playlists, radios
+        case platformPicker, picker, status, songs, artists, albums, playlists, radios
+        case platformSongs
     }
 
     private enum Item: Hashable {
@@ -22,6 +23,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         case hot(String)
         case prompt
         case picker
+        case platformPicker
+        case platformSong(String)
+        case platformStatus(String)
         case loading, empty
         case song(Int)
         case artist(Int)
@@ -45,6 +49,13 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private var hasClipboardLink = false
+    /// Uaena音乐 platform filter: nil is 综合 (NetEase results, as before);
+    /// a platform shows that platform's own results or an honest status.
+    private var selectedPlatform: MusicPlatform?
+    private var platformSongs: [PlatformSong] = []
+    private var platformStatus: String?
+    private var platformLoading = false
+    private var platformTask: Task<Void, Never>?
     /// The clipboard change already handled (opened), so its row stays hidden.
     private var handledPasteboardChange = -1
 
@@ -208,7 +219,61 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         updateTitle()
         applySnapshot(animated: false)
         collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
-        if !query.isEmpty { loadCurrentTab() }
+        if !query.isEmpty {
+            loadCurrentTab()
+            if selectedPlatform != nil, selectedPlatform != .netease { loadPlatformSongs() }
+        }
+    }
+
+    // MARK: Platform filter (Uaena音乐)
+
+    private func selectPlatform(_ platform: MusicPlatform?) {
+        selectedPlatform = platform
+        platformSongs = []
+        platformStatus = nil
+        if let platform, platform != .netease, !model.trimmedQuery.isEmpty {
+            loadPlatformSongs()
+        } else {
+            applySnapshot(animated: false)
+        }
+    }
+
+    private func loadPlatformSongs() {
+        guard let platform = selectedPlatform else { return }
+        platformTask?.cancel()
+        platformLoading = true
+        applySnapshot(animated: false)
+        let query = model.trimmedQuery
+        platformTask = Task { [weak self] in
+            do {
+                let songs = try await PlatformAdapters.adapter(for: platform)
+                    .searchSongs(query, limit: 30)
+                guard let self, !Task.isCancelled, self.selectedPlatform == platform else { return }
+                self.platformSongs = songs
+                self.platformStatus = songs.isEmpty ? String(localized: "没有找到相关结果") : nil
+            } catch {
+                guard let self, !Task.isCancelled, self.selectedPlatform == platform else { return }
+                self.platformSongs = []
+                self.platformStatus = error.localizedDescription
+            }
+            self?.platformLoading = false
+            self?.applySnapshot(animated: false)
+        }
+    }
+
+    /// KuGou playback is not wired into the queue yet (the player is
+    /// NetEase-track based); tapping a result verifies whether a playable
+    /// URL can be obtained and says so honestly.
+    private func resolvePlatformSong(_ song: PlatformSong) {
+        ToastCenter.shared.show(String(localized: "正在获取\(song.platform.displayName)播放地址…"))
+        Task {
+            do {
+                _ = try await PlatformAdapters.adapter(for: song.platform).songURL(for: song)
+                ToastCenter.shared.show(String(localized: "已获取播放地址，\(song.platform.displayName)播放接入中"))
+            } catch {
+                ToastCenter.shared.show(error.localizedDescription)
+            }
+        }
     }
 
     private func pick(_ selection: SearchSuggestionsViewController.Selection) {
@@ -284,13 +349,29 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             snapshot.appendSections([.prompt])
             snapshot.appendItems([.prompt])
         } else {
-            snapshot.appendSections([.picker])
-            snapshot.appendItems([.picker])
-            appendResults(to: &snapshot)
+            snapshot.appendSections([.platformPicker])
+            snapshot.appendItems([.platformPicker])
+            if let selectedPlatform, selectedPlatform != .netease {
+                if platformLoading {
+                    snapshot.appendSections([.status])
+                    snapshot.appendItems([.loading])
+                } else if !platformSongs.isEmpty {
+                    snapshot.appendSections([.platformSongs])
+                    snapshot.appendItems(platformSongs.map { .platformSong($0.id) })
+                } else {
+                    snapshot.appendSections([.status])
+                    snapshot.appendItems([.platformStatus(platformStatus
+                        ?? String(localized: "\(selectedPlatform.displayName)未登录或尚未接入"))])
+                }
+            } else {
+                snapshot.appendSections([.picker])
+                snapshot.appendItems([.picker])
+                appendResults(to: &snapshot)
+            }
         }
         snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { item in
             switch item {
-            case .picker, .hot: return true
+            case .picker, .platformPicker, .hot: return true
             default: return false
             }
         })
@@ -375,6 +456,18 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         let isCompact = environment.traitCollection.horizontalSizeClass == .compact
         let width = environment.container.effectiveContentSize.width
         switch section {
+        case .platformPicker:
+            let layout = Self.fullWidth(estimatedHeight: 32)
+            layout.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: inset, bottom: 0, trailing: inset)
+            return layout
+        case .platformSongs:
+            let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
+                                              heightDimension: .absolute(56))
+            let layout = NSCollectionLayoutSection(group: .vertical(
+                layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)]))
+            layout.interGroupSpacing = 1
+            layout.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
+            return layout
         case .picker:
             let layout = Self.fullWidth(estimatedHeight: 32)
             layout.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: inset, bottom: 0, trailing: inset)
@@ -535,6 +628,32 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             guard let self else { return }
             cell.configure(selected: self.model.tab) { [weak self] tab in self?.model.tab = tab }
         }
+        let platformPickerCell = UICollectionView.CellRegistration<PlatformPickerCell, Item> { [weak self] cell, _, _ in
+            guard let self else { return }
+            cell.configure(selected: self.selectedPlatform) { [weak self] platform in
+                self?.selectPlatform(platform)
+            }
+        }
+        let platformSongCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
+            guard case .platformSong(let id) = item,
+                  let song = self?.platformSongs.first(where: { $0.id == id }) else { return }
+            var content = cell.defaultContentConfiguration()
+            content.text = song.title
+            let minutes = song.durationSeconds / 60, seconds = song.durationSeconds % 60
+            content.secondaryText = "\(song.artist) · \(song.album) · \(song.platform.displayName) · \(minutes):\(String(format: "%02d", seconds))"
+            content.image = UIImage(systemName: "music.note")
+            cell.contentConfiguration = content
+            cell.accessories = [.disclosureIndicator()]
+        }
+        let platformStatusCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, item in
+            guard case .platformStatus(let message) = item else { return }
+            var content = cell.defaultContentConfiguration()
+            content.text = message
+            content.textProperties.alignment = .center
+            content.textProperties.color = .secondaryLabel
+            cell.contentConfiguration = content
+            cell.accessories = []
+        }
         let statusCell = UICollectionView.CellRegistration<SearchStatusCell, Item> { cell, _, item in
             cell.configure(loading: item == .loading)
         }
@@ -556,6 +675,12 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             case .album, .playlist, .radio: return view.dequeueConfiguredReusableCell(using: coverCell, for: indexPath, item: item)
             case .artist(let id): return view.dequeueConfiguredReusableCell(using: artistCell, for: indexPath, item: id)
             case .picker: return view.dequeueConfiguredReusableCell(using: pickerCell, for: indexPath, item: item)
+            case .platformPicker:
+                return view.dequeueConfiguredReusableCell(using: platformPickerCell, for: indexPath, item: item)
+            case .platformSong:
+                return view.dequeueConfiguredReusableCell(using: platformSongCell, for: indexPath, item: item)
+            case .platformStatus:
+                return view.dequeueConfiguredReusableCell(using: platformStatusCell, for: indexPath, item: item)
             case .loading, .empty: return view.dequeueConfiguredReusableCell(using: statusCell, for: indexPath, item: item)
             case .prompt: return view.dequeueConfiguredReusableCell(using: promptCell, for: indexPath, item: item)
             case .history(let query):
@@ -604,7 +729,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .song, .artist, .album, .playlist, .radio, .history, .hot: return true
+        case .song, .artist, .album, .playlist, .radio, .history, .hot, .platformSong: return true
         default: return false
         }
     }
@@ -620,6 +745,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         case .playlist(let id): AppRouter.shared.open(.playlist(id))
         case .radio(let id): AppRouter.shared.open(.radio(id))
         case .history(let query), .hot(let query): submit(query)
+        case .platformSong(let id):
+            guard let song = platformSongs.first(where: { $0.id == id }) else { return }
+            resolvePlatformSong(song)
         default: break
         }
     }
@@ -980,4 +1108,37 @@ private final class SearchSectionHeaderView: UICollectionReusableView {
     @objc private func tapped() { action?() }
     @objc private func trailingTapped() { trailingAction?() }
 }
+
+/// 综合 / 汽水 / QQ / 网易云 / 酷狗 / 波点 platform filter.
+private final class PlatformPickerCell: UICollectionViewCell {
+    private let platforms: [MusicPlatform?] = [nil, .qishui, .qq, .netease, .kugou, .bodian]
+    private let control: UISegmentedControl
+    private var onChange: ((MusicPlatform?) -> Void)?
+
+    override init(frame: CGRect) {
+        control = UISegmentedControl(items: [String(localized: "综合"),
+                                            MusicPlatform.qishui.shortName,
+                                            MusicPlatform.qq.shortName,
+                                            MusicPlatform.netease.shortName,
+                                            MusicPlatform.kugou.shortName,
+                                            MusicPlatform.bodian.shortName])
+        super.init(frame: frame)
+        control.accessibilityIdentifier = "platformPicker"
+        control.addTarget(self, action: #selector(changed), for: .valueChanged)
+        contentView.addPinnedSubview(control)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(selected: MusicPlatform?, onChange: @escaping (MusicPlatform?) -> Void) {
+        control.selectedSegmentIndex = platforms.firstIndex(where: { $0 == selected }) ?? 0
+        self.onChange = onChange
+    }
+
+    @objc private func changed() {
+        onChange?(platforms[control.selectedSegmentIndex])
+    }
+}
+
 #endif

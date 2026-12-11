@@ -5,7 +5,7 @@ import UIKit
 /// environment opens a settings/login/updater state for screenshots
 /// (`xcrun simctl launch` with `SIMCTL_CHILD_KUMONE_DEBUG_SETTINGS=…`):
 /// `settings[:<offset>]`, `row:<row id>`, `storage`, `source`, `sourcelog`,
-/// `editor`, `livetabs:on|off`, `login:qr|sms|cookie`, `updater:available|downloading|ready|handedOff|failed|upToDate|checking`.
+/// `editor`, `livetabs:on|off`, `login:qr|sms|cookie`.
 @MainActor
 enum SettingsDebugHooks {
     private static var didRun = false
@@ -51,19 +51,6 @@ enum SettingsDebugHooks {
                     guard let login = root.topmostPresented as? LoginViewController else { return }
                     login.debugSelectMode(argument)
                 }
-            case "updater":
-                let release = ReleaseChecker.Release(version: "9.9.9", url: ReleaseChecker.releasesPage, ipaURL: nil)
-                let updater = IOSUpdater.shared
-                switch argument {
-                case "downloading": updater.phase = .downloading(0.42)
-                case "ready": updater.phase = .readyToInstall(URL(fileURLWithPath: "/tmp/Kumone.ipa"))
-                case "handedOff": updater.phase = .handedOff
-                case "failed": updater.phase = .failed("无法唤起 TrollStore，请改用「下载 IPA」手动侧载")
-                case "upToDate": updater.phase = .upToDate
-                case "checking": updater.phase = .checking
-                default: updater.phase = .available(release)
-                }
-                updater.showSheet = true
             default: break
             }
         }

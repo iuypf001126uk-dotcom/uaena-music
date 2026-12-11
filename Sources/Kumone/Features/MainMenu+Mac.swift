@@ -69,8 +69,6 @@ final class MainMenuController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         let menu = NSMenu(title: "Kumone")
         add(menu, String(localized: "关于 Kumone"),
             #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
-        let updates = add(menu, String(localized: "检查更新…"), #selector(checkForUpdates), target: self)
-        updates.tag = MenuTag.checkForUpdates
         menu.addItem(.separator())
         add(menu, String(localized: "设置…"), #selector(AppDelegate.showSettings), ",")
         menu.addItem(.separator())
@@ -133,8 +131,6 @@ final class MainMenuController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         AppDelegate.shared?.mainWindowController?.shell?.goBack()
     }
 
-    @objc private func checkForUpdates() {
-        UpdaterManager.shared.checkForUpdates()
     }
 
     // MARK: 播放
@@ -259,8 +255,6 @@ final class MainMenuController: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.tag {
-        case MenuTag.checkForUpdates:
-            return UpdaterManager.shared.canCheckForUpdates
         case MenuTag.sidebar:
             return AppDelegate.shared?.mainWindowController?.shell != nil
         case MenuTag.back:
@@ -277,7 +271,6 @@ final class MainMenuController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         static let sidebar = 4
         static let back = 5
         static let fullScreen = 6
-        static let checkForUpdates = 7
     }
 }
 

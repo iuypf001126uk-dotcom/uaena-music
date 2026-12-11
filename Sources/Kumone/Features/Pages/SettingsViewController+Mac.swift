@@ -35,7 +35,6 @@ final class SettingsViewController: NSViewController {
         self.sync = sync
         form.add(sync.section)
         buildAccount()
-        buildUpdates()
         buildFooter()
     }
 
@@ -192,15 +191,6 @@ final class SettingsViewController: NSViewController {
                 signedOut.isHidden = profile != nil
             }
             .store(in: &bag)
-        form.add(section)
-    }
-
-    // MARK: 更新
-
-    private func buildUpdates() {
-        let section = FormSection(String(localized: "更新"))
-        section.add(toggleRow(String(localized: "启动时自动检查更新"), \.autoCheckUpdates, \.$autoCheckUpdates))
-        section.add(FormCaptionRow(String(localized: "关闭后启动不再自动弹出更新提示，仍可手动检查更新")))
         form.add(section)
     }
 

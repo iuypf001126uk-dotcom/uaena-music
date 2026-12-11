@@ -44,7 +44,6 @@ private struct ShellTour {
         }
         app.launch()
         sleep(6)
-        answerFirstLaunchGate()
         shot("00-launch")
 
         if steps.contains("tabs") {
@@ -412,34 +411,6 @@ private struct ShellTour {
             if close.exists, close.isHittable { close.tap() } else { app.swipeDown(velocity: .fast) }
             sleep(2)
         }
-    }
-
-    /// A fresh simulator first asks two sums; answer them from the labels.
-    private func answerFirstLaunchGate() {
-        let fields = app.textFields.allElementsBoundByIndex
-        guard fields.count >= 2 else { return }
-        // Prompts read "a + b = ?", "a − b = ?", "a × b (+ c) = ?" or "a ÷ b = ?".
-        let sums = app.staticTexts.allElementsBoundByIndex.map(\.label).compactMap { label -> Int? in
-            let parts = label.split(separator: " ").map(String.init)
-            guard parts.count >= 3, let a = Int(parts[0]), let b = Int(parts[2]) else { return nil }
-            var value: Int
-            switch parts[1] {
-            case "+": value = a + b
-            case "-", "−", "–": value = a - b
-            case "×": value = a * b
-            case "÷": value = b == 0 ? 0 : a / b
-            default: return nil
-            }
-            if parts.count >= 5, parts[3] == "+", let c = Int(parts[4]) { value += c }
-            return value
-        }
-        for (field, answer) in zip(fields, sums) {
-            field.tap()
-            field.typeText(String(answer))
-        }
-        let start = app.buttons.matching(NSPredicate(format: "label IN %@", ["开始使用", "Get Started"])).firstMatch
-        if start.waitForExistence(timeout: 2) { start.tap() }
-        sleep(5)
     }
 
     /// The native Now Playing page, opened by the DEBUG launch hooks so it

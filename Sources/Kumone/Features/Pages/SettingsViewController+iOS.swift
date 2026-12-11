@@ -79,7 +79,6 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
         ]))
         sections.append(syncSection())
         sections.append(accountSection())
-        if DistributionChannel.current.allowsSelfUpdate { sections.append(updateSection()) }
         sections.append(versionSection())
         return sections
     }
@@ -432,9 +431,16 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
     // MARK: 账号 / 更新 / version
 
     private func accountSection() -> SettingsSection {
-        var rows: [SettingsRow]
+        var platformRow = SettingsRow(id: "platformAccounts",
+                                      title: String(localized: "账号管理（五平台）"),
+                                      kind: .navigation(value: nil) { [weak self] in
+                                          self?.navigationController?.pushViewController(
+                                              PlatformAccountsViewController(), animated: true)
+                                      })
+        platformRow.image = "person.2.fill"
+        var rows: [SettingsRow] = [platformRow]
         if let profile = account.profile {
-            rows = [
+            rows += [
                 SettingsRow(id: "currentAccount", title: String(localized: "当前账号"), kind: .value(profile.nickname)),
                 SettingsRow(id: "logout", title: String(localized: "退出登录"), kind: .button(destructive: true, busy: false) {
                     Task {
@@ -446,30 +452,9 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
         } else {
             var row = SettingsRow(id: "signedOut", title: String(localized: "未登录"), kind: .value(""))
             row.titleColor = .secondaryLabel
-            rows = [row]
+            rows.append(row)
         }
         return SettingsSection(id: "account", header: String(localized: "账号"), rows: rows)
-    }
-
-    private func updateSection() -> SettingsSection {
-        let settings = settings
-        var rows = [
-            toggle("autoUpdate", String(localized: "启动时自动检查更新"), settings.autoCheckUpdates) {
-                settings.autoCheckUpdates = $0
-            },
-            caption("autoUpdateCaption", String(localized: "关闭后启动不再自动弹出更新提示，仍可手动检查更新")),
-        ]
-        if DistributionChannel.current == .sideload {
-            var check = SettingsRow(id: "checkUpdate", title: String(localized: "检查更新"),
-                                    kind: .button(destructive: false, busy: false) {
-                                        IOSUpdater.shared.check(interactive: true)
-                                    })
-            check.image = "arrow.triangle.2.circlepath"
-            rows.append(check)
-            rows.append(caption("checkUpdateCaption",
-                                String(localized: "装有 TrollStore（巨魔）可在应用内一键自动安装；否则可下载 IPA 用侧载工具重装（登录状态与设置保留）")))
-        }
-        return SettingsSection(id: "update", header: String(localized: "更新"), rows: rows)
     }
 
     private func versionSection() -> SettingsSection {

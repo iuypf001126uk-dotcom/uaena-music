@@ -107,23 +107,6 @@ public struct ModelDescriptor: Sendable {
         self.acquisition = acquisition
     }
 
-    /// **Where Kumone itself fetches this file from.**
-    ///
-    /// ``url`` is the provenance record — the original host, or the checkpoint a
-    /// conversion started from — and it stays that, unchanged, for the scripts
-    /// and the docs. But two of the three ways a machine can end up without
-    /// weights (no torch for the conversion; a Hugging Face that is slow or
-    /// blocked where the user lives) are not things a music player can ask its
-    /// user to solve, so the app pulls both files, already converted, from one
-    /// GitHub release: ``ModelStore/releaseBase`` + ``fileName``.
-    ///
-    /// The digest is the same digest either way. Nothing about this weakens the
-    /// check that matters: the release is a delivery route, not a source of
-    /// truth, and a file from it that hashes wrong is refused exactly like one
-    /// from anywhere else.
-    public var releaseURL: URL {
-        ModelStore.releaseBase.appendingPathComponent(fileName)
-    }
 
     /// Mel-Band RoFormer, ZFTurbo vocals v1 — the MIT-licensed 64 MiB checkpoint.
     ///
@@ -182,14 +165,6 @@ public struct ModelStore: Sendable {
         StemKitDirectories.applicationSupport.appendingPathComponent("Models", isDirectory: true)
     }
 
-    /// Base of the release both checkpoints are published under, converted.
-    ///
-    /// One knob, deliberately: every descriptor's ``ModelDescriptor/releaseURL``
-    /// is this plus the file name, so a fork, a mirror, or a test stub retargets
-    /// both models at once and no descriptor carries a second URL to keep in
-    /// sync. Assign it before anything downloads (tests do; the app does not).
-    public nonisolated(unsafe) static var releaseBase = URL(
-        string: "https://github.com/XerWandeRer/kumone/releases/download/stem-models-v1")!
 
     /// Directory the store reads and writes.
     public let directory: URL
@@ -222,70 +197,13 @@ public struct ModelStore: Sendable {
             try? FileManager.default.removeItem(at: destination)
         }
 
-        if case .convertedLocally(_, _, let recipe) = descriptor.acquisition {
-            throw ModelStoreError.conversionRequired(
-                fileName: descriptor.fileName, recipe: recipe, upstream: descriptor.url)
-        }
-
-        try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true)
-
-        let temporary = try await download(descriptor, from: descriptor.url, progress: progress)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        try Self.verify(temporary, against: descriptor)
-
-        try? FileManager.default.removeItem(at: destination)
-        try FileManager.default.moveItem(at: temporary, to: destination)
-        return destination
+        // Uaena音乐: automatic model downloading was removed; only a
+        // verified local copy is used.
+        throw ModelStoreError.downloadFailed(
+            "模型文件不在本地，应用内下载已移除，请手动将 \(descriptor.fileName) 放入模型目录")
     }
 
     // MARK: - Private
-
-    private func download(
-        _ descriptor: ModelDescriptor,
-        from url: URL,
-        progress: (@Sendable (Double) -> Void)?
-    ) async throws -> URL {
-        let (bytes, response) = try await URLSession.shared.bytes(from: url)
-
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw ModelStoreError.downloadFailed("HTTP \(http.statusCode) from \(url)")
-        }
-
-        let expected = response.expectedContentLength > 0
-            ? Double(response.expectedContentLength)
-            : Double(descriptor.byteCount)
-
-        let temporary = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kumone-model-\(UUID().uuidString)")
-        FileManager.default.createFile(atPath: temporary.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: temporary)
-        defer { try? handle.close() }
-
-        var buffer = Data()
-        buffer.reserveCapacity(1 << 20)
-        var written = 0
-        var lastReported = 0.0
-
-        for try await byte in bytes {
-            buffer.append(byte)
-            if buffer.count >= (1 << 20) {
-                try handle.write(contentsOf: buffer)
-                written += buffer.count
-                buffer.removeAll(keepingCapacity: true)
-                let fraction = min(1.0, Double(written) / max(expected, 1))
-                if fraction - lastReported >= 0.01 {
-                    lastReported = fraction
-                    progress?(fraction)
-                }
-            }
-        }
-        if !buffer.isEmpty {
-            try handle.write(contentsOf: buffer)
-        }
-        progress?(1.0)
-        return temporary
-    }
 
     /// Verify a file against its descriptor's size and digest.
     public static func verify(_ url: URL, against descriptor: ModelDescriptor) throws {

@@ -19,10 +19,6 @@ import CryptoKit
 /// One downloadable checkpoint, described without needing StemKit.
 struct StemModelSpec: Identifiable, Sendable, Equatable {
 
-    /// Base of the GitHub release both checkpoints are published under.
-    /// Mirrors `ModelStore.releaseBase`. Overridable so tests never touch the network.
-    nonisolated(unsafe) static var releaseBase = URL(
-        string: "https://github.com/XerWandeRer/kumone/releases/download/stem-models-v1")!
 
     /// File name on disk, and the release asset's name — the two are the same
     /// on purpose, so the URL is derivable rather than stored twice.
@@ -36,7 +32,6 @@ struct StemModelSpec: Identifiable, Sendable, Equatable {
 
     var id: String { fileName }
 
-    var downloadURL: URL { Self.releaseBase.appendingPathComponent(fileName) }
 
     /// "67 MB" / "264 MB" — decimal MB, matching what GitHub shows for the asset.
     var sizeLabel: String {
@@ -234,68 +229,11 @@ public final class StemModelDownloader: ObservableObject {
     /// destination, clearing the slot — first checks it still holds the
     /// token, so a stale task can neither unregister its successor (which
     /// would let a third download start) nor overwrite what it publishes.
+    /// Uaena音乐: in-app model downloading from the upstream author's
+    /// GitHub release was removed. Models already on disk still verify
+    /// and load; new ones must be placed in the models directory manually.
     func download(_ spec: StemModelSpec) {
-        guard tasks[spec.id] == nil else { return }
-        states[spec.id] = .downloading(progress: 0)
-
-        let token = UUID()
-        let destination = localURL(for: spec)
-        let directory = self.directory
-        let session = self.session
-        // Beside the destination, so the final install is a same-volume
-        // rename done on the main actor, where ownership can be checked
-        // atomically. Unique per download, so two tasks never share it.
-        let staged = directory.appendingPathComponent(
-            ".\(spec.fileName).\(token.uuidString).partial")
-
-        let task = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let temporary = try await StemModelFetcher.download(
-                    from: spec.downloadURL,
-                    expectedBytes: spec.byteCount,
-                    session: session
-                ) { received, total in
-                    Task { @MainActor in
-                        self.report(spec, token: token, received: received, total: total)
-                    }
-                }
-                defer {
-                    try? FileManager.default.removeItem(at: temporary)
-                    try? FileManager.default.removeItem(at: staged)
-                }
-
-                try Task.checkCancellation()
-                guard self.owns(spec, token) else { return }
-                self.states[spec.id] = .verifying
-                try await Task.detached(priority: .utility) {
-                    try Self.verify(temporary, against: spec)
-                    try FileManager.default.createDirectory(
-                        at: directory, withIntermediateDirectories: true)
-                    try FileManager.default.moveItem(at: temporary, to: staged)
-                }.value
-
-                // Back on the main actor: install only if this download still
-                // owns the slot. A cancel (and maybe a new download) during
-                // the hash leaves the staged file to the `defer` above.
-                try Task.checkCancellation()
-                guard self.owns(spec, token) else { return }
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: staged)
-                } else {
-                    try FileManager.default.moveItem(at: staged, to: destination)
-                }
-
-                self.finish(spec, token: token, state: .installed)
-            } catch is CancellationError {
-                self.finish(spec, token: token, state: .notInstalled)
-            } catch {
-                let message = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-                self.finish(spec, token: token, state: .failed(message))
-            }
-        }
-        tasks[spec.id] = (token, task)
+        states[spec.id] = .failed(String(localized: "应用内模型下载已移除，请手动将模型文件放入模型目录"))
     }
 
     func cancel(_ spec: StemModelSpec) {
@@ -351,127 +289,6 @@ public final class StemModelDownloader: ObservableObject {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-/// The URLSession half, kept off the main actor and out of the state machine.
-///
-/// A download *task* rather than `bytes(from:)`: 264 MB through an
-/// `AsyncSequence` of individual bytes is minutes of pointless work, and the
-/// delegate hands over byte counts for free.
-enum StemModelFetcher {
-
-    /// Fetch into a temporary file the caller owns and must delete.
-    ///
-    /// Cancelling the surrounding `Task` cancels the transfer.
-    static func download(
-        from url: URL,
-        expectedBytes: Int64,
-        session: URLSession,
-        progress: @escaping @Sendable (Int64, Int64) -> Void
-    ) async throws -> URL {
-        let delegate = Delegate(expectedBytes: expectedBytes, progress: progress)
-        let task = session.downloadTask(with: url)
-        task.delegate = delegate
-
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                delegate.continuation = continuation
-                if Task.isCancelled {
-                    delegate.resume(with: .failure(CancellationError()))
-                } else {
-                    task.resume()
-                }
-            }
-        } onCancel: {
-            task.cancel()
-        }
-    }
-
-    private final class Delegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-        private let expectedBytes: Int64
-        private let progress: @Sendable (Int64, Int64) -> Void
-        private let lock = NSLock()
-        private var finished = false
-        /// Progress coalescing. URLSession reports every written chunk — for a
-        /// 264 MB download that is thousands of callbacks, each of which used
-        /// to hop to the main actor to move a bar by a pixel it cannot show.
-        private var lastFraction = -1.0
-        private var lastReportedAt = Date.distantPast
-        var continuation: CheckedContinuation<URL, Error>?
-
-        init(expectedBytes: Int64, progress: @escaping @Sendable (Int64, Int64) -> Void) {
-            self.expectedBytes = expectedBytes
-            self.progress = progress
-        }
-
-        /// Resumes at most once — URLSession can report both a finished
-        /// download and a completion error, and a continuation resumed twice
-        /// traps.
-        func resume(with result: Result<URL, Error>) {
-            lock.lock()
-            let pending = finished ? nil : continuation
-            finished = true
-            continuation = nil
-            lock.unlock()
-            pending?.resume(with: result)
-        }
-
-        func urlSession(_ session: URLSession,
-                        downloadTask: URLSessionDownloadTask,
-                        didWriteData bytesWritten: Int64,
-                        totalBytesWritten: Int64,
-                        totalBytesExpectedToWrite: Int64) {
-            let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : expectedBytes
-            let fraction = total > 0 ? min(1, Double(totalBytesWritten) / Double(total)) : 0
-
-            lock.lock()
-            let now = Date()
-            // Half a percent or 100 ms, whichever comes first — and the last
-            // one always lands, so the bar is never left short of full.
-            let worth = fraction >= 1
-                || fraction - lastFraction >= 0.005
-                || now.timeIntervalSince(lastReportedAt) >= 0.1
-            if worth {
-                lastFraction = fraction
-                lastReportedAt = now
-            }
-            lock.unlock()
-
-            guard worth else { return }
-            progress(totalBytesWritten, total)
-        }
-
-        func urlSession(_ session: URLSession,
-                        downloadTask: URLSessionDownloadTask,
-                        didFinishDownloadingTo location: URL) {
-            // The file is deleted the moment this returns, so it is moved
-            // synchronously, here, before anything else can happen.
-            if let response = downloadTask.response as? HTTPURLResponse,
-                !(200..<300).contains(response.statusCode) {
-                resume(with: .failure(StemModelError.http(response.statusCode)))
-                return
-            }
-            let temporary = FileManager.default.temporaryDirectory
-                .appendingPathComponent("kumone-model-\(UUID().uuidString)")
-            do {
-                try FileManager.default.moveItem(at: location, to: temporary)
-                resume(with: .success(temporary))
-            } catch {
-                resume(with: .failure(error))
-            }
-        }
-
-        func urlSession(_ session: URLSession,
-                        task: URLSessionTask,
-                        didCompleteWithError error: Error?) {
-            guard let error else { return }
-            if (error as? URLError)?.code == .cancelled {
-                resume(with: .failure(CancellationError()))
-            } else {
-                resume(with: .failure(error))
-            }
-        }
     }
 }
 #endif

@@ -245,7 +245,6 @@ final class MainAppWindow: NSWindow {
 @MainActor
 final class MainRootViewController: NSViewController {
     private(set) var shell: MainShellViewController?
-    private var setup: UpstreamSetupViewController?
     var onShellReady: ((MainShellViewController) -> Void)? {
         didSet { if let shell { onShellReady?(shell) } }
     }
@@ -258,27 +257,9 @@ final class MainRootViewController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if Self.isConfigured {
-            showShell(animated: false)
-        } else {
-            let setup = UpstreamSetupViewController()
-            self.setup = setup
-            embed(setup)
-            NotificationCenter.default.publisher(for: Upstream.didChange)
-                .receive(on: RunLoop.main)
-                .sinkOnMain { [weak self] _ in
-                    guard Self.isConfigured else { return }
-                    self?.showShell(animated: true)
-                }
-                .store(in: &bag)
-        }
+        // Uaena音乐: no first-launch gate.
+        showShell(animated: false)
     }
-
-    #if DEBUG
-    func debugAnswerGate() { setup?.debugAnswer() }
-    #endif
-
-    private static var isConfigured: Bool { Upstream.isConfigured || KumonePaths.isOfflineUITest }
 
     private func embed(_ child: NSViewController) {
         addChild(child)
@@ -292,22 +273,6 @@ final class MainRootViewController: NSViewController {
         let shell = MainShellViewController()
         self.shell = shell
         embed(shell)
-        if let setup {
-            if animated, !MacMotion.reduceMotion {
-                shell.view.alphaValue = 0
-                MacMotion.animate(duration: 0.3, timing: CAMediaTimingFunction(name: .easeInEaseOut), {
-                    shell.view.animator().alphaValue = 1
-                    setup.view.animator().alphaValue = 0
-                }, completion: {
-                    setup.view.removeFromSuperview()
-                    setup.removeFromParent()
-                })
-            } else {
-                setup.view.removeFromSuperview()
-                setup.removeFromParent()
-            }
-            self.setup = nil
-        }
         onShellReady?(shell)
     }
 }

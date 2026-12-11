@@ -1,0 +1,278 @@
+#if os(iOS)
+import UIKit
+
+/// 账号管理 — the five platform account cards (Uaena音乐, layout after the
+/// reference video): coloured card per platform with login state, an
+/// enable switch, drag-to-reorder priority, and login-data export/import
+/// through the clipboard. Only NetEase login is connected so far; KuGou
+/// search is connected without login; QQ / 汽水 / 波点 are framework cards
+/// that say 待接入 rather than pretending.
+@MainActor
+final class PlatformAccountsViewController: UITableViewController {
+    private let store = PlatformAccountStore.shared
+    private let account = AccountStore.shared
+    private var bag = CancellableBag()
+
+    init() {
+        super.init(style: .insetGrouped)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = String(localized: "账号管理")
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.rightBarButtonItem = editButtonItem
+        tableView.register(PlatformCardCell.self, forCellReuseIdentifier: PlatformCardCell.reuseIdentifier)
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
+        tableView.rowHeight = UITableView.automaticDimension
+        coalescedChanges(of: store, account) { [weak self] in self?.tableView.reloadData() }
+            .store(in: &bag)
+    }
+
+    override func setEditing(_ editing: Bool, animated: Bool) {
+        super.setEditing(editing, animated: animated)
+        tableView.setEditing(editing, animated: animated)
+    }
+
+    // MARK: Table
+
+    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == 0 ? store.order.count : 2
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        section == 0 ? String(localized: "音乐平台（拖动排序决定优先级）") : String(localized: "登录数据")
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        section == 0
+            ? String(localized: "轻点卡片登录或查看账号；关闭的平台不参与聚合搜索与首页栏目。目前网易云登录与酷狗搜索已接入，其余平台待接入。")
+            : String(localized: "导出内容包含网易云登录凭据，请勿分享给他人。")
+    }
+
+    override func tableView(_ tableView: UITableView,
+                            cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if indexPath.section == 1 {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
+            var content = cell.defaultContentConfiguration()
+            content.text = indexPath.row == 0
+                ? String(localized: "导出登录数据到剪贴板")
+                : String(localized: "从剪贴板导入登录数据")
+            content.image = UIImage(systemName: indexPath.row == 0 ? "doc.on.clipboard" : "clipboard")
+            cell.contentConfiguration = content
+            cell.accessoryType = .none
+            return cell
+        }
+        let platform = store.order[indexPath.row]
+        let cell = tableView.dequeueReusableCell(withIdentifier: PlatformCardCell.reuseIdentifier,
+                                                 for: indexPath) as! PlatformCardCell
+        cell.configure(platform: platform,
+                       stateText: store.loginStateText(for: platform),
+                       isLoggedIn: store.isLoggedIn(platform),
+                       isEnabled: store.isEnabled(platform)) { [weak self] isOn in
+            self?.store.setEnabled(isOn, for: platform)
+        }
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        if indexPath.section == 1 {
+            if indexPath.row == 0 { exportLoginData() } else { importLoginData() }
+            return
+        }
+        let platform = store.order[indexPath.row]
+        switch platform {
+        case .netease:
+            if account.isLoggedIn {
+                showMessage(String(localized: "网易云音乐已登录：\(account.profile?.nickname ?? "")"))
+            } else {
+                AppRouter.shared.openLogin()
+            }
+        case .kugou:
+            showMessage(String(localized: "酷狗音乐搜索已接入（探索页搜索可切换到酷狗）；账号登录尚未接入。"))
+        case .qishui, .qq, .bodian:
+            showMessage(String(localized: "\(platform.displayName)尚未接入，敬请期待。"))
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
+        indexPath.section == 0
+    }
+
+    override func tableView(_ tableView: UITableView,
+                            moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
+        guard sourceIndexPath.section == 0, destinationIndexPath.section == 0 else {
+            tableView.reloadData()
+            return
+        }
+        store.move(fromOffsets: IndexSet(integer: sourceIndexPath.row),
+                   toOffset: destinationIndexPath.row > sourceIndexPath.row
+                       ? destinationIndexPath.row + 1 : destinationIndexPath.row)
+    }
+
+    override func tableView(_ tableView: UITableView,
+                            targetIndexPathForMoveFromRowAt sourceIndexPath: IndexPath,
+                            toProposedIndexPath proposedDestinationIndexPath: IndexPath) -> IndexPath {
+        proposedDestinationIndexPath.section == 0
+            ? proposedDestinationIndexPath
+            : IndexPath(row: store.order.count - 1, section: 0)
+    }
+
+    override func tableView(_ tableView: UITableView,
+                            editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
+        .none
+    }
+
+    override func tableView(_ tableView: UITableView,
+                            shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool { false }
+
+    // MARK: Login data clipboard
+
+    private struct LoginDataExport: Codable {
+        var version: Int = 1
+        var platformOrder: [String]
+        var platformEnabled: [String]
+        /// NetEase cookies, when logged in. Sensitive: the export warning
+        /// in the footer says so, and nothing leaves the device except
+        /// through the user's own clipboard action.
+        var neteaseCookies: [String: String]?
+    }
+
+    private func exportLoginData() {
+        let payload = LoginDataExport(
+            platformOrder: store.order.map(\.rawValue),
+            platformEnabled: store.enabled.map(\.rawValue).sorted(),
+            neteaseCookies: account.hasAuthCookie ? MusicClient.shared.authenticationCookies() : nil)
+        guard let data = try? JSONEncoder().encode(payload),
+              let text = String(data: data, encoding: .utf8) else {
+            showMessage(String(localized: "导出失败"))
+            return
+        }
+        UIPasteboard.general.string = text
+        ToastCenter.shared.show(String(localized: "登录数据已复制到剪贴板"))
+    }
+
+    private func importLoginData() {
+        guard let text = UIPasteboard.general.string,
+              let data = text.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(LoginDataExport.self, from: data) else {
+            showMessage(String(localized: "剪贴板中没有可导入的登录数据"))
+            return
+        }
+        for raw in payload.platformEnabled {
+            if let platform = MusicPlatform(rawValue: raw) { store.setEnabled(true, for: platform) }
+        }
+        for platform in MusicPlatform.allCases where !payload.platformEnabled.contains(platform.rawValue) {
+            store.setEnabled(false, for: platform)
+        }
+        let wanted = payload.platformOrder.compactMap(MusicPlatform.init(rawValue:))
+        for (index, platform) in wanted.enumerated() {
+            if let current = store.order.firstIndex(of: platform), current != index {
+                store.move(fromOffsets: IndexSet(integer: current),
+                           toOffset: index > current ? index + 1 : index)
+            }
+        }
+        if let cookies = payload.neteaseCookies, let musicU = cookies["MUSIC_U"], !musicU.isEmpty {
+            Task {
+                do {
+                    try await account.importCookieLogin("MUSIC_U=\(musicU)") { true }
+                    await account.bootstrap()
+                    ToastCenter.shared.show(String(localized: "登录数据已导入"))
+                } catch {
+                    showMessage(String(localized: "网易云登录导入失败：\(error.localizedDescription)"))
+                }
+            }
+        } else {
+            ToastCenter.shared.show(String(localized: "平台设置已导入"))
+        }
+    }
+
+    private func showMessage(_ message: String) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "好"), style: .default))
+        present(alert, animated: true)
+    }
+}
+
+/// One coloured platform card: brand-tinted icon tile, name, login state,
+/// enable switch.
+private final class PlatformCardCell: UITableViewCell {
+    static let reuseIdentifier = "PlatformCardCell"
+
+    private let tile = UIView()
+    private let tileLabel = UILabel()
+    private let nameLabel = UILabel()
+    private let stateLabel = UILabel()
+    private let toggle = UISwitch()
+    private var onToggle: ((Bool) -> Void)?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        tile.layer.cornerRadius = 10
+        tile.layer.cornerCurve = .continuous
+        tileLabel.textColor = .white
+        tileLabel.font = .systemFont(ofSize: 15, weight: .bold)
+        tileLabel.textAlignment = .center
+        nameLabel.font = .preferredFont(forTextStyle: .headline)
+        stateLabel.font = .preferredFont(forTextStyle: .subheadline)
+        stateLabel.textColor = .secondaryLabel
+        let labels = UIStackView(arrangedSubviews: [nameLabel, stateLabel])
+        labels.axis = .vertical
+        labels.spacing = 2
+        let stack = UIStackView(arrangedSubviews: [tile, labels, toggle])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        tile.addSubview(tileLabel)
+        tileLabel.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            tile.widthAnchor.constraint(equalToConstant: 44),
+            tile.heightAnchor.constraint(equalToConstant: 44),
+            tileLabel.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
+            tileLabel.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+        ])
+        toggle.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onToggle?(self.toggle.isOn)
+        }, for: .valueChanged)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(platform: MusicPlatform, stateText: String, isLoggedIn: Bool,
+                   isEnabled: Bool, onToggle: @escaping (Bool) -> Void) {
+        self.onToggle = onToggle
+        tile.backgroundColor = Self.brandColor(platform).withAlphaComponent(isEnabled ? 1 : 0.35)
+        tileLabel.text = String(platform.shortName.prefix(1))
+        nameLabel.text = platform.displayName
+        nameLabel.textColor = isEnabled ? .label : .secondaryLabel
+        stateLabel.text = (isLoggedIn ? "● " : "○ ") + stateText
+        toggle.isOn = isEnabled
+        toggle.onTintColor = Self.brandColor(platform)
+        accessoryType = .none
+    }
+
+    private static func brandColor(_ platform: MusicPlatform) -> UIColor {
+        switch platform {
+        case .qishui: return UIColor(red: 0.98, green: 0.45, blue: 0.20, alpha: 1)
+        case .qq: return UIColor(red: 0.19, green: 0.76, blue: 0.35, alpha: 1)
+        case .netease: return UIColor(red: 0.92, green: 0.20, blue: 0.20, alpha: 1)
+        case .kugou: return UIColor(red: 0.10, green: 0.55, blue: 0.95, alpha: 1)
+        case .bodian: return UIColor(red: 0.55, green: 0.35, blue: 0.95, alpha: 1)
+        }
+    }
+}
+#endif

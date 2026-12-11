@@ -58,7 +58,6 @@ let package = Package(
         .library(name: "StemKit", targets: ["StemKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.9.5"),
         // MLX Swift (MIT, Apple) — Metal inference runtime for StemKit.
         //
         // Pinned exactly, not ranged, for two reasons found by testing on this
@@ -77,7 +76,6 @@ let package = Package(
         .target(
             name: "KumoneCore",
             dependencies: [
-                .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS])),
                 "KumoneObjC",
                 "KumoneAudioDSP",
             ],
@@ -105,7 +103,6 @@ let package = Package(
             name: "KumoneLauncher",
             dependencies: [
                 "KumoneCore",
-                .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS])),
                 // AutoMix stem hand-overs: KumoneCore stays MLX-free and takes
                 // a separator as a closure, which `StemSetup` installs here.
                 // The app compresses the signed Metal resource framework;

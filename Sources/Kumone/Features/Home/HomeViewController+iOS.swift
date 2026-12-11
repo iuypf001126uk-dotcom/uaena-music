@@ -9,9 +9,10 @@ import UIKit
 
 @MainActor
 final class HomeViewController: UIViewController, UICollectionViewDelegate {
-    private enum Section: Hashable { case features, playlists, radar, toplists, albums, artists }
+    private enum Section: Hashable { case platforms, features, playlists, radar, toplists, albums, artists }
 
     private enum Item: Hashable {
+        case platform(MusicPlatform)
         case feature(FeatureCardModel)
         case cover(CoverCardModel)
         case artist(ArtistCardModel)
@@ -19,6 +20,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
 
     private let model = HomeViewModel.shared
     private let account = AccountStore.shared
+    private let platforms = PlatformAccountStore.shared
     private var bag = CancellableBag()
     private var loadTask: Task<Void, Never>?
     private var lastLoggedIn: Bool?
@@ -51,6 +53,9 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
 
         coalescedChanges(of: model) { [weak self] in self?.render() }.store(in: &bag)
         coalescedChanges(of: account) { [weak self] in self?.accountChanged() }.store(in: &bag)
+        coalescedChanges(of: platforms) { [weak self] in
+            if case .loaded = self?.model.state { self?.applySnapshot() }
+        }.store(in: &bag)
         render()
         accountChanged()
     }
@@ -96,7 +101,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                 shelf = BrowseLayout.shelf(itemWidth: FeatureCardModel.size.width, height: FeatureCardModel.size.height,
                                            hasHeader: false)
                 shelf.contentInsets.top += 8
-            case .playlists, .radar, .toplists:
+            case .platforms, .playlists, .radar, .toplists:
                 shelf = BrowseLayout.shelf(itemWidth: Theme.Layout.cardSize,
                                            height: CoverCardView.rowHeight(for: covers)
                                                ?? CoverCardView.height(titleLines: lines, hasSubtitle: true))
@@ -125,6 +130,15 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) {
             collectionView, indexPath, item in
             switch item {
+            case .platform(let platform):
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CoverCardCell.reuseIdentifier,
+                                                              for: indexPath) as! CoverCardCell
+                cell.configure(with: CoverCardModel(
+                    id: "platform-\(platform.rawValue)", coverURL: nil,
+                    title: platform.displayName,
+                    subtitle: PlatformAccountStore.shared.loginStateText(for: platform),
+                    titleLines: 1))
+                return cell
             case .feature(let feature):
                 let cell = collectionView.dequeueReusableCell(withReuseIdentifier: FeatureCardCell.reuseIdentifier,
                                                               for: indexPath) as! FeatureCardCell
@@ -146,6 +160,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             let header = collectionView.dequeueReusableSupplementaryView(
                 ofKind: kind, withReuseIdentifier: SectionHeaderView.reuseIdentifier, for: indexPath) as! SectionHeaderView
             switch self?.dataSource.sectionIdentifier(for: indexPath.section) {
+            case .platforms: header.configure(title: String(localized: "音乐平台"))
             case .playlists: header.configure(title: String(localized: "推荐歌单"))
             case .radar: header.configure(title: String(localized: "雷达歌单"))
             case .toplists: header.configure(title: String(localized: "排行榜"))
@@ -197,6 +212,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             snapshot.appendSections([section])
             snapshot.appendItems(items, toSection: section)
         }
+        add(.platforms, platforms.enabledInOrder.map(Item.platform))
         if account.isLoggedIn {
             add(.features, [
                 .feature(FeatureCardModel(kind: .daily, coverURL: model.dailyFirstCover?.resizedImageURL(512))),
@@ -225,6 +241,12 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         switch dataSource.itemIdentifier(for: indexPath) {
+        case .platform(let platform):
+            if platform == .netease, !account.isLoggedIn {
+                AppRouter.shared.openLogin()
+            } else {
+                navigationController?.pushViewController(PlatformAccountsViewController(), animated: true)
+            }
         case .feature(let feature): CardActions.open(feature.kind)
         case .cover(let card): card.destination.map { AppRouter.shared.open($0) }
         case .artist(let artist): AppRouter.shared.open(artist.destination)

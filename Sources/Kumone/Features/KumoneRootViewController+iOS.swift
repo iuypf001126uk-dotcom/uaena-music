@@ -3,7 +3,7 @@ import Combine
 import UIKit
 
 /// The iOS app's window root. Hosts the shell (iPhone tabs or iPad split
-/// view) behind the first-launch upstream check, and owns everything that
+/// view) and owns everything that
 /// sits above a single page: Now Playing, the Settings/login/updater sheets,
 /// toasts and the handoff banner, the offline-playback and metered-download
 /// alerts, the appearance override and the scene-lifecycle work.
@@ -15,15 +15,13 @@ public final class KumoneRootViewController: UIViewController {
 
     private var phoneShell: IOSPhoneShellController?
     private var padShell: IOSSplitShellController?
-    private var gate: UIViewController?
-    private var content: UIViewController? { phoneShell ?? padShell ?? gate }
+    private var content: UIViewController? { phoneShell ?? padShell }
 
     private let overlay = ToastOverlayView()
     private let handoffBanner = PlaybackHandoffBannerView()
     private var nowPlaying: NowPlayingCardController?
     private weak var settingsSheet: UIViewController?
     private weak var loginSheet: UIViewController?
-    private weak var updaterSheet: UIViewController?
     private weak var offlineAlert: UIAlertController?
     private weak var meteredAlert: UIAlertController?
 
@@ -48,20 +46,8 @@ public final class KumoneRootViewController: UIViewController {
         view.backgroundColor = .systemBackground
         view.tintColor = NativeTheme.accent
 
-        if Upstream.isConfigured || KumonePaths.isOfflineUITest {
-            installShell(animated: false)
-        } else {
-            let gate = UpstreamSetupViewController()
-            embed(gate)
-            self.gate = gate
-            NotificationCenter.default.publisher(for: Upstream.didChange)
-                .receive(on: RunLoop.main)
-                .sinkOnMain { [weak self] _ in
-                    guard Upstream.isConfigured else { return }
-                    self?.installShell(animated: true)
-                }
-                .store(in: &bag)
-        }
+        // Uaena音乐: no first-launch gate; straight into the shell.
+        installShell(animated: false)
 
         view.addPinnedSubview(overlay)
         overlay.stack.addArrangedSubview(handoffBanner)
@@ -87,7 +73,6 @@ public final class KumoneRootViewController: UIViewController {
         applyAppearance(settings.appearance)
         // A request made before the window was up (CarPlay, an intent).
         if player.showNowPlaying { setNowPlayingVisible(true) }
-        if IOSUpdater.shared.showSheet { presentUpdater() }
         #if DEBUG
         NowPlayingDebugHooks.runIfRequested()
         if phoneShell != nil || padShell != nil { SettingsDebugHooks.run(from: self) }
@@ -118,17 +103,6 @@ public final class KumoneRootViewController: UIViewController {
         shell.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         shell.didMove(toParent: self)
 
-        if let gate {
-            self.gate = nil
-            let removeGate = { self.unembed(gate) }
-            if animated, !UIAccessibility.isReduceMotionEnabled {
-                UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseInOut) {
-                    gate.view.alpha = 0
-                } completion: { _ in removeGate() }
-            } else {
-                removeGate()
-            }
-        }
         setNeedsStatusBarAppearanceUpdate()
         startServices()
         openPendingURLs()
@@ -137,8 +111,7 @@ public final class KumoneRootViewController: UIViewController {
     // MARK: Links (#160)
 
     /// Opens a link handed to the app (`kumone://playlist/123`, …): the page
-    /// it names, or the song it names playing. Waits for the shell when the
-    /// app is still behind its first-launch check.
+    /// it names, or the song it names playing.
     public func open(url: URL) {
         pendingURLs.append(url)
         openPendingURLs()
@@ -192,14 +165,6 @@ public final class KumoneRootViewController: UIViewController {
         guard loginSheet == nil else { return }
         let sheet = LoginViewController()
         loginSheet = sheet
-        topmostPresented.present(sheet, animated: true)
-    }
-
-    private func presentUpdater() {
-        guard updaterSheet == nil, view.window != nil else { return }
-        let sheet = IOSUpdaterViewController()
-        sheet.onDismiss = { IOSUpdater.shared.showSheet = false }
-        updaterSheet = sheet
         topmostPresented.present(sheet, animated: true)
     }
 
@@ -257,17 +222,6 @@ public final class KumoneRootViewController: UIViewController {
             }
             .store(in: &bag)
 
-        IOSUpdater.shared.$showSheet
-            .sinkDistinctOnMain { [weak self] show in
-                guard let self else { return }
-                if show {
-                    DispatchQueue.main.async { self.presentUpdater() }
-                } else if let sheet = updaterSheet, !sheet.isBeingDismissed {
-                    sheet.dismiss(animated: true)
-                }
-            }
-            .store(in: &bag)
-
         player.$offlineIssue
             .sinkOnMain { [weak self] issue in DispatchQueue.main.async { self?.showOfflineIssue(issue) } }
             .store(in: &bag)
@@ -320,9 +274,6 @@ public final class KumoneRootViewController: UIViewController {
         Task {
             await DownloadManager.shared.start()
             await account.bootstrap()
-            if settings.autoCheckUpdates, DistributionChannel.current.allowsSelfUpdate {
-                IOSUpdater.shared.check(interactive: false)
-            }
         }
     }
 

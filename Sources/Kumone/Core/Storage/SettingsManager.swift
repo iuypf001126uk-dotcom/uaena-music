@@ -152,7 +152,6 @@ final class SettingsManager: ObservableObject {
         /// Device-local, not synced: it names custom sources only this
         /// device has.
         static let audioSourceOrder = "settings.audioSourceOrder"
-        static let autoCheckUpdates = "settings.autoCheckUpdates"
         static let desktopLyrics = "settings.showDesktopLyrics"
         static let showHotSearch = "settings.showHotSearch"
         static let lyricsFontScale = "settings.lyricsFontScale"
@@ -267,14 +266,6 @@ final class SettingsManager: ObservableObject {
 
     /// Check for updates on launch. When off, no update sheet appears
     /// automatically; the user can still check manually (#42).
-    @Published var autoCheckUpdates: Bool {
-        didSet {
-            UserDefaults.standard.set(autoCheckUpdates, forKey: Keys.autoCheckUpdates)
-            #if os(macOS)
-            UpdaterManager.shared.setAutomaticChecks(autoCheckUpdates)
-            #endif
-        }
-    }
 
     /// Reading shown for Japanese lyrics: a romaji line above, furigana over
     /// the kanji, or nothing.
@@ -572,7 +563,6 @@ final class SettingsManager: ObservableObject {
         }
         audioSourceOrder = (defaults.stringArray(forKey: Keys.audioSourceOrder) ?? [])
             .compactMap(AudioSourceID.init(rawValue:))
-        autoCheckUpdates = defaults.flag(Keys.autoCheckUpdates, default: true)
         showDesktopLyrics = defaults.flag(Keys.desktopLyrics, default: false)
         showHotSearch = defaults.flag(Keys.showHotSearch, default: true)
         lyricsFontScale = Self.normalizedLyricsFontScale(

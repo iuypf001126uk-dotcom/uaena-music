@@ -249,7 +249,6 @@ enum MacShellDebugHooks {
             window.setContentSize(NSSize(width: width, height: height))
         case "np":
             NowPlayingDebugHooks.run(command.split(separator: ":").dropFirst().map(String.init))
-        case "gate": AppDelegate.shared?.mainWindowController?.debugRoot.debugAnswerGate()
         case "scroll":
             // scroll:<y> — scrolls the first scroll view of the top page.
             guard let y = Double(parts.last ?? ""), let content = AppDelegate.shared?.mainWindow?.contentView,
