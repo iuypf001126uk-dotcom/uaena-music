@@ -249,17 +249,6 @@ private final class SummaryControl: UIControl {
     required init?(coder: NSCoder) { fatalError() }
 
 
-    /// Raindrops on the glass while music plays (about one per beat at
-    /// a typical tempo); stops with playback and honours the setting.
-    private func startBeatRain() {
-        beatTimer?.invalidate()
-        beatTimer = Timer.scheduledTimer(withTimeInterval: 0.55, repeats: true) { [weak self] _ in
-            guard let self, let surface = self.surface, self.player.isPlaying,
-                  SettingsManager.shared.glassRippleEnabled else { return }
-            let x = CGFloat.random(in: 24...max(25, surface.bounds.width - 24))
-            surface.ripple(at: CGPoint(x: x, y: surface.bounds.midY))
-        }
-    }
 
     func apply(inline: Bool) {
         artworkSize.constant = inline ? 28 : 32
