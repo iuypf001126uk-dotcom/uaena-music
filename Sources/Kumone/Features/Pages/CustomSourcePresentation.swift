@@ -33,6 +33,12 @@ extension CustomSourceItem {
         if !metadata.version.isEmpty { parts.append("v\(metadata.version)") }
         if !metadata.author.isEmpty { parts.append(metadata.author) }
         parts.append(status.summary)
+        if let stats = SourceStats.entry(sourceID: id), stats.attempts > 0 {
+            parts.append(String(localized: "成功率 \(Int(stats.successRate * 100))% (\(stats.successes)/\(stats.attempts))"))
+            if stats.averageLatencyMS > 0 {
+                parts.append(String(localized: "均值 \(stats.averageLatencyMS) ms"))
+            }
+        }
         return parts.joined(separator: " · ")
     }
 

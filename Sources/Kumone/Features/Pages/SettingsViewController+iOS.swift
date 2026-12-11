@@ -157,6 +157,43 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             reuseKey: "import",
             make: { [weak self] in self?.makeImportButton() ?? UIView() },
             update: { _ in })))
+        // GitHub 音源仓库订阅（预置 pdone/lx-music-source，可关闭/删除）
+        let subs = SourceSubscriptionStore.shared
+        for sub in subs.subscriptions {
+            var row = toggle("sub:\(sub.repo)", sub.repo, sub.isEnabled) { isOn in
+                SourceSubscriptionStore.shared.setEnabled(isOn, repo: sub.repo)
+            }
+            row.subtitle = sub.lastCheckedAt.map {
+                String(localized: "上次更新 \($0.formatted(date: .abbreviated, time: .shortened)) · \(sub.lastUpdatedCount) 项变化")
+            } ?? String(localized: "尚未更新")
+            row.deleteAction = { SourceSubscriptionStore.shared.remove(repo: sub.repo) }
+            rows.append(row)
+        }
+        var updateRow = SettingsRow(id: "subUpdate", title: String(localized: "立即更新音源订阅"),
+                                    kind: .button(destructive: false, busy: subs.isUpdating) {
+            Task { @MainActor in
+                for sub in SourceSubscriptionStore.shared.subscriptions where sub.isEnabled {
+                    await SourceSubscriptionStore.shared.update(repo: sub.repo)
+                }
+                if let message = SourceSubscriptionStore.shared.lastMessage {
+                    ToastCenter.shared.show(message)
+                }
+            }
+        })
+        updateRow.image = "arrow.triangle.2.circlepath"
+        rows.append(updateRow)
+        var addRow = SettingsRow(id: "subAdd", title: String(localized: "添加 GitHub 音源仓库"),
+                                 kind: .button(destructive: false, busy: false) { [weak self] in
+            self?.promptAddSubscription()
+        })
+        addRow.image = "plus.circle"
+        rows.append(addRow)
+        var sortRow = SettingsRow(id: "sourceSmartSort", title: String(localized: "按成功率与速度智能排序"),
+                                  kind: .button(destructive: false, busy: false) { [weak self] in
+            self?.smartSortSources()
+        })
+        sortRow.image = "arrow.up.arrow.down"
+        rows.append(sortRow)
         return SettingsSection(id: "sources", header: String(localized: "音源"),
                                footer: CustomSourceImport.footer, rows: rows)
     }
@@ -237,6 +274,40 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
 
     private func openCustomSource(_ id: String) {
         navigationController?.pushViewController(CustomSourceDetailController(sourceID: id), animated: true)
+    }
+
+    private func promptAddSubscription() {
+        let alert = UIAlertController(title: String(localized: "添加 GitHub 音源仓库"),
+                                      message: String(localized: "输入 owner/repo，例如 pdone/lx-music-source"),
+                                      preferredStyle: .alert)
+        alert.addTextField { $0.placeholder = "owner/repo" }
+        alert.addAction(UIAlertAction(title: String(localized: "取消"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "添加"), style: .default) { [weak alert] _ in
+            if let text = alert?.textFields?.first?.text {
+                SourceSubscriptionStore.shared.add(repo: text)
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    /// 智能排序：成功率优先、均值延迟次之，无统计的排后面。
+    private func smartSortSources() {
+        let sorted = sources.items.sorted { a, b in
+            let sa = SourceStats.entry(sourceID: a.id)
+            let sb = SourceStats.entry(sourceID: b.id)
+            let ra = sa?.successRate ?? -1, rb = sb?.successRate ?? -1
+            if ra != rb { return ra > rb }
+            return (sa?.averageLatencyMS ?? .max) < (sb?.averageLatencyMS ?? .max)
+        }
+        let order = sorted.map(\.sourceID)
+        // Reorder via repeated moves to match the sorted custom order.
+        var current = sources.items.map(\.sourceID)
+        for (target, id) in order.enumerated() {
+            guard let from = current.firstIndex(of: id), from != target else { continue }
+            sources.move(fromOffsets: IndexSet(integer: from), toOffset: target > from ? target + 1 : target)
+            current.moveElements(fromOffsets: IndexSet(integer: from), toOffset: target > from ? target + 1 : target)
+        }
+        ToastCenter.shared.show(String(localized: "已按成功率与速度排序"))
     }
 
     // MARK: 外观

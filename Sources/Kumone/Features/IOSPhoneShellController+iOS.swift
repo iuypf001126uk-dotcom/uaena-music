@@ -65,6 +65,23 @@ extension UINavigationController {
         let navigation = UINavigationController(rootViewController: root)
         navigation.navigationBar.prefersLargeTitles = true
         navigation.view.backgroundColor = .systemBackground
+        // High-transparency liquid glass navigation bar: ultra-thin blur,
+        // near-clear wash, no separator line; content shows through.
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithDefaultBackground()
+        appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        appearance.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.08)
+        appearance.shadowColor = .clear
+        navigation.navigationBar.standardAppearance = appearance
+        navigation.navigationBar.compactAppearance = appearance
+        // At the scroll edge the bar is fully transparent glass.
+        let edge = UINavigationBarAppearance()
+        edge.configureWithTransparentBackground()
+        edge.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        edge.backgroundColor = .clear
+        edge.shadowColor = .clear
+        navigation.navigationBar.scrollEdgeAppearance = edge
+        navigation.navigationBar.compactScrollEdgeAppearance = edge
         return navigation
     }
 }

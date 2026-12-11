@@ -6,6 +6,12 @@ enum LXQuality: String, CaseIterable, Comparable, Sendable {
     case k320 = "320k"
     case flac
     case flac24bit
+    // Extended tiers some LX scripts declare (椰子音源 etc.), ranked above
+    // flac24bit so a Hi-Res preference picks the best a script offers.
+    case hires
+    case atmos
+    case atmosPlus = "atmos_plus"
+    case master
 
     /// The LX key for the user's preferred quality. LX has no 192k, so
     /// 较高 asks for 320k rather than drop below what was chosen.
@@ -14,7 +20,7 @@ enum LXQuality: String, CaseIterable, Comparable, Sendable {
         case .standard: self = .k128
         case .higher, .exhigh: self = .k320
         case .lossless: self = .flac
-        case .hires: self = .flac24bit
+        case .hires: self = .master
         }
     }
 
@@ -59,7 +65,13 @@ enum LXMusicInfo {
 
     /// For `kw`: Kuwo's rid as `songmid`.
     static func kuwo(_ track: Track, song: KuwoAudioSourceProvider.Song) -> [String: Any] {
-        base(track, source: "kw", songmid: song.rid, albumID: "")
+        var info = base(track, source: "kw", songmid: song.rid, albumID: "")
+        info["rid"] = song.rid
+        if var meta = info["meta"] as? [String: Any] {
+            meta["rid"] = song.rid
+            info["meta"] = meta
+        }
+        return info
     }
 
     /// For `kg`: Kugou's file hash as `hash`, its audio id as `songmid`.
@@ -105,12 +117,24 @@ enum LXMusicInfo {
             "types": types,
             "_types": typesByKey,
             "typeUrl": [String: Any](),
+            // Fields some scripts read unconditionally; null when unknown
+            // rather than missing, so destructuring never throws.
+            "hash": NSNull(),
+            "rid": NSNull(),
+            "copyrightId": NSNull(),
+            "strMediaMid": NSNull(),
             // The current shape too, for scripts that read `meta`.
             "meta": [
                 "songId": songmid,
                 "albumName": track.album.name,
                 "albumId": albumID,
                 "picUrl": picture,
+                "hash": NSNull(),
+                "rid": NSNull(),
+                "copyrightId": NSNull(),
+                "strMediaMid": NSNull(),
+                "qualitys": types,
+                "_qualitys": typesByKey,
             ] as [String: Any],
         ]
     }
@@ -169,6 +193,7 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
                 preferred: LXQuality(preferredQuality),
                 available: capabilities.sources[source]?.qualitys ?? []
             )
+            let started = Date()
             do {
                 let url = try await runtime.musicURL(
                     for: record,
@@ -176,12 +201,15 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
                     quality: quality,
                     musicInfoJSON: LXMusicInfo.json(info)
                 )
+                SourceStats.record(sourceID: record.id, success: true,
+                                   latencyMS: Int(Date().timeIntervalSince(started) * 1000))
                 return ResolvedAudioSource(id: id, displayName: displayName, url: url)
             } catch is CancellationError {
                 throw CancellationError()
             } catch CustomSourceError.scriptUnresponsive {
                 throw CustomSourceError.scriptUnresponsive
             } catch {
+                SourceStats.record(sourceID: record.id, success: false, latencyMS: 0)
                 lastError = error
             }
         }

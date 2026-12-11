@@ -37,7 +37,7 @@ final class IOSMiniPlayerView: UIView {
         super.init(frame: .zero)
 
         if presentation == .legacyOverlay {
-            let surface = GlassSurfaceView(shape: .capsule, material: .blur(.systemMaterial))
+            let surface = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
             surface.strokeColor = UIColor.label.withAlphaComponent(0.08)
             surface.shadow = .init(color: UIColor.black.withAlphaComponent(0.12), radius: 10, offset: CGSize(width: 0, height: 4))
             addPinnedSubview(surface)

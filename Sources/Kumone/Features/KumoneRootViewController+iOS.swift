@@ -48,6 +48,8 @@ public final class KumoneRootViewController: UIViewController {
 
         // Uaena音乐: no first-launch gate; straight into the shell.
         installShell(animated: false)
+        // GitHub 音源订阅：到期的自动更新（默认每天一次，可在设置关闭）。
+        Task { @MainActor in await SourceSubscriptionStore.shared.updateDueSubscriptions() }
 
         view.addPinnedSubview(overlay)
         overlay.stack.addArrangedSubview(handoffBanner)

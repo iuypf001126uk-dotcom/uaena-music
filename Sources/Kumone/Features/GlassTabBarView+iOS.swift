@@ -27,7 +27,7 @@ final class GlassTabBarView: UIView {
 
     private(set) var selection: IOSTab
     private let items: [Item]
-    private let surface = GlassSurfaceView(shape: .capsule, material: .blur(.systemMaterial))
+    private let surface = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
     private let pill = UIView()
     private var itemViews: [ItemView] = []
 
@@ -40,16 +40,19 @@ final class GlassTabBarView: UIView {
         self.selection = selection
         super.init(frame: .zero)
 
-        surface.strokeColor = .dynamic(light: UIColor.white.withAlphaComponent(0.22),
-                                       dark: UIColor.white.withAlphaComponent(0.08))
+        surface.strokeColor = .dynamic(light: UIColor.white.withAlphaComponent(0.55),
+                                       dark: UIColor.white.withAlphaComponent(0.28))
         surface.shadow = .init(color: .dynamic(light: UIColor.black.withAlphaComponent(0.10),
                                                dark: UIColor.black.withAlphaComponent(0.28)),
                                radius: 12, offset: CGSize(width: 0, height: 4))
         addPinnedSubview(surface, insets: UIEdgeInsets(top: 0, left: Self.horizontalMargin,
                                                        bottom: 0, right: Self.horizontalMargin))
 
-        pill.backgroundColor = .dynamic(light: UIColor.black.withAlphaComponent(0.075),
-                                        dark: UIColor.white.withAlphaComponent(0.10))
+        // Selection pill as a brighter glass lens over the bar.
+        pill.backgroundColor = .dynamic(light: UIColor.white.withAlphaComponent(0.38),
+                                        dark: UIColor.white.withAlphaComponent(0.16))
+        pill.layer.borderWidth = 0.5
+        pill.layer.borderColor = UIColor.white.withAlphaComponent(0.5).cgColor
         pill.layer.cornerCurve = .continuous
         pill.isUserInteractionEnabled = false
         surface.contentView.addSubview(pill)

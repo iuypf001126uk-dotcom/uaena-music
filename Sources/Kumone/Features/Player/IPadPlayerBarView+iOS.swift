@@ -18,7 +18,7 @@ final class IPadPlayerBarView: UIView {
     private var bag = CancellableBag()
 
     private let fade = CAGradientLayer()
-    private let capsule = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemThinMaterial))
+    private let capsule = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
 
     // Left
     private let artwork = BarArtworkButton()
@@ -882,7 +882,7 @@ private final class PanelHeader: UIView {
 /// `LyricsPanel`: 歌词 (贡献者), then the lyrics following the song.
 private final class LyricsPanelView: UIView {
     private let surface = GlassSurfaceView(shape: .rounded(Theme.Radius.panel),
-                                           material: .glass(interactive: true, fallback: .systemThinMaterial))
+                                           material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
     private let header = PanelHeader(title: String(localized: "歌词"), inlineDetail: false)
     private let lyrics = NowPlayingLyricsView(kind: .panel)
     private var bag = CancellableBag()
@@ -910,7 +910,7 @@ private final class LyricsPanelView: UIView {
 
 /// `QueuePanel`: 播放队列 with its count, then the queue.
 private final class QueuePanelView: UIView {
-    private let surface = GlassSurfaceView(shape: .rounded(Theme.Radius.panel), material: .blur(.systemMaterial))
+    private let surface = GlassSurfaceView(shape: .rounded(Theme.Radius.panel), material: .glass(interactive: false, fallback: .systemUltraThinMaterial))
     private let header = PanelHeader(title: String(localized: "播放队列"), inlineDetail: true)
     private let list = NowPlayingQueueListView(kind: .panel)
     private var bag = CancellableBag()

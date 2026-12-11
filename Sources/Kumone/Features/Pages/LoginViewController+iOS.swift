@@ -25,7 +25,7 @@ final class LoginViewController: UIViewController, UITextFieldDelegate {
     // QR
     private let qrImageView = UIImageView()
     private let qrSpinner = UIActivityIndicatorView(style: .medium)
-    private let qrOverlay = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+    private let qrOverlay = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     private let overlayIcon = UIImageView()
     private let overlayTitle = UILabel()
     private let overlayDetail = UILabel()

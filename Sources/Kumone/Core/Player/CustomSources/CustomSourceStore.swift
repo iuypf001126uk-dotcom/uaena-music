@@ -225,6 +225,30 @@ final class CustomSourceStore: ObservableObject {
         return item(id: record.id)!
     }
 
+    /// Imports or updates a script from a subscription: an existing source
+    /// with the same origin URL (or same name) is replaced in place,
+    /// keeping its enabled switch and order. Returns true when changed.
+    @discardableResult
+    func upsertScript(_ text: String, originURL: URL, fallbackName: String?) -> Bool {
+        let script = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        guard let metadata = try? CustomSourceMetadata.parse(script, fallbackName: fallbackName) else { return false }
+        let hash = script.customSourceContentHash
+        if let index = records.firstIndex(where: { $0.originURL == originURL || $0.metadata.name == metadata.name }) {
+            guard records[index].contentHash != hash else { return false }
+            let id = records[index].id
+            try? library.writeScript(script, id: id)
+            records[index].metadata = metadata
+            records[index].contentHash = hash
+            records[index].originURL = originURL
+            try? library.saveRecords(records)
+            let runtime = runtime
+            Task { await runtime.evict(id: id) }
+            rebuildItems()
+            return true
+        }
+        return (try? importScript(script, originURL: originURL, fallbackName: fallbackName)) != nil
+    }
+
     // MARK: - Editing
 
     func remove(id: String) {

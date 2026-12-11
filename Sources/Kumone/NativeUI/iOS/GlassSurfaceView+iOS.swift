@@ -1,9 +1,12 @@
 #if os(iOS)
 import UIKit
 
-/// A capsule or rounded-rect surface: Liquid Glass (`UIGlassEffect`) on iOS 26+
-/// when asked, otherwise a system material blur — with an optional hairline
-/// stroke and drop shadow. Put content in `contentView`.
+/// A capsule or rounded-rect surface in Uaena音乐's high-transparency liquid
+/// glass style: Liquid Glass (`UIGlassEffect`, clear tint) on iOS 26+ when
+/// asked, otherwise the most transparent system blur
+/// (`.systemUltraThinMaterial`), plus a specular top-edge highlight and a
+/// faint bottom refraction band so the surface reads as glass over any
+/// background, light or dark. Put content in `contentView`.
 final class GlassSurfaceView: UIView {
     enum Shape: Equatable {
         case capsule
@@ -35,6 +38,10 @@ final class GlassSurfaceView: UIView {
 
     private let effectView: UIVisualEffectView
     private let strokeLayer = CAShapeLayer()
+    /// Specular highlight along the top edge (glass reflection).
+    private let highlightLayer = CAGradientLayer()
+    /// Faint refraction band along the bottom edge.
+    private let refractionLayer = CAGradientLayer()
 
     init(shape: Shape, material: Material) {
         self.shape = shape
@@ -49,8 +56,26 @@ final class GlassSurfaceView: UIView {
 
         strokeLayer.fillColor = nil
         strokeLayer.lineWidth = strokeWidth
+        // Default edge highlight: bright in light mode, softer in dark,
+        // always translucent so the glass stays see-through.
+        if strokeColor == nil {
+            strokeColor = UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor.white.withAlphaComponent(0.28)
+                    : UIColor.white.withAlphaComponent(0.65)
+            }
+        }
+        highlightLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        highlightLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        highlightLayer.locations = [0, 0.45, 1]
+        refractionLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        refractionLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        refractionLayer.locations = [0, 0.7, 1]
+        layer.addSublayer(highlightLayer)
+        layer.addSublayer(refractionLayer)
         layer.addSublayer(strokeLayer)
         layer.shadowOpacity = 0
+        applyColors()
     }
 
     @available(*, unavailable)
@@ -62,6 +87,8 @@ final class GlassSurfaceView: UIView {
             if #available(iOS 26.0, *) {
                 let glass = UIGlassEffect()
                 glass.isInteractive = interactive
+                // High transparency: no tint wash over the glass.
+                glass.tintColor = UIColor.clear
                 return glass
             }
             return UIBlurEffect(style: fallback)
@@ -88,6 +115,12 @@ final class GlassSurfaceView: UIView {
             cornerRadius: max(0, radius - inset)
         ).cgPath
         strokeLayer.frame = bounds
+        for gradient in [highlightLayer, refractionLayer] {
+            gradient.frame = bounds
+            gradient.cornerRadius = radius
+            gradient.cornerCurve = .continuous
+            gradient.masksToBounds = true
+        }
         layer.shadowPath = shadow == nil ? nil : path
     }
 
@@ -101,6 +134,17 @@ final class GlassSurfaceView: UIView {
     private func applyColors() {
         let traits = traitCollection
         strokeLayer.strokeColor = strokeColor?.resolvedColor(with: traits).cgColor
+        let dark = traits.userInterfaceStyle == .dark
+        highlightLayer.colors = [
+            UIColor.white.withAlphaComponent(dark ? 0.20 : 0.38).cgColor,
+            UIColor.white.withAlphaComponent(dark ? 0.04 : 0.10).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        refractionLayer.colors = [
+            UIColor.clear.cgColor,
+            UIColor.clear.cgColor,
+            UIColor.white.withAlphaComponent(dark ? 0.10 : 0.18).cgColor,
+        ]
         if let shadow {
             layer.shadowColor = shadow.color.resolvedColor(with: traits).cgColor
             layer.shadowOpacity = 1
