@@ -287,11 +287,11 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                 }
             }
             guard let self else { return }
-            func stillCurrent() -> Bool {
+            @MainActor func stillCurrent() -> Bool {
                 !Task.isCancelled && self.selectedPlatform == selected
                     && self.model.trimmedQuery == query
             }
-            func publish(_ songs: [PlatformSong], status: String?, loading: Bool) {
+            @MainActor func publish(_ songs: [PlatformSong], status: String?, loading: Bool) {
                 guard stillCurrent() else { return }
                 self.platformSongs = songs.sorted {
                     (enabled.firstIndex(of: $0.platform) ?? 99)
