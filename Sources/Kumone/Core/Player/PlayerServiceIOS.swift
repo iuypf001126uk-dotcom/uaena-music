@@ -123,6 +123,12 @@ final class PlayerService: ObservableObject {
     private var playbackAccountID: Int?
     @Published private(set) var source: PlaySource = .none
     @Published private(set) var isPlaying = false
+    /// 倍速（相声/音乐共用播放器，播放页菜单可调 0.75–2 倍）。
+    @Published private(set) var playbackRate: Float = 1
+    func setPlaybackRate(_ rate: Float) {
+        playbackRate = rate
+        if isPlaying { engine.rate = rate }
+    }
     @Published private(set) var isBuffering = false
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var servedQuality: String?
@@ -388,6 +394,7 @@ final class PlayerService: ObservableObject {
                 autoMixBackend?.resume(from: livePlaybackTime)
             } else {
                 engine.play()
+            if playbackRate != 1 { engine.rate = playbackRate }
             }
             isPlaying = true
             NowPlayingManager.shared.updateElapsed(progress, rate: 1)
@@ -472,6 +479,7 @@ final class PlayerService: ObservableObject {
             return
         } else {
             engine.play()
+            if playbackRate != 1 { engine.rate = playbackRate }
             isPlaying = true
             scrobbleStartIfNeeded()
         }
@@ -777,6 +785,7 @@ final class PlayerService: ObservableObject {
             }
             seek(to: 0)
             engine.play()
+            if playbackRate != 1 { engine.rate = playbackRate }
             isPlaying = true
             return
         }
@@ -853,6 +862,13 @@ final class PlayerService: ObservableObject {
         let quality = SettingsManager.shared.audioQuality.rawValue
         let allowsUnblock = SettingsManager.shared.canResolveUnblockedTracks
 
+        // 直链曲目（相声）：与音乐共用同一播放器，直接播登记的直链。
+        if let directURL = DirectStreamRegistry.url(forTrackID: track.id) {
+            _ = await loadResolvedURL(track, url: directURL,
+                                      durationMS: track.durationMS > 0 ? track.durationMS : nil,
+                                      generation: generation, resumeAt: resumeAt)
+            return
+        }
         // Platform song (酷狗 etc.): official URL first, then the enabled
         // LX / third-party sources in order — never straight to an error.
         if let platformSong = PlatformTrackRegistry.song(forTrackID: track.id) {
@@ -1268,6 +1284,7 @@ final class PlayerService: ObservableObject {
         }
         if isPlaying {
             engine.play()
+            if playbackRate != 1 { engine.rate = playbackRate }
             scrobbleStartIfNeeded()
         }
 

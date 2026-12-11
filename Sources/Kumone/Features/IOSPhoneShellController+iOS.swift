@@ -14,7 +14,7 @@ enum IOSTab: String, Hashable, CaseIterable {
         case .xiangsheng: return String(localized: "相声")
         case .fm: return String(localized: "漫游")
         case .search: return String(localized: "搜索")
-        case .library: return String(localized: "音乐库")
+        case .library: return String(localized: "我的")
         }
     }
 
@@ -23,10 +23,10 @@ enum IOSTab: String, Hashable, CaseIterable {
         switch self {
         case .home: return "house"
         case .explore: return "safari"
-        case .xiangsheng: return "theatermasks"
+        case .xiangsheng: return "waveform.and.mic"
         case .fm: return "wave.3.right.circle"
         case .search: return "magnifyingglass"
-        case .library: return "music.note.list"
+        case .library: return "person.crop.circle"
         }
     }
 
@@ -131,6 +131,10 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     private var accumulatedDown: CGFloat = 0
     private var accumulatedUp: CGFloat = 0
     private var expandWorkItem: DispatchWorkItem?
+    /// 形变动画进行中不接受反向触发（上下滑反复触发会叠字叠影，
+    /// 2026-12-11 录屏反馈）：动画结束后再执行最后一次待办状态。
+    private var chromeTransitioning = false
+    private var pendingChromeCollapsed: Bool?
 
     var selectedNavigationController: UINavigationController? {
         tabController.selectedViewController as? UINavigationController
@@ -256,7 +260,7 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     // MARK: Tab customization (#110)
 
     /// Uaena Music信息架构：固定四标签
-    /// 推荐 / 探索 / 相声 / 音乐库 + 悬浮播放条。漫游与搜索不再占标签位：
+    /// 推荐 / 探索 / 相声 / 我的 + 悬浮播放条。漫游与搜索不再占标签位：
     /// 搜索入口在推荐与探索页的导航栏，漫游从推荐页卡片进入。
     /// 旧的标签开关设置保留但不再影响标签栏。
     private static func tabs(explore: Bool, fm: Bool, search: Bool) -> [IOSTab] {
@@ -468,6 +472,11 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     private func setChromeCollapsed(_ collapsed: Bool, animated: Bool) {
         guard collapsed != isChromeCollapsed, let bar = glassBar,
               let container = legacyMiniContainer else { return }
+        if chromeTransitioning {
+            pendingChromeCollapsed = collapsed
+            return
+        }
+        chromeTransitioning = true
         isChromeCollapsed = collapsed
         accumulatedDown = 0
         accumulatedUp = 0
@@ -487,26 +496,34 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         let finish = {
             bar.completeCollapsed(collapsed)
             container.isHidden = !miniVisible
+            self.chromeTransitioning = false
+            if let pending = self.pendingChromeCollapsed {
+                self.pendingChromeCollapsed = nil
+                if pending != self.isChromeCollapsed {
+                    self.setChromeCollapsed(pending, animated: true)
+                }
+            }
         }
         guard animated, !UIAccessibility.isReduceMotionEnabled else {
             changes()
             finish()
             return
         }
-        UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.78,
+        UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.86,
                        initialSpringVelocity: 0.35,
                        options: [.beginFromCurrentState, .allowUserInteraction],
                        animations: changes, completion: { _ in finish() })
     }
 
-    /// 停滚约 1.2 秒自动展开（每次滚动事件都重置计时）。
+    /// 停滚约 2.5 秒自动展开（手指离开且惯性结束才计时，
+    /// 滚动中不反复重置触发形变）。
     private func scheduleChromeExpand() {
         expandWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.setChromeCollapsed(false, animated: true) }
         }
         expandWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
     }
 
     /// 找当前页主 scrollView：面积最大的纵向滚动视图（排除横向轮播、
@@ -577,18 +594,18 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
             return
         }
         guard scrollView.isDragging || scrollView.isDecelerating else { return }
-        if isChromeCollapsed { scheduleChromeExpand() }
+        if isChromeCollapsed, !scrollView.isDragging { scheduleChromeExpand() }
         if delta > 0 {
             accumulatedDown += delta
             accumulatedUp = 0
-            if accumulatedDown > 36, offsetY > topOffset + 80 {
+            if accumulatedDown > 90, offsetY > topOffset + 120 {
                 setChromeCollapsed(true, animated: true)
                 scheduleChromeExpand()
             }
         } else {
             accumulatedUp += -delta
             accumulatedDown = 0
-            if accumulatedUp > 24 {
+            if accumulatedUp > 70 {
                 setChromeCollapsed(false, animated: true)
             }
         }

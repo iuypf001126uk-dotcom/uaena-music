@@ -30,7 +30,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        navigationItem.title = String(localized: "音乐库")
+        navigationItem.title = String(localized: "我的")
         navigationItem.largeTitleDisplayMode = .always
         let settings = UIBarButtonItem(image: UIImage(systemName: "gearshape"), style: .plain,
                                        target: self, action: #selector(openSettings))
@@ -221,7 +221,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case .collections: return (String(localized: "我的收藏"), "star.fill")
         case .podcasts: return (String(localized: "播客"), "mic.fill")
         case .cloud: return (String(localized: "音乐云盘"), "icloud.fill")
-        case .platforms: return (String(localized: "账号管理（五平台）"), "person.2.fill")
+        case .platforms: return (String(localized: "账号管理（六平台）"), "person.2.fill")
         default: return ("", "circle")
         }
     }

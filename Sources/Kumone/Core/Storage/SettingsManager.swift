@@ -269,6 +269,7 @@ final class SettingsManager: ObservableObject {
         static let showSearchTab = "settings.showSearchTab"
         static let showHomeShazam = "settings.showHomeShazam"
         static let showHomeStats = "settings.showHomeStats"
+        static let showXimalayaLoadMoreButton = "settings.showXimalayaLoadMoreButton"
         #endif
     }
 
@@ -697,6 +698,12 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(showHomeStats, forKey: Keys.showHomeStats) }
     }
 
+    /// 相声页「加载更多」大按钮显示开关（默认关：滚动自动加载，
+    /// 不显示大按钮；打开后才显示按钮手动加载）。
+    @Published var showXimalayaLoadMoreButton: Bool {
+        didSet { UserDefaults.standard.set(showXimalayaLoadMoreButton, forKey: Keys.showXimalayaLoadMoreButton) }
+    }
+
     @Published var soundEffectPreset: SoundEffectPreset {
         didSet {
             UserDefaults.standard.set(soundEffectPreset.rawValue, forKey: Keys.soundEffectPreset)
@@ -839,6 +846,7 @@ final class SettingsManager: ObservableObject {
         showSearchTab = defaults.flag(Keys.showSearchTab, default: true)
         showHomeShazam = defaults.flag(Keys.showHomeShazam, default: true)
         showHomeStats = defaults.flag(Keys.showHomeStats, default: true)
+        showXimalayaLoadMoreButton = defaults.flag(Keys.showXimalayaLoadMoreButton, default: false)
         soundEffectPreset = SoundEffectPreferences.preset(
             from: defaults, key: Keys.soundEffectPreset)
         customEqualizerGains = SoundEffectPreferences.customConfiguration(

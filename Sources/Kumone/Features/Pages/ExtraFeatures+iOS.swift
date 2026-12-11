@@ -1290,14 +1290,16 @@ private struct XimalayaTrack {
 ///   revision/album/v1/getTracksList 需要登录，均不可用；
 /// - mobile.ximalaya.com/mobile/others/ca/album/track/{id}/true/{page}/{size}
 ///   可用，曲目含 playPathAacv224 / playUrl64 等免费地址（http 升级 https 后可播）。
-/// 官方不开放第三方账号登录与收听时长同步，本页不做假同步，界面已如实说明。
+/// 账号走 PC 网页登录（XimalayaAccountStore）；官方未开放收听时长
+/// 上报接口，听相声只做本地统计，界面如实说明，不假装同步。
+/// 播放与音乐共用同一播放器/迷你条/播放页（直链进统一队列）。
 @MainActor
 final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let statusLabel = extraMakeLabel("正在加载相声专辑…", size: 14,
                                              color: .secondaryLabel, alignment: .center)
     private let noteLabel = extraMakeLabel(
-        "数据与播放源来自喜马拉雅官方接口；官方未开放第三方账号登录与收听时长上报，听相声不会给喜马拉雅账号加时长，本页只做本地收听统计。付费内容不提供播放。",
+        "数据与播放源来自喜马拉雅官方接口；账号在「我的-账号管理」里 PC 网页登录。官方未开放收听时长上报，听相声只做本地统计。付费内容不提供播放。滚动到底自动加载更多。",
         size: 12, color: .secondaryLabel, alignment: .center)
     private let loadMoreButton = extraMakeButton("加载更多专辑", prominent: false)
 
@@ -1322,6 +1324,10 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
         loadMoreButton.translatesAutoresizingMaskIntoConstraints = false
         loadMoreButton.addAction(UIAction { [weak self] _ in self?.loadAlbums(reset: false) },
                                  for: .touchUpInside)
+        // 滚动自动加载（不用点大按钮）；按钮默认隐藏，设置里可打开。
+        loadMoreButton.isHidden = !SettingsManager.shared.showXimalayaLoadMoreButton
+        tableView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
         view.addSubview(tableView)
         view.addSubview(statusLabel)
         view.addSubview(noteLabel)
@@ -1330,12 +1336,14 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
             tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            loadMoreButton.topAnchor.constraint(equalTo: tableView.bottomAnchor, constant: 8),
+            tableView.bottomAnchor.constraint(equalTo: noteLabel.topAnchor, constant: -6),
+            loadMoreButton.bottomAnchor.constraint(equalTo: noteLabel.topAnchor, constant: -8),
             loadMoreButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            noteLabel.topAnchor.constraint(equalTo: loadMoreButton.bottomAnchor, constant: 8),
             noteLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             noteLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            noteLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+            noteLabel.bottomAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.bottomAnchor,
+                constant: -(Theme.Layout.FloatingChrome.fullChromeClearance + 8)),
             statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             statusLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
@@ -1396,11 +1404,12 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
                 self.statusLabel.isHidden = !self.albums.isEmpty
                 self.statusLabel.text = self.albums.isEmpty ? "暂时没有找到相声专辑，稍后再试" : ""
                 self.loadMoreButton.isHidden = !self.hasMore
+                    || !SettingsManager.shared.showXimalayaLoadMoreButton
                 self.applySort()
             } catch {
                 self.statusLabel.isHidden = false
-                self.statusLabel.text = "加载失败：\(error.localizedDescription)\n检查网络后点「加载更多专辑」重试"
-                self.loadMoreButton.isHidden = false
+                self.statusLabel.text = "加载失败：\(error.localizedDescription)\n下拉或继续滚动重试"
+                self.loadMoreButton.isHidden = !SettingsManager.shared.showXimalayaLoadMoreButton
             }
         }
     }
@@ -1509,6 +1518,14 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
         return cell
     }
 
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // 滚到接近底部自动加载下一页，不用点按钮。
+        let threshold = scrollView.contentSize.height - scrollView.bounds.height * 1.5
+        if scrollView.contentOffset.y > threshold, hasMore, !isLoading, !albums.isEmpty {
+            loadAlbums(reset: false)
+        }
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let album = albums[indexPath.row]
         navigationController?.pushViewController(
@@ -1516,7 +1533,11 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
     }
 }
 
-/// 相声专辑曲目页：点曲目用 AVPlayer 播放免费音频，底部播放/暂停。
+/// 相声专辑曲目页：与音乐共用同一播放器——点曲目把本专辑可播
+/// 曲目进统一播放队列（直链注册表），迷你条/播放页/切集/倍速/
+/// 定时关闭都走 PlayerService，不再有独立相声播放条。
+/// 滚动到底自动加载下一页；「加载更多」大按钮默认隐藏，
+/// 设置「相声页显示加载更多按钮」打开才显示。
 @MainActor
 private final class XimalayaAlbumTracksViewController: UIViewController,
     UITableViewDataSource, UITableViewDelegate {
@@ -1524,17 +1545,12 @@ private final class XimalayaAlbumTracksViewController: UIViewController,
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let statusLabel = extraMakeLabel("正在加载曲目…", size: 14,
                                              color: .secondaryLabel, alignment: .center)
-    private let nowPlayingLabel = extraMakeLabel("点一集开始播放", size: 14, weight: .semibold, lines: 1)
-    private let playPauseButton = extraMakeButton("播放", symbol: "play.fill")
     private let loadMoreButton = extraMakeButton("加载更多曲目", prominent: false)
 
     private var tracks: [XimalayaTrack] = []
     private var page = 1
     private var isLoading = false
     private var hasMore = true
-    private var player: AVPlayer?
-    private var currentTrackID: Int64?
-    private var timeObserver: Any?
 
     init(album: XimalayaAlbum) {
         self.album = album
@@ -1543,6 +1559,11 @@ private final class XimalayaAlbumTracksViewController: UIViewController,
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// 相声曲目在统一队列里的负 id（与喜马拉雅曲目 id 稳定映射）。
+    private func queueTrackID(for track: XimalayaTrack) -> Int {
+        -Int(track.id % 1_900_000_000) - 100_000_000
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -1555,66 +1576,43 @@ private final class XimalayaAlbumTracksViewController: UIViewController,
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "track")
         tableView.rowHeight = 68
         tableView.translatesAutoresizingMaskIntoConstraints = false
+        tableView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let playerCard = ExtraGlassCardView()
-        playerCard.translatesAutoresizingMaskIntoConstraints = false
-        nowPlayingLabel.translatesAutoresizingMaskIntoConstraints = false
-        playPauseButton.translatesAutoresizingMaskIntoConstraints = false
-        playPauseButton.addAction(UIAction { [weak self] _ in self?.playPauseTapped() },
-                                  for: .touchUpInside)
-        playerCard.contentView.addSubview(nowPlayingLabel)
-        playerCard.contentView.addSubview(playPauseButton)
-        NSLayoutConstraint.activate([
-            nowPlayingLabel.leadingAnchor.constraint(equalTo: playerCard.contentView.leadingAnchor, constant: 14),
-            nowPlayingLabel.centerYAnchor.constraint(equalTo: playerCard.contentView.centerYAnchor),
-            playPauseButton.leadingAnchor.constraint(equalTo: nowPlayingLabel.trailingAnchor, constant: 10),
-            playPauseButton.trailingAnchor.constraint(equalTo: playerCard.contentView.trailingAnchor, constant: -10),
-            playPauseButton.topAnchor.constraint(equalTo: playerCard.contentView.topAnchor, constant: 8),
-            playPauseButton.bottomAnchor.constraint(equalTo: playerCard.contentView.bottomAnchor, constant: -8),
-        ])
-
         loadMoreButton.translatesAutoresizingMaskIntoConstraints = false
+        loadMoreButton.isHidden = !SettingsManager.shared.showXimalayaLoadMoreButton
         loadMoreButton.addAction(UIAction { [weak self] _ in self?.loadTracks(reset: false) },
                                  for: .touchUpInside)
         view.addSubview(tableView)
         view.addSubview(statusLabel)
         view.addSubview(loadMoreButton)
-        view.addSubview(playerCard)
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            loadMoreButton.topAnchor.constraint(equalTo: tableView.bottomAnchor, constant: 8),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             loadMoreButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            playerCard.topAnchor.constraint(equalTo: loadMoreButton.bottomAnchor, constant: 10),
-            playerCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            playerCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            playerCard.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+            loadMoreButton.bottomAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.bottomAnchor,
+                constant: -(Theme.Layout.FloatingChrome.fullChromeClearance + 8)),
             statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             statusLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
         ])
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(playbackFailed(_:)),
-            name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
         loadTracks(reset: true)
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        // 离开曲目页就停掉相声，避免与 App 内音乐同时出声。
-        if isMovingFromParent {
-            player?.pause()
-            playPauseButton.configuration?.title = "播放"
-        }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        tableView.reloadData()
     }
 
-    @objc private func playbackFailed(_ notification: Notification) {
-        statusLabel.isHidden = false
-        statusLabel.text = "这一集播放失败，可能是付费内容或地址已失效"
-        playPauseButton.configuration?.title = "播放"
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let threshold = scrollView.contentSize.height - scrollView.bounds.height * 1.5
+        if scrollView.contentOffset.y > threshold, hasMore, !isLoading, !tracks.isEmpty {
+            loadTracks(reset: false)
+        }
     }
 
     private func loadTracks(reset: Bool) {
@@ -1644,11 +1642,12 @@ private final class XimalayaAlbumTracksViewController: UIViewController,
                 self.statusLabel.text = self.tracks.isEmpty
                     ? "这个专辑暂时没有可播曲目，可能已下架或需要付费" : ""
                 self.loadMoreButton.isHidden = !self.hasMore
+                    || !SettingsManager.shared.showXimalayaLoadMoreButton
                 self.tableView.reloadData()
             } catch {
                 self.statusLabel.isHidden = false
-                self.statusLabel.text = "曲目加载失败：\(error.localizedDescription)"
-                self.loadMoreButton.isHidden = false
+                self.statusLabel.text = "曲目加载失败：\(error.localizedDescription)\n继续滚动重试"
+                self.loadMoreButton.isHidden = !SettingsManager.shared.showXimalayaLoadMoreButton
             }
         }
     }
@@ -1695,10 +1694,10 @@ private final class XimalayaAlbumTracksViewController: UIViewController,
 
         let card = ExtraGlassCardView()
         card.translatesAutoresizingMaskIntoConstraints = false
-        let isCurrent = track.id == currentTrackID
+        let isCurrent = PlayerService.shared.currentTrack?.id == queueTrackID(for: track)
         let titleLabel = extraMakeLabel(
             (isCurrent ? "▶ " : "") + track.title,
-            size: 14, weight: isCurrent ? .bold : .regular, lines: 1)
+            size: 15, weight: isCurrent ? .bold : .regular, lines: 1)
         let paidMark = track.isPaid ? " · 付费" : (track.playURL == nil ? " · 暂无免费地址" : "")
         let metaLabel = extraMakeLabel(
             "\(extraFormatDuration(track.duration)) · 播放 \(extraFormatPlayCount(track.playCount))\(paidMark)",
@@ -1726,65 +1725,35 @@ private final class XimalayaAlbumTracksViewController: UIViewController,
         play(tracks[indexPath.row])
     }
 
+    /// 进统一播放队列：本专辑全部可播曲目成队列（可切集），
+    /// 直链登记后由 PlayerService 播放，迷你条/播放页与音乐一致。
     private func play(_ track: XimalayaTrack) {
-        guard let playURL = track.playURL, let url = URL(string: playURL) else {
+        guard track.playURL != nil else {
             extraShowAlert(on: self, title: "这一集暂时不能播",
                            message: track.isPaid
                                ? "这是付费内容，本页不绕过付费，请在喜马拉雅官方 App 内收听。"
                                : "接口没有给出免费播放地址，换一集试试。")
             return
         }
-        // 与 App 内音乐互斥，避免两路声音叠在一起。
-        if PlayerService.shared.isPlaying {
-            PlayerService.shared.pause()
+        var queue: [Track] = []
+        var start: Track?
+        for item in tracks {
+            guard let playURL = item.playURL, let url = URL(string: playURL) else { continue }
+            let id = queueTrackID(for: item)
+            DirectStreamRegistry.register(trackID: id, url: url)
+            let queueTrack = Track(
+                id: id, name: item.title,
+                artists: [ArtistRef(id: 0, name: "郭德纲 于谦")],
+                album: AlbumRef(id: 0, name: album.title, picUrl: album.cover.map(extraHTTPS)),
+                durationMS: Int(item.duration * 1000))
+            queue.append(queueTrack)
+            if item.id == track.id { start = queueTrack }
         }
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            statusLabel.isHidden = false
-            statusLabel.text = "音频会话启动失败：\(error.localizedDescription)"
-            return
-        }
-        let item = AVPlayerItem(url: url)
-        if let player {
-            player.replaceCurrentItem(with: item)
-        } else {
-            let newPlayer = AVPlayer(playerItem: item)
-            player = newPlayer
-            timeObserver = newPlayer.addPeriodicTimeObserver(
-                forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in self?.refreshPlayButton() }
-            }
-        }
-        currentTrackID = track.id
-        nowPlayingLabel.text = track.title
+        guard let start else { return }
+        PlayerService.shared.play(tracks: queue, source: .none, startAt: start)
+        XimalayaAccountStore.noteListening(trackTitle: track.title, seconds: 0)
         statusLabel.isHidden = true
-        player?.play()
-        playPauseButton.configuration?.title = "暂停"
         tableView.reloadData()
-    }
-
-    private func playPauseTapped() {
-        guard let player, currentTrackID != nil else {
-            statusLabel.isHidden = false
-            statusLabel.text = "先点一集相声开始播放"
-            return
-        }
-        if player.timeControlStatus == .playing {
-            player.pause()
-            playPauseButton.configuration?.title = "播放"
-        } else {
-            player.play()
-            playPauseButton.configuration?.title = "暂停"
-        }
-    }
-
-    private func refreshPlayButton() {
-        guard let player else { return }
-        playPauseButton.configuration?.title =
-            player.timeControlStatus == .playing ? "暂停" : "播放"
     }
 }
 

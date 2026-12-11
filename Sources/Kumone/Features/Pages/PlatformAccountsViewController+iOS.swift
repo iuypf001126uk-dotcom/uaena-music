@@ -64,7 +64,7 @@ final class PlatformAccountsViewController: UITableViewController {
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? store.order.count : 2
+        section == 0 ? store.order.count + 1 : 2
     }
 
     override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
@@ -73,7 +73,7 @@ final class PlatformAccountsViewController: UITableViewController {
         let header = UIView()
         let label = UILabel()
         label.text = section == 0
-            ? String(localized: "音乐平台（拖动排序决定优先级）")
+            ? String(localized: "六个账户（音乐平台可拖动排序，喜马拉雅为相声账户）")
             : String(localized: "登录数据")
         label.font = .preferredFont(forTextStyle: .footnote)
         label.textColor = .secondaryLabel
@@ -95,7 +95,7 @@ final class PlatformAccountsViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         section == 0
-            ? String(localized: "五平台搜索全部免登录接入（探索页可切换/聚合）；登录只用于账号歌单与会员音质。关闭的平台不参与聚合搜索。")
+            ? String(localized: "五音乐平台搜索全部免登录接入（探索页可切换/聚合），登录只用于账号歌单与会员音质，关闭的平台不参与聚合搜索。喜马拉雅走 PC 网页登录（官方页面扫码），官方未开放时长上报，听相声只做本地统计。")
             : String(localized: "导出内容包含网易云登录凭据，请勿分享给他人。")
     }
 
@@ -113,9 +113,21 @@ final class PlatformAccountsViewController: UITableViewController {
             cell.backgroundColor = GlassStyle.cardFill()
             return cell
         }
-        let platform = store.order[indexPath.row]
         let cell = tableView.dequeueReusableCell(withIdentifier: PlatformCardCell.reuseIdentifier,
                                                  for: indexPath) as! PlatformCardCell
+        if indexPath.row == store.order.count {
+            // 第 6 个账户：喜马拉雅（PC 网页登录，不参与音乐聚合搜索）。
+            cell.configure(name: String(localized: "喜马拉雅"),
+                           tileText: "喜",
+                           brand: UIColor(red: 0.98, green: 0.38, blue: 0.16, alpha: 1),
+                           stateText: XimalayaAccountStore.stateText,
+                           isLoggedIn: XimalayaAccountStore.isLoggedIn,
+                           isEnabled: XimalayaAccountStore.isEnabled) { isOn in
+                XimalayaAccountStore.isEnabled = isOn
+            }
+            return cell
+        }
+        let platform = store.order[indexPath.row]
         cell.configure(platform: platform,
                        stateText: store.loginStateText(for: platform),
                        isLoggedIn: store.isLoggedIn(platform),
@@ -129,6 +141,28 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.deselectRow(at: indexPath, animated: true)
         if indexPath.section == 1 {
             if indexPath.row == 0 { exportLoginData() } else { importLoginData() }
+            return
+        }
+        if indexPath.row == store.order.count {
+            if XimalayaAccountStore.isLoggedIn {
+                let alert = UIAlertController(
+                    title: String(localized: "喜马拉雅已登录"),
+                    message: XimalayaAccountStore.stateText, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "退出登录"), style: .destructive) { [weak self] _ in
+                    Task { @MainActor in
+                        await XimalayaAccountStore.logout()
+                        self?.tableView.reloadData()
+                    }
+                })
+                alert.addAction(UIAlertAction(title: String(localized: "好"), style: .cancel))
+                present(alert, animated: true)
+            } else {
+                let login = XimalayaLoginViewController()
+                login.onLoginFinished = { [weak self] in self?.tableView.reloadData() }
+                let nav = UINavigationController(rootViewController: login)
+                nav.modalPresentationStyle = .pageSheet
+                present(nav, animated: true)
+            }
             return
         }
         let platform = store.order[indexPath.row]
@@ -148,7 +182,8 @@ final class PlatformAccountsViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
-        indexPath.section == 0
+        // 喜马拉雅行固定在最后，不参与音乐平台优先级排序。
+        indexPath.section == 0 && indexPath.row < store.order.count
     }
 
     override func tableView(_ tableView: UITableView,
@@ -341,6 +376,15 @@ private final class PlatformCardCell: UITableViewCell {
 
     func configure(platform: MusicPlatform, stateText: String, isLoggedIn: Bool,
                    isEnabled: Bool, onToggle: @escaping (Bool) -> Void) {
+        configure(name: platform.displayName,
+                  tileText: String(platform.shortName.prefix(1)),
+                  brand: Self.brandColor(platform),
+                  stateText: stateText, isLoggedIn: isLoggedIn,
+                  isEnabled: isEnabled, onToggle: onToggle)
+    }
+
+    func configure(name: String, tileText: String, brand: UIColor, stateText: String,
+                   isLoggedIn: Bool, isEnabled: Bool, onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
         // 单行高透玻璃卡：清玻璃填充 + 细高光描边 + 圆角，保留单行
         // 列表层次感，背景图透过卡片看得见，不要生硬白框。
@@ -355,15 +399,15 @@ private final class PlatformCardCell: UITableViewCell {
         layer.cornerRadius = 12
         layer.cornerCurve = .continuous
         clipsToBounds = true
-        tile.backgroundColor = Self.brandColor(platform).withAlphaComponent(isEnabled ? 0.38 : 0.16)
+        tile.backgroundColor = brand.withAlphaComponent(isEnabled ? 0.38 : 0.16)
         tile.layer.borderWidth = 0.5
         tile.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
-        tileLabel.text = String(platform.shortName.prefix(1))
-        nameLabel.text = platform.displayName
+        tileLabel.text = tileText
+        nameLabel.text = name
         nameLabel.textColor = isEnabled ? .label : .secondaryLabel
         stateLabel.text = (isLoggedIn ? "● " : "○ ") + stateText
         toggle.isOn = isEnabled
-        toggle.onTintColor = Self.brandColor(platform)
+        toggle.onTintColor = brand
         accessoryType = .none
     }
 

@@ -84,6 +84,16 @@ enum PlatformTrackRegistry {
     static func song(forTrackID id: Int) -> PlatformSong? { songs[id] }
 }
 
+/// 直链曲目注册表：相声等已有免费直链的内容进统一播放队列时，
+/// 按负 track id 登记直链，播放器解析时优先直链，与音乐共用
+/// 同一播放器/迷你条/播放页（2026-12-11 用户要求不要分开）。
+@MainActor
+enum DirectStreamRegistry {
+    private(set) static var urls: [Int: URL] = [:]
+    static func register(trackID: Int, url: URL) { urls[trackID] = url }
+    static func url(forTrackID id: Int) -> URL? { urls[id] }
+}
+
 enum PlatformAdapterError: LocalizedError {
     case notIntegrated(MusicPlatform)
     case notLoggedIn(MusicPlatform)

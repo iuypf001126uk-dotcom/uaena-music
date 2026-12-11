@@ -692,6 +692,9 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             toggle("showHomeStats", String(localized: "首页显示听歌统计"), settings.showHomeStats) {
                 SettingsManager.shared.showHomeStats = $0
             },
+            toggle("showXimalayaLoadMore", String(localized: "相声页显示「加载更多」按钮"), settings.showXimalayaLoadMoreButton) {
+                SettingsManager.shared.showXimalayaLoadMoreButton = $0
+            },
             row("listeningStats", String(localized: "听歌统计"), "chart.bar.fill") {
                 ListeningStatsViewController()
             },
@@ -701,7 +704,7 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             row("karaoke", String(localized: "K 歌房（本地跟唱）"), "mic.fill") {
                 KaraokeViewController()
             },
-            row("ximalaya", String(localized: "喜马拉雅相声"), "theatermasks.fill") {
+            row("ximalaya", String(localized: "喜马拉雅相声"), "waveform.and.mic") {
                 XimalayaCrosstalkViewController()
             },
             row("plugins", String(localized: "插件"), "puzzlepiece.extension.fill") {
@@ -715,7 +718,7 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
 
     private func accountSection() -> SettingsSection {
         var platformRow = SettingsRow(id: "platformAccounts",
-                                      title: String(localized: "账号管理（五平台）"),
+                                      title: String(localized: "账号管理（六平台）"),
                                       kind: .navigation(value: nil) { [weak self] in
                                           self?.navigationController?.pushViewController(
                                               PlatformAccountsViewController(), animated: true)

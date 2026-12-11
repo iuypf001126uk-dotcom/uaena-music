@@ -174,10 +174,40 @@ final class IOSMiniPlayerView: UIView {
         player.$isFMMode
             .sinkDistinctOnMain { [weak self] fm in self?.previousButton.isEnabled = !fm }
             .store(in: &bag)
+        // 播放时迷你条第二行显示当前歌词行（整行）；相声等直链
+        // 曲目无歌词，显示专辑名与播放进度。
+        player.lyricsCursor.$activeIndex
+            .sinkDistinctOnMain { [weak self] _ in self?.refreshLyricLine() }
+            .store(in: &bag)
+        player.$lyrics
+            .sinkDistinctOnMain { [weak self] _ in self?.refreshLyricLine() }
+            .store(in: &bag)
+        player.clock.$progress
+            .map { Int($0) }
+            .sinkDistinctOnMain { [weak self] _ in self?.refreshLyricLine() }
+            .store(in: &bag)
+    }
+
+    private func refreshLyricLine() {
+        guard let track = player.currentTrack else { return }
+        if let index = player.lyricsCursor.activeIndex,
+           let lines = player.lyrics?.lines, lines.indices.contains(index),
+           !lines[index].text.isEmpty {
+            summary.showSubtitle(lines[index].text)
+        } else if DirectStreamRegistry.url(forTrackID: track.id) != nil {
+            let progress = Int(player.progress)
+            let total = Int(player.duration)
+            summary.showSubtitle(
+                "\(track.album.name) · \(progress / 60):\(String(format: "%02d", progress % 60))"
+                + (total > 0 ? " / \(total / 60):\(String(format: "%02d", total % 60))" : ""))
+        } else {
+            summary.showSubtitle(track.playerSubtitle)
+        }
     }
 
     private func show(_ track: Track?) {
         summary.show(track)
+        refreshLyricLine()
         let title = track?.name ?? String(localized: "正在播放")
         if let artist = track?.playerSubtitle, !artist.isEmpty {
             summary.accessibilityLabel = "\(title)，\(artist)"
@@ -278,6 +308,11 @@ private final class SummaryControl: UIControl {
         titleLabel.text = track?.name ?? ""
         artistLabel.text = track?.playerSubtitle ?? ""
         artwork.setURL(track?.album.picUrl?.resizedImageURL(128))
+    }
+
+    /// 第二行：当前歌词行 / 相声专辑与进度 / 歌手名。
+    func showSubtitle(_ text: String) {
+        if artistLabel.text != text { artistLabel.text = text }
     }
 
     override var isHighlighted: Bool {

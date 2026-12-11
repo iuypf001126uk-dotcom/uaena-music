@@ -59,7 +59,7 @@ enum NowPlayingTrackMenu {
         return [
             UIMenu(options: .displayInline, children: first),
             UIMenu(options: .displayInline, children: second),
-            UIMenu(options: .displayInline, children: [sleepTimerMenu()]),
+            UIMenu(options: .displayInline, children: [sleepTimerMenu(), playbackRateMenu()]),
             UIMenu(options: .displayInline, children: [copy]),
         ]
     }
@@ -135,6 +135,21 @@ enum NowPlayingTrackMenu {
     }
 
     // MARK: 睡眠定时 (`SleepTimerMenu`)
+
+    /// 倍速菜单（相声与音乐共用播放器）：0.75/1/1.25/1.5/2 倍。
+    static func playbackRateMenu() -> UIMenu {
+        let player = PlayerService.shared
+        let rates: [Float] = [0.75, 1, 1.25, 1.5, 2]
+        let items = rates.map { rate in
+            UIAction(title: rate == 1 ? String(localized: "正常速度") : "\(rate)×",
+                     state: player.playbackRate == rate ? .on : .off) { _ in
+                player.setPlaybackRate(rate)
+            }
+        }
+        return UIMenu(title: String(localized: "播放速度"),
+                      image: UIImage(systemName: "gauge.with.dots.needle.33percent"),
+                      children: items)
+    }
 
     static func sleepTimerMenu() -> UIMenu {
         let player = PlayerService.shared
