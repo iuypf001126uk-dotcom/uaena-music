@@ -332,7 +332,7 @@ enum PlatformLoginService {
 
     private static func qishuiNickname(cookieHeader: String) async -> String? {
         guard !cookieHeader.isEmpty,
-              let url = URL(string: "https://api.qishui.com/luna/pc/me?aid=386088") else { return nil }
+              let url = URL(string: "https://api.qishui.com/luna/pc/me?aid=386088&app_name=luna_pc&version_code=30070000&version_name=3.7.0&device_platform=windows") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue(qishuiUA, forHTTPHeaderField: "User-Agent")
         request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")

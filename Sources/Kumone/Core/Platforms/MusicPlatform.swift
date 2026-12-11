@@ -513,15 +513,15 @@ struct QishuiPlatformAdapter: PlatformAdapter {
         components.queryItems = [
             ("aid", "386088"), ("app_name", "luna_pc"), ("region", "cn"),
             ("geo_region", "cn"), ("os_region", "cn"), ("device_id", "3753066532709850"),
-            ("iid", "850377327519292"), ("version_name", "3.4.0"),
-            ("version_code", "30040000"), ("channel", "official"),
+            ("iid", "850377327519292"), ("version_name", "3.7.0"),
+            ("version_code", "30070000"), ("channel", "official"),
             ("device_platform", "windows"), ("device_type", "Windows"),
             ("os_version", "Windows 10"),
         ].map { URLQueryItem(name: $0.0, value: $0.1) }
         guard let url = components.url else { throw PlatformAdapterError.badResponse(.qishui) }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "POST"
-        request.setValue("LunaPC/3.4.0(388267242)", forHTTPHeaderField: "User-Agent")
+        request.setValue("LunaPC/3.7.0(408871041)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "track_id": song.platformID, "media_type": "track",

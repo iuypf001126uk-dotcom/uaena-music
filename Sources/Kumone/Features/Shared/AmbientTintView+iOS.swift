@@ -126,6 +126,36 @@ enum CustomBackgroundStore {
     static func load(for key: String = "global") -> UIImage? {
         UIImage(contentsOfFile: fileURL(for: key).path)
     }
+    /// 一键用到全局：当前页背景图+四项参数设为全局默认，并清除
+    /// 所有逐页定制差异，全 App 页面实时跟随全局。
+    static func applyToGlobal(from key: String, params: [String: Double]) {
+        let fm = FileManager.default
+        if key != "global" {
+            try? fm.removeItem(at: fileURL(for: "global"))
+            if fm.fileExists(atPath: fileURL(for: key).path) {
+                try? fm.copyItem(at: fileURL(for: key), to: fileURL(for: "global"))
+            }
+        }
+        let settings = SettingsManager.shared
+        settings.customBackgroundEnabled = fm.fileExists(atPath: fileURL(for: "global").path)
+        settings.customBackgroundOpacity = params["opacity"] ?? settings.customBackgroundOpacity
+        settings.customBackgroundBlur = params["blur"] ?? settings.customBackgroundBlur
+        settings.customBackgroundDim = params["dim"] ?? settings.customBackgroundDim
+        if let glass = params["glass"] { settings.glassTransparency = glass }
+        // 清除逐页差异：参数与逐页图片文件。
+        for defaultsKey in UserDefaults.standard.dictionaryRepresentation().keys
+        where defaultsKey.hasPrefix("uaena.bgParams.") {
+            UserDefaults.standard.removeObject(forKey: defaultsKey)
+        }
+        if let files = try? fm.contentsOfDirectory(atPath: fileURL(for: "global").deletingLastPathComponent().path) {
+            for file in files where file.hasPrefix("custom-background-")
+                && file != "custom-background-global.jpg" {
+                try? fm.removeItem(at: fileURL(for: "global").deletingLastPathComponent()
+                    .appendingPathComponent(file))
+            }
+        }
+        NotificationCenter.default.post(name: .customBackgroundChanged, object: "global")
+    }
 }
 
 extension Notification.Name {
@@ -209,6 +239,8 @@ final class GlassBackdropView: UIView {
 
     /// 自定义背景图层：不透明度/模糊/暗化实时跟随设置；无图或关闭
     /// 时整层隐藏，恢复默认低饱和渐变。遮罩保底保证文字对比度。
+    func refreshBackground() { applyBackgroundImage(reload: true) }
+
     private func applyBackgroundImage(reload: Bool = false) {
         let settings = SettingsManager.shared
         if reload {
@@ -303,6 +335,20 @@ extension UIViewController {
                 backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             ])
         }
+        // 内容滚动视图不许自带实心底盖住背板（设置页灰底即此类）。
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            func clear(_ view: UIView) {
+                if view is GlassBackdropView { return }
+                if let scroll = view as? UIScrollView { scroll.backgroundColor = .clear }
+                if let table = view as? UITableView, !(table.backgroundView is GlassBackdropView) {
+                    table.backgroundView = nil
+                }
+                view.subviews.forEach(clear)
+            }
+            clear(self.view)
+            self.refreshGlassBackdrop()
+        }
         if inNavigationBar {
             installBackgroundCustomizeBarButton(key: key)
         } else {
@@ -329,11 +375,21 @@ extension UIViewController {
         }
     }
 
+    /// 直接刷新本页背板（定制面板改动实时作用于页面，不只靠通知）。
+    func refreshGlassBackdrop() {
+        if let table = (self as? UITableViewController)?.tableView,
+           let backdrop = table.backgroundView as? GlassBackdropView {
+            backdrop.refreshBackground()
+        }
+        view.subviews.compactMap { $0 as? GlassBackdropView }.forEach { $0.refreshBackground() }
+    }
+
     private func presentBackgroundCustomize(key: String) {
         let panel = BackgroundCustomizeViewController(key: key)
+        panel.onChange = { [weak self] in self?.refreshGlassBackdrop() }
         panel.modalPresentationStyle = .pageSheet
         if let sheet = panel.sheetPresentationController {
-            sheet.detents = [.medium()]
+            sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
         }
         present(panel, animated: true)
@@ -378,6 +434,9 @@ extension UIViewController {
 final class BackgroundCustomizeViewController: UIViewController, PHPickerViewControllerDelegate {
     private let key: String
     private var params: [String: Double]
+    /// 改动后直接刷新被定制页面的背板（预览即页面）。
+    var onChange: (() -> Void)?
+    private let statusLabel = UILabel()
 
     init(key: String) {
         self.key = key
@@ -397,22 +456,35 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "自定义背景")
+        // 面板本身只做半透明玻璃，不铺背景图：改的是身后当前页面，
+        // 选图/滑杆变化透过面板实时看页面效果（此前图片只铺面板，
+        // 页面仍灰底，用户反馈改错地方）。
         view.backgroundColor = .clear
-        let backdrop = GlassBackdropView()
-        backdrop.backgroundKey = key
-        backdrop.translatesAutoresizingMaskIntoConstraints = false
-        view.insertSubview(backdrop, at: 0)
-        NSLayoutConstraint.activate([
-            backdrop.topAnchor.constraint(equalTo: view.topAnchor),
-            backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+        let glass = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(glass, at: 0)
+        let tint = UIView()
+        tint.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.black.withAlphaComponent(0.18)
+                : UIColor.white.withAlphaComponent(0.22)
+        }
+        tint.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(tint, at: 1)
+        for sub in [glass, tint] {
+            NSLayoutConstraint.activate([
+                sub.topAnchor.constraint(equalTo: view.topAnchor),
+                sub.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                sub.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                sub.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ])
+        }
 
         func label(_ text: String) -> UILabel {
             let label = UILabel()
             label.text = text
             label.font = .preferredFont(forTextStyle: .body)
+            label.numberOfLines = 0
             return label
         }
         func slider(_ name: String, value: Double,
@@ -441,7 +513,7 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
             return button
         }
         let stack = UIStackView(arrangedSubviews: [
-            label(String(localized: "只对当前页面生效，图片只存本机；未定制时跟随全局背景")),
+            label(String(localized: "改的是当前页面背景（面板半透明，页面变化实时可见）；图片只存本机")),
             button(String(localized: "从相册选择背景图")) { [weak self] in self?.pick() },
             slider(String(localized: "背景透明度"), value: params["opacity"] ?? 0.85) { [weak self] in
                 self?.update("opacity", $0)
@@ -456,13 +528,25 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
                    value: params["glass"] ?? SettingsManager.shared.glassTransparency) { [weak self] in
                 self?.update("glass", $0)
             },
+            button(String(localized: "一键用到全局")) { [weak self] in
+                guard let self else { return }
+                CustomBackgroundStore.applyToGlobal(from: self.key, params: self.params)
+                self.onChange?()
+                self.statusLabel.text = String(localized: "已用到全局：全 App 页面统一此背景，逐页差异已清除")
+            },
+            label(String(localized: "一键用到全局会把本页图片与四项参数设为全局默认，并清除其他页面的单独定制")),
+            statusLabel,
             button(String(localized: "恢复默认（跟随全局）"), destructive: true) { [weak self] in
                 guard let self else { return }
                 CustomBackgroundStore.remove(for: self.key)
                 CustomBackgroundStore.setParams(nil, for: self.key)
+                self.onChange?()
                 self.dismiss(animated: true)
             },
         ])
+        statusLabel.font = .preferredFont(forTextStyle: .footnote)
+        statusLabel.textColor = .secondaryLabel
+        statusLabel.numberOfLines = 0
         stack.axis = .vertical
         stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -477,6 +561,7 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
     private func update(_ name: String, _ value: Double) {
         params[name] = value
         CustomBackgroundStore.setParams(params, for: key)
+        onChange?()
     }
 
     private func pick() {
@@ -493,6 +578,7 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
         guard let provider = results.first?.itemProvider,
               provider.canLoadObject(ofClass: UIImage.self) else { return }
         let key = key
+        let onChange = onChange
         provider.loadObject(ofClass: UIImage.self) { object, _ in
             guard let image = object as? UIImage else { return }
             DispatchQueue.main.async {
@@ -502,6 +588,7 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
                         ?? ["opacity": 0.85, "blur": 0.35, "dim": 0.18,
                             "glass": SettingsManager.shared.glassTransparency],
                     for: key)
+                onChange?()
             }
         }
     }
