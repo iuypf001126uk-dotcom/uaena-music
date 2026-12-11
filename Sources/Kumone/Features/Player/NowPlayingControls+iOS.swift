@@ -269,6 +269,47 @@ final class NowPlayingCompactTransportRow: UIStackView {
     }
 }
 
+
+// MARK: - 音质徽标行（Apple Music 式，进度条下居中）
+
+/// 徽标用 centerX 约束真正居中（旧版 stack 两侧空 UIView 无等宽约束，
+/// 徽标被挤到左下，2026-12-12 真机反馈）。点按循环切换档位。
+final class NowPlayingQualityBadgeRow: UIView {
+    private let badge = UIButton(type: .system)
+    private var bag = CancellableBag()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        badge.titleLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
+        badge.setTitleColor(UIColor.white.withAlphaComponent(0.85), for: .normal)
+        badge.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        badge.layer.cornerRadius = 8
+        badge.layer.cornerCurve = .continuous
+        badge.contentEdgeInsets = UIEdgeInsets(top: 2, left: 8, bottom: 2, right: 8)
+        badge.accessibilityLabel = String(localized: "播放音质，点按切换")
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(badge)
+        NSLayoutConstraint.activate([
+            badge.centerXAnchor.constraint(equalTo: centerXAnchor),
+            badge.topAnchor.constraint(equalTo: topAnchor),
+            badge.bottomAnchor.constraint(equalTo: bottomAnchor),
+            heightAnchor.constraint(equalToConstant: 20),
+        ])
+        update()
+        badge.addAction(UIAction { [weak self] _ in
+            let settings = SettingsManager.shared
+            let all = AudioQuality.allCases
+            let next = all[((all.firstIndex(of: settings.audioQuality) ?? 0) + 1) % all.count]
+            settings.audioQuality = next
+            self?.update()
+            ToastCenter.shared.show(String(localized: "音质已切换为\(next.displayName)，实际以音源返回为准"))
+        }, for: .touchUpInside)
+        SettingsManager.shared.$audioQuality.sinkOnMain { [weak self] _ in self?.update() }.store(in: &bag)
+    }
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+    private func update() { badge.setTitle(SettingsManager.shared.audioQuality.badge, for: .normal) }
+}
+
 // MARK: - Secondary row (`CompactSecondaryControls`)
 
 /// Lyrics · AirPlay · sound effects · volume · queue, 44pt circles.

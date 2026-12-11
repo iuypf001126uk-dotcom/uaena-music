@@ -719,6 +719,8 @@ final class PlatformAccountStore: ObservableObject {
         enabled.insert(platform)
         UserDefaults.standard.set(order.map(\.rawValue), forKey: Self.orderKey)
         UserDefaults.standard.set(enabled.map(\.rawValue).sorted(), forKey: Self.enabledKey)
+        objectWillChange.send()
+        refreshCurrentProfile()
     }
 
     func move(fromOffsets: IndexSet, toOffset: Int) {
@@ -755,4 +757,56 @@ final class PlatformAccountStore: ObservableObject {
 
     /// Login/logout happened outside the store: republish so cards update.
     func refreshLoginState() { objectWillChange.send() }
+
+    /// 当前第一位启用账号（切换目标）。
+    var currentPlatform: MusicPlatform { enabledInOrder.first ?? order.first ?? .netease }
+
+    /// 「我的」页头部真实资料：跟随当前账号平台，不再写死网易云
+    /// （2026-12-12 用户反馈切换 QQ 后头像昵称没变）。
+    var headerProfile: PlatformHeaderProfile {
+        let platform = currentPlatform
+        if platform == .netease {
+            if let profile = AccountStore.shared.profile {
+                return PlatformHeaderProfile(platform: platform, nickname: profile.nickname,
+                                             avatarURL: profile.avatarUrl.flatMap(URL.init(string:)),
+                                             signature: profile.signature,
+                                             isVIP: profile.vipType > 0, isLoggedIn: true)
+            }
+            return PlatformHeaderProfile(platform: platform, nickname: nil, avatarURL: nil,
+                                         signature: nil, isVIP: false, isLoggedIn: false)
+        }
+        if let credential = PlatformCredentialStore.load(platform) {
+            var avatar = credential.avatarURL.flatMap(URL.init(string:))
+            if avatar == nil, platform == .qq, let uin = credential.userID, !uin.isEmpty {
+                avatar = URL(string: "https://q1.qlogo.cn/g?b=qq&nk=\(uin)&s=140")
+            }
+            return PlatformHeaderProfile(platform: platform, nickname: credential.nickname,
+                                         avatarURL: avatar, signature: credential.signature,
+                                         isVIP: credential.isVIP ?? false, isLoggedIn: true)
+        }
+        return PlatformHeaderProfile(platform: platform, nickname: nil, avatarURL: nil,
+                                     signature: nil, isVIP: false, isLoggedIn: false)
+    }
+
+    /// 资料未缓存/过期时拉取当前账号真实资料并缓存，完成后刷新头部。
+    func refreshCurrentProfile() {
+        let platform = currentPlatform
+        guard platform != .netease,
+              let credential = PlatformCredentialStore.load(platform) else { return }
+        Task { @MainActor in
+            let refreshed = await PlatformLoginService.refreshedCredential(credential, platform: platform)
+            PlatformCredentialStore.save(refreshed, for: platform)
+            objectWillChange.send()
+        }
+    }
+}
+
+/// 「我的」页头部展示的当前账号真实资料。
+struct PlatformHeaderProfile {
+    let platform: MusicPlatform
+    let nickname: String?
+    let avatarURL: URL?
+    let signature: String?
+    let isVIP: Bool
+    let isLoggedIn: Bool
 }

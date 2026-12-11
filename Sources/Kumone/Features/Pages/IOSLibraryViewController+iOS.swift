@@ -61,12 +61,14 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         configureDataSource()
         applySnapshot(animated: false)
 
-        coalescedChanges(of: account, sync) { [weak self] in self?.applySnapshot(animated: true) }
+        coalescedChanges(of: account, sync, PlatformAccountStore.shared) { [weak self] in self?.applySnapshot(animated: true) }
             .store(in: &bag)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        PlatformAccountStore.shared.refreshCurrentProfile()
+        applySnapshot(animated: false)
         if let selected = collectionView.indexPathsForSelectedItems?.first {
             if let coordinator = transitionCoordinator {
                 coordinator.animate { _ in
@@ -93,13 +95,15 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         snapshot.appendSections([.account])
         if showsSyncedLogins { snapshot.appendItems([.syncedLogins], toSection: .account) }
-        snapshot.appendItems([account.profile == nil ? .login : .profile], toSection: .account) // 账号管理行已删（2026-12-12 用户「就不要了」），切换走点头像弹窗
+        // 头部跟随当前第一位启用账号的真实资料（切换后立即换头像昵称）；
+        // 当前平台未登录显示未登录态，点头像可切换/登录。
+        snapshot.appendItems([.profile], toSection: .account)
 
         snapshot.appendSections([.downloads])
         snapshot.appendItems([.downloaded, .podcasts], toSection: .downloads)
 
         var lookup: [Int: PlaylistSummary] = [:]
-        if account.hasAuthCookie {
+        if account.hasAuthCookie && PlatformAccountStore.shared.currentPlatform == .netease {
             snapshot.appendSections([.music])
             var music: [Item] = []
             if let liked = account.likedSongsPlaylist { music.append(.liked(liked.id)) }
@@ -155,7 +159,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             cell.accessories = [.disclosureIndicator()]
         }
         let profileRow = UICollectionView.CellRegistration<ProfileRowCell, Item> { [weak self] cell, _, _ in
-            cell.show(self?.account.profile)
+            cell.show(PlatformAccountStore.shared.headerProfile)
             cell.onAction = { [weak self] action in
                 guard let self else { return }
                 switch action {
@@ -447,16 +451,19 @@ private final class ProfileRowCell: UICollectionViewListCell {
 
     @objc private func avatarTapped() { onAction?(.avatar) }
 
-    func show(_ profile: UserProfile?) {
-        platformLabel.text = MusicPlatform.netease.displayName
-        nameLabel.text = profile?.nickname
+    func show(_ profile: PlatformHeaderProfile) {
+        platformLabel.text = profile.platform.displayName
+        nameLabel.text = profile.isLoggedIn
+            ? (profile.nickname ?? String(localized: "\(profile.platform.displayName)用户"))
+            : String(localized: "未登录")
         nameLabel.font = .systemFont(ofSize: 20, weight: .bold)
-        vipBadge.isHidden = (profile?.vipType ?? 0) <= 0
-        let signature = profile?.signature ?? ""
+        vipBadge.isHidden = !profile.isVIP
+        let signature = profile.isLoggedIn ? (profile.signature ?? "") : String(localized: "点按头像切换或登录账号")
         signatureLabel.text = signature
         signatureLabel.isHidden = signature.isEmpty
-        avatar.setURL(profile?.avatarUrl?.resizedImageURL(128))
-        accessibilityLabel = [profile?.nickname, vipBadge.isHidden ? nil : "VIP", signature.isEmpty ? nil : signature]
+        avatar.setURL(profile.avatarURL)
+        accessibilityLabel = [profile.platform.displayName, nameLabel.text,
+                              vipBadge.isHidden ? nil : "VIP", signature.isEmpty ? nil : signature]
             .compactMap { $0 }.joined(separator: "，")
     }
 }

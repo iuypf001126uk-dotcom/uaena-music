@@ -133,9 +133,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
     private let volumeRow = NowPlayingVolumeSliderRow()
     /// 进度条下居中音质徽标（Apple Music 式，2026-12-12）：显示当前
     /// 期望档位，实际以音源返回为准；点按循环切换档位。
-    private let qualityBadge = UIButton(type: .system)
-    private let secondaryCapsule = GlassSurfaceView(
-        shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
+    private let qualityBadge = NowPlayingQualityBadgeRow()
     private let queue = NowPlayingCompactQueueView()
     private let lyrics = NowPlayingLyricsView(kind: .immersive)
     private lazy var pager = NowPlayingLyricsPagerView(lyrics: lyrics, horizontalInset: 32)
@@ -155,35 +153,12 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         let column = UIView()
         addPinnedSubview(column, insets: UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20))
 
-        // 底部七钮收进一条高透明玻璃胶囊（跟随全局透明度滑杆）。
-        secondaryCapsule.contentView.addPinnedSubview(secondary, insets: UIEdgeInsets(top: 5, left: 14, bottom: 5, right: 14))
-        secondaryCapsule.shadow = .init(color: UIColor.black.withAlphaComponent(0.18), radius: 18, offset: CGSize(width: 0, height: 6))
-        secondaryCapsule.heightAnchor.constraint(equalToConstant: 68).isActive = true
-        // 底部按 Apple Music 排版：进度条→音质徽标→控制钮→音量横条
-        // →底行图标（歌词/K歌/音效/音源/列表），音量横条常显在下面。
-        qualityBadge.titleLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
-        qualityBadge.setTitleColor(UIColor.white.withAlphaComponent(0.85), for: .normal)
-        qualityBadge.backgroundColor = UIColor.white.withAlphaComponent(0.14)
-        qualityBadge.layer.cornerRadius = 8
-        qualityBadge.layer.cornerCurve = .continuous
-        qualityBadge.contentEdgeInsets = UIEdgeInsets(top: 2, left: 8, bottom: 2, right: 8)
-        qualityBadge.accessibilityLabel = String(localized: "播放音质，点按切换")
-        let badgeRow = UIStackView(arrangedSubviews: [UIView(), qualityBadge, UIView()])
-        badgeRow.axis = .horizontal
-        badgeRow.alignment = .center
-        updateQualityBadge()
-        qualityBadge.addAction(UIAction { [weak self] _ in
-            let settings = SettingsManager.shared
-            let all = AudioQuality.allCases
-            let next = all[((all.firstIndex(of: settings.audioQuality) ?? 0) + 1) % all.count]
-            settings.audioQuality = next
-            self?.updateQualityBadge()
-            ToastCenter.shared.show(String(localized: "音质已切换为\(next.displayName)，实际以音源返回为准"))
-        }, for: .touchUpInside)
-        SettingsManager.shared.$audioQuality.sinkOnMain { [weak self] _ in self?.updateQualityBadge() }.store(in: &bag)
-        let controls = UIStackView(arrangedSubviews: [scrubber, badgeRow, transport, volumeRow, secondaryCapsule])
+        // 底部按 Apple Music 排版：进度条→居中音质徽标→控制钮→
+        // 音量横条常显→底行图标（歌词/隔空/音效/音源/K歌/音量/列表），
+        // 不再套七钮大胶囊（2026-12-12 真机反馈旧样子没变）。
+        let controls = UIStackView(arrangedSubviews: [scrubber, qualityBadge, transport, volumeRow, secondary])
         controls.axis = .vertical
-        controls.spacing = 10
+        controls.spacing = 8
         controls.setCustomSpacing(2, after: scrubber)
         controls.setCustomSpacing(4, after: transport)
         controls.accessibilityIdentifier = "immersiveControls"
@@ -293,10 +268,6 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
 
     override var volumeButton: UIView? { secondary.volume }
 
-    private func updateQualityBadge() {
-        qualityBadge.setTitle(SettingsManager.shared.audioQuality.badge, for: .normal)
-    }
-
     private func show(_ track: Track?) {
         header.meta.show(track)
         expandedMeta.show(track)
@@ -373,7 +344,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         let width = bounds.width, height = bounds.height
         var dimension = isVinyl
             ? max(min(width - 64, height * 0.42, 320), 80)
-            : max(min(width - 72, height * 0.36, 320), 60) // 封面收敛不压歌名歌词（2026-12-12）
+            : max(min(width - 96, height * 0.30, 300), 60) // 封面封顶不压歌名歌词（2026-12-12 真机仍挡歌名）
         // Never more than the space between the header and the controls
         // can hold together with the three lyric lines below: on a phone the
         // turntable (1.26 × as tall as wide) plus the lines used not to fit,
@@ -459,6 +430,9 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
     private lazy var pager = NowPlayingLyricsPagerView(lyrics: lyrics, horizontalInset: 16)
     private let cover = UIView()
     private let scrubber = NowPlayingScrubberView()
+    private let qualityBadge = NowPlayingQualityBadgeRow()
+    private let volumeRow = NowPlayingVolumeSliderRow()
+    private let secondary = NowPlayingSecondaryControlsRow()
     private let controls = NowPlayingClassicControlsRow(showsSoundEffects: false)
     private var artworkSize: NSLayoutConstraint!
 
@@ -473,10 +447,12 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
             view.translatesAutoresizingMaskIntoConstraints = false
             column.addSubview(view)
         }
-        scrubber.translatesAutoresizingMaskIntoConstraints = false
-        controls.translatesAutoresizingMaskIntoConstraints = false
-        bottom.addSubview(scrubber)
-        bottom.addSubview(controls)
+        let bottomStack = UIStackView(arrangedSubviews: [scrubber, qualityBadge, controls, volumeRow, secondary])
+        bottomStack.axis = .vertical
+        bottomStack.spacing = 8
+        bottomStack.setCustomSpacing(2, after: scrubber)
+        bottomStack.translatesAutoresizingMaskIntoConstraints = false
+        bottom.addSubview(bottomStack)
         NSLayoutConstraint.activate([
             middle.topAnchor.constraint(equalTo: column.topAnchor, constant: 44 + 20),
             middle.leadingAnchor.constraint(equalTo: column.leadingAnchor),
@@ -485,13 +461,10 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
             bottom.leadingAnchor.constraint(equalTo: column.leadingAnchor),
             bottom.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             bottom.bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: -24),
-            scrubber.topAnchor.constraint(equalTo: bottom.topAnchor),
-            scrubber.leadingAnchor.constraint(equalTo: bottom.leadingAnchor, constant: 24),
-            scrubber.trailingAnchor.constraint(equalTo: bottom.trailingAnchor, constant: -24),
-            controls.topAnchor.constraint(equalTo: scrubber.bottomAnchor, constant: 12),
-            controls.leadingAnchor.constraint(equalTo: bottom.leadingAnchor),
-            controls.trailingAnchor.constraint(equalTo: bottom.trailingAnchor),
-            controls.bottomAnchor.constraint(equalTo: bottom.bottomAnchor),
+            bottomStack.topAnchor.constraint(equalTo: bottom.topAnchor),
+            bottomStack.leadingAnchor.constraint(equalTo: bottom.leadingAnchor),
+            bottomStack.trailingAnchor.constraint(equalTo: bottom.trailingAnchor),
+            bottomStack.bottomAnchor.constraint(equalTo: bottom.bottomAnchor),
         ])
 
         middle.addPinnedSubview(cover)
@@ -515,6 +488,15 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
             miniLyrics.bottomAnchor.constraint(equalTo: cover.bottomAnchor),
         ])
         miniLyrics.addAction(UIAction { [weak self] _ in self?.host?.setPage(lyrics: true, queue: false) }, for: .touchUpInside)
+        secondary.lyrics.addAction(UIAction { [weak self] _ in
+            guard let host = self?.host else { return }
+            host.setPage(lyrics: !host.showsLyrics, queue: false)
+        }, for: .touchUpInside)
+        secondary.queue.addAction(UIAction { [weak self] _ in
+            guard let host = self?.host else { return }
+            host.setPage(lyrics: host.showsLyrics, queue: !host.showsQueue)
+        }, for: .touchUpInside)
+        secondary.soundEffects.onOpenEqualizer = { [weak self] in self?.host?.openSoundEffects() }
         player.$currentTrack
             .sinkOnMain { [weak self] track in
                 guard let self else { return }
@@ -530,7 +512,7 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
 
     override func layoutSubviews() {
         // `min(w − 64, h × 0.38, 300)` of the page.
-        let dimension = max(min(bounds.width - 40, bounds.height * 0.44, 384), 80)
+        let dimension = max(min(bounds.width - 96, bounds.height * 0.30, 300), 80) // 封面不挡歌名
         if artworkSize.constant != dimension { artworkSize.constant = dimension }
         super.layoutSubviews()
     }
@@ -573,6 +555,9 @@ final class NowPlayingMinimalLayout: NowPlayingLayoutView {
         titleFont: UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 17, weight: .bold)),
         linksFont: .preferredFont(forTextStyle: .footnote), alignment: .leading, spacing: 4)
     private let scrubber = NowPlayingScrubberView()
+    private let qualityBadge = NowPlayingQualityBadgeRow()
+    private let volumeRow = NowPlayingVolumeSliderRow()
+    private let secondary = NowPlayingSecondaryControlsRow()
     private let transport = NowPlayingCompactTransportRow(minimal: true)
     private let routeProxy = NowPlayingRoutePickerButton(diameter: 1, glyphSize: 1, tint: .clear, background: nil)
     private var artworkSize: NSLayoutConstraint!
@@ -587,10 +572,11 @@ final class NowPlayingMinimalLayout: NowPlayingLayoutView {
         top.translatesAutoresizingMaskIntoConstraints = false
         topMeta.translatesAutoresizingMaskIntoConstraints = false
         top.addSubview(topMeta)
-        let controls = UIStackView(arrangedSubviews: [infoRow, scrubber, transport])
+        let controls = UIStackView(arrangedSubviews: [infoRow, scrubber, qualityBadge, transport, volumeRow, secondary])
         controls.axis = .vertical
-        controls.spacing = 22
-        controls.setCustomSpacing(22 + 16, after: infoRow)
+        controls.spacing = 8
+        controls.setCustomSpacing(16, after: infoRow)
+        controls.setCustomSpacing(2, after: scrubber)
         controls.accessibilityIdentifier = "immersiveControls"
         for view in [top, middle, controls] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -659,6 +645,8 @@ final class NowPlayingMinimalLayout: NowPlayingLayoutView {
         routeProxy.isAccessibilityElement = false
         infoRow.addSubview(routeProxy)
 
+        secondary.lyrics.addAction(UIAction { [weak self] _ in self?.toggleLyrics() }, for: .touchUpInside)
+        secondary.soundEffects.onOpenEqualizer = { [weak self] in self?.host?.openSoundEffects() }
         transport.onQueue = { [weak self] in
             guard let self else { return }
             self.host?.presentQueueSheet(from: self.transport)
@@ -678,7 +666,7 @@ final class NowPlayingMinimalLayout: NowPlayingLayoutView {
 
     override func layoutSubviews() {
         // `min(contentWidth, h × 0.52, 378)`.
-        let dimension = max(min(bounds.width - 40, bounds.height * 0.52, 396), 80)
+        let dimension = max(min(bounds.width - 96, bounds.height * 0.30, 300), 80) // 封面不挡歌名
         if artworkSize.constant != dimension { artworkSize.constant = dimension }
         super.layoutSubviews()
     }
@@ -730,6 +718,8 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
                                                linksFont: .systemFont(ofSize: 15.5, weight: .medium), alignment: .leading, spacing: 4,
                                                linksColor: UIColor.white.withAlphaComponent(0.72))
     private let scrubber = NowPlayingScrubberView()
+    private let qualityBadge = NowPlayingQualityBadgeRow()
+    private let volumeRow = NowPlayingVolumeSliderRow()
     private let controls = NowPlayingClassicControlsRow(showsSoundEffects: true)
     private let lyrics = NowPlayingLyricsView(kind: .classic)
     private let noLyrics = UILabel()
@@ -777,7 +767,7 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
         ])
 
         // Left column, centred vertically.
-        let transport = UIStackView(arrangedSubviews: [scrubber, controls])
+        let transport = UIStackView(arrangedSubviews: [scrubber, qualityBadge, controls, volumeRow])
         transport.axis = .vertical
         transport.spacing = 14
         transport.alignment = .center
@@ -799,6 +789,8 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
             meta.widthAnchor.constraint(lessThanOrEqualTo: left.widthAnchor),
             scrubber.widthAnchor.constraint(equalTo: transport.widthAnchor).nowPlayingPriority(.defaultHigh),
             scrubber.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
+            qualityBadge.widthAnchor.constraint(equalTo: transport.widthAnchor),
+            volumeRow.widthAnchor.constraint(equalTo: transport.widthAnchor),
             transport.widthAnchor.constraint(equalTo: left.widthAnchor),
             controls.widthAnchor.constraint(equalTo: transport.widthAnchor),
         ])

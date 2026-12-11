@@ -15,6 +15,11 @@ struct PlatformCredential: Codable, Sendable {
     var cookies: [String: String]
     var token: String?
     var userID: String?
+    /// 真实账号资料缓存（2026-12-12 切换账号后头部须换真实头像）：
+    /// 登录/拉取资料时写入，旧凭证缺字段按 nil 解码兼容。
+    var avatarURL: String?
+    var signature: String?
+    var isVIP: Bool?
 }
 
 enum PlatformCredentialStore {
@@ -171,7 +176,9 @@ enum PlatformLoginService {
                 ? fields[5] : String(localized: "QQ用户 \(uin)"))
             return .success(PlatformCredential(nickname: nickname, cookies: cookies,
                                                token: cookies["musickey"] ?? cookies["qm_keyst"],
-                                               userID: uin.isEmpty ? nil : uin))
+                                               userID: uin.isEmpty ? nil : uin,
+                                               avatarURL: uin.isEmpty ? nil
+                                                   : "https://q1.qlogo.cn/g?b=qq&nk=\(uin)&s=140"))
         case "68":
             throw PlatformLoginError.message(String(localized: "QQ 二维码已失效或被拒绝（68），请刷新二维码或转平台官方登录"))
         default:
@@ -587,10 +594,11 @@ enum PlatformLoginService {
     }
 
     private static func bodianRequest(_ path: String, query: [String: String] = [:],
-                                      jsonBody: String? = nil) async throws -> [String: Any] {
+                                      jsonBody: String? = nil,
+                                      uid: String = "-1", token: String = "") async throws -> [String: Any] {
         var pairs: [(String, String)] = query.sorted { $0.key < $1.key }
-        pairs.append(("uid", "-1"))
-        pairs.append(("token", ""))
+        pairs.append(("uid", uid))
+        pairs.append(("token", token))
         pairs.append(("timestamp", String(Int(Date().timeIntervalSince1970 * 1000))))
         pairs.append(("sign", ""))
         func encode(_ pairs: [(String, String)]) -> String {
@@ -765,6 +773,96 @@ enum PlatformLoginService {
             nickname: data["nickname"] as? String ?? String(localized: "波点用户"),
             cookies: [:], token: data["token"] as? String,
             userID: (data["uid"] as? NSNumber)?.stringValue ?? data["uid"] as? String)
+    }
+
+
+    // MARK: 真实账号资料拉取（切换账号后头部显示用）
+
+    /// 从各平台返回 JSON 里递归提取昵称/头像/签名/VIP，键名各平台不一。
+    static func profileFields(from value: Any) -> (nickname: String?, avatar: String?, signature: String?, vip: Bool?) {
+        var nickname: String?, avatar: String?, signature: String?, vip: Bool?
+        func walk(_ v: Any) {
+            if let dict = v as? [String: Any] {
+                for (key, child) in dict {
+                    let k = key.lowercased()
+                    if nickname == nil, ["nickname", "nick", "name", "screen_name", "username"].contains(k),
+                       let t = child as? String, !t.isEmpty { nickname = t }
+                    if avatar == nil, ["avatarurl", "avatar_url", "avatar", "headpic", "head_pic",
+                                       "headimgurl", "pic", "picture", "icon", "face"].contains(k),
+                       let t = child as? String, t.hasPrefix("http") { avatar = t }
+                    if signature == nil, ["signature", "sign", "desc", "description", "intro"].contains(k),
+                       let t = child as? String, !t.isEmpty { signature = t }
+                    if vip == nil, k.contains("vip") || k.contains("is_vip") {
+                        if let n = child as? NSNumber { vip = n.intValue > 0 }
+                        else if let b = child as? Bool { vip = b }
+                    }
+                    walk(child)
+                }
+            } else if let array = v as? [Any] {
+                for child in array { walk(child) }
+            }
+        }
+        walk(value)
+        return (nickname, avatar, signature, vip)
+    }
+
+    /// 拉取所切账号真实资料并回填凭证缓存；失败保留已有缓存，
+    /// QQ 头像按 uin 官方头像地址兜底（真实头像）。
+    static func refreshedCredential(_ credential: PlatformCredential,
+                                    platform: MusicPlatform) async -> PlatformCredential {
+        var result = credential
+        func apply(_ object: Any) {
+            let f = profileFields(from: object)
+            if let n = f.nickname, !n.isEmpty { result.nickname = n }
+            if let a = f.avatar { result.avatarURL = a }
+            if let sig = f.signature { result.signature = sig }
+            if let v = f.vip { result.isVIP = v }
+        }
+        switch platform {
+        case .netease:
+            break
+        case .qq:
+            if let uin = credential.userID, !uin.isEmpty, result.avatarURL == nil {
+                result.avatarURL = "https://q1.qlogo.cn/g?b=qq&nk=\(uin)&s=140"
+            }
+            if let uin = credential.userID, !uin.isEmpty,
+               let url = URL(string: "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?cid=205360838&userid=\(uin)&reqfrom=1&reqtype=0&format=json") {
+                var request = URLRequest(url: url, timeoutInterval: 10)
+                request.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
+                request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+                let header = credential.cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+                if !header.isEmpty { request.setValue(header, forHTTPHeaderField: "Cookie") }
+                if let (data, _) = try? await dataKeepingCookieHeader(request),
+                   let object = try? JSONSerialization.jsonObject(with: data) {
+                    apply(object)
+                    if result.avatarURL == nil {
+                        result.avatarURL = "https://q1.qlogo.cn/g?b=qq&nk=\(uin)&s=140"
+                    }
+                }
+            }
+        case .qishui:
+            let header = credential.cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+            if !header.isEmpty,
+               let url = URL(string: "https://api.qishui.com/luna/pc/me?aid=386088&app_name=luna_pc&version_code=30070000&version_name=3.7.0&device_platform=windows") {
+                var request = URLRequest(url: url, timeoutInterval: 10)
+                request.setValue(qishuiUA, forHTTPHeaderField: "User-Agent")
+                request.setValue(header, forHTTPHeaderField: "Cookie")
+                if let (data, _) = try? await dataKeepingCookieHeader(request),
+                   let object = try? JSONSerialization.jsonObject(with: data) { apply(object) }
+            }
+        case .kugou:
+            if let token = credential.token, let uid = credential.userID,
+               let object = try? await kugouSigned("v7/get_userinfo",
+                                                   ["token": token, "userid": uid]) {
+                apply(object)
+            }
+        case .bodian:
+            if let token = credential.token, let uid = credential.userID,
+               let object = try? await bodianRequest("ucenter/users/info", uid: uid, token: token) {
+                apply(object)
+            }
+        }
+        return result
     }
 
     /// Cookie paste login (all platforms): "name=value; name2=value2".
