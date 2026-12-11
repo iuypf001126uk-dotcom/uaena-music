@@ -348,13 +348,13 @@ final class SettingsManager: ObservableObject {
     /// from it or added to it. On macOS the engine still needs local files
     /// while it plays; `EngineAudioCache` keeps those as temporary files and
     /// removes them once playback is done with them.
-    @Published var enableAudioCache: Bool {
+    @Published var enableAudioCache: Bool = true {
         didSet { UserDefaults.standard.set(enableAudioCache, forKey: Keys.enableAudioCache) }
     }
 
     /// Size the song cache from the device's free space instead of
     /// `audioCacheSizeMB`; see `AutomaticCacheLimit`.
-    @Published var audioCacheAutomatic: Bool {
+    @Published var audioCacheAutomatic: Bool = true {
         didSet { UserDefaults.standard.set(audioCacheAutomatic, forKey: Keys.audioCacheAutomatic) }
     }
 
@@ -369,7 +369,7 @@ final class SettingsManager: ObservableObject {
                 * audioCacheSizeStepMB
     }
 
-    @Published var audioCacheSizeMB: Int {
+    @Published var audioCacheSizeMB: Int = 0 {
         didSet {
             let normalizedValue = Self.normalizedAudioCacheSizeMB(audioCacheSizeMB)
             guard normalizedValue == audioCacheSizeMB else {
