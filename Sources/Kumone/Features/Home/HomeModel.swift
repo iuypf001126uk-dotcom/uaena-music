@@ -46,6 +46,22 @@ final class HomeViewModel: ObservableObject {
     }
     @Published var platformShelves: [PlatformShelf] = []
     private(set) var loadedPlatform: MusicPlatform?
+    /// 缓存按账号隔离：平台+账号 ID 变化即重取，防串号。
+    private(set) var loadedScope: String?
+    static func scope(for platform: MusicPlatform) -> String {
+        if platform == .netease {
+            return "netease:\(AccountStore.shared.profile?.userId ?? 0)"
+        }
+        return "\(platform.rawValue):\(PlatformCredentialStore.load(platform)?.userID ?? "anon")"
+    }
+    /// 凭证过期判定（musickeyCreateTime + keyExpiresIn）：过期不冒充登录态。
+    static func credentialExpired(_ platform: MusicPlatform) -> Bool {
+        guard let credential = PlatformCredentialStore.load(platform),
+              let created = Double(credential.cookies["musickeyCreateTime"] ?? ""),
+              let expires = Double(credential.cookies["keyExpiresIn"] ?? ""),
+              created > 0, expires > 0 else { return false }
+        return Date().timeIntervalSince1970 > created + expires
+    }
     /// The login state the loaded page was built for: a login or logout
     /// rebuilds the page (feature cards, radar playlists, personal picks).
     private(set) var loadedLoggedIn: Bool?
@@ -54,8 +70,10 @@ final class HomeViewModel: ObservableObject {
     /// Loads the page unless already loaded for this login state + platform.
     /// platform = 账号管理第一位启用账号；排序/开关变化即切换来源。
     func load(loggedIn: Bool, platform: MusicPlatform = .netease) async {
-        if case .loaded = state, loadedLoggedIn == loggedIn, loadedPlatform == platform { return }
-        if case .loading = state, loadedLoggedIn == loggedIn, loadedPlatform == platform { return }
+        let scope = Self.scope(for: platform)
+        if case .loaded = state, loadedLoggedIn == loggedIn, loadedPlatform == platform, loadedScope == scope { return }
+        if case .loading = state, loadedLoggedIn == loggedIn, loadedPlatform == platform, loadedScope == scope { return }
+        loadedScope = scope
         loadGeneration += 1
         let generation = loadGeneration
         loadedLoggedIn = loggedIn
@@ -105,6 +123,7 @@ final class HomeViewModel: ObservableObject {
         state = .idle
         loadedLoggedIn = nil
         loadedPlatform = nil
+        loadedScope = nil
         await load(loggedIn: loggedIn, platform: platform)
     }
 
@@ -140,8 +159,11 @@ final class HomeViewModel: ObservableObject {
         newAlbums = []
         topArtists = []
         dailyFirstCover = nil
-        let loggedIn = PlatformAccountStore.shared.isLoggedIn(platform)
-        sourceNote = loggedIn
+        let expired = Self.credentialExpired(platform)
+        let loggedIn = PlatformAccountStore.shared.isLoggedIn(platform) && !expired
+        sourceNote = expired
+            ? String(localized: "\(platform.displayName)账号已过期，显示公开热门，请重新登录")
+            : loggedIn
             ? String(localized: "推荐来源：\(platform.displayName)（账号管理第一位）")
             : String(localized: "推荐来源：\(platform.displayName)公开热门（未登录，登录后更贴合账号）")
         state = .loaded

@@ -88,31 +88,15 @@ enum PlatformLoginService {
         + "?appid=716027609&daid=383&pt_3rd_aid=100497308&s_url=https%3A%2F%2Fy.qq.com%2F"
 
     static func qqQRSession() async throws -> QQQRSession {
-        let stamp = String(Date().timeIntervalSince1970)
-        let url = URL(string: "https://ssl.ptlogin2.qq.com/ptqrshow?appid=716027609&e=2&l=M&s=3&d=72&v=4&t=\(stamp)&daid=383&pt_3rd_aid=100497308")!
-        // 先打开官方 xlogin 页取 login_sig 与会话 Cookie（轮询缺
-        // login_sig 时 ptlogin 回 403）；失败不阻断出码。
-        var loginSig = ""
-        var extraCookies: [String] = []
-        if let xlogin = URL(string: qqXLoginReferer) {
-            var page = URLRequest(url: xlogin, timeoutInterval: 15)
-            page.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
-            if let (_, pageResponse) = try? await dataKeepingCookieHeader(page),
-               let http = pageResponse as? HTTPURLResponse {
-                for cookie in HTTPCookie.cookies(
-                    withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:],
-                    for: xlogin) {
-                    extraCookies.append("\(cookie.name)=\(cookie.value)")
-                    if cookie.name == "pt_login_sig" { loginSig = cookie.value }
-                }
-            }
-        }
+        // 原生扫码握手（参考同源 Antunes 的协议流程自行实现）：
+        // ptqrshow 出码 -> ptqrlogin 轮询 -> check_sig 跳转链逐跳
+        // 收集 Cookie（禁自动重定向）-> graph 授权换 code ->
+        // musicu QQLogin 换 QQ 音乐凭证。官方网页仅二次验证兜底。
+        let t = String(format: "%.6f", Double.random(in: 0...1))
+        let url = URL(string: "https://ssl.ptlogin2.qq.com/ptqrshow?appid=716027609&e=2&l=M&s=3&d=72&v=4&t=\(t)&daid=383&pt_3rd_aid=100497308")!
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
-        request.setValue(qqXLoginReferer, forHTTPHeaderField: "Referer")
-        if !extraCookies.isEmpty {
-            request.setValue(extraCookies.joined(separator: "; "), forHTTPHeaderField: "Cookie")
-        }
+        request.setValue("https://xui.ptlogin2.qq.com/", forHTTPHeaderField: "Referer")
         let (data, response) = try await dataKeepingCookieHeader(request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty else {
             throw PlatformLoginError.message(String(localized: "二维码获取失败，请重试"))
@@ -127,8 +111,7 @@ enum PlatformLoginService {
         guard !qrsig.isEmpty else {
             throw PlatformLoginError.message(String(localized: "二维码会话获取失败，请重试"))
         }
-        return QQQRSession(imageData: data, qrsig: qrsig, loginSig: loginSig,
-                           extraCookies: extraCookies.joined(separator: "; "))
+        return QQQRSession(imageData: data, qrsig: qrsig)
     }
 
     enum QQQRState {
@@ -147,14 +130,11 @@ enum PlatformLoginService {
     static func qqQRPoll(_ session: QQQRSession) async throws -> QQQRState {
         let token = hash33(session.qrsig)
         let action = "0-0-\(Int(Date().timeIntervalSince1970 * 1000))"
-        let url = URL(string: "https://ssl.ptlogin2.qq.com/ptqrlogin?u1=https%3A%2F%2Fy.qq.com%2F&ptqrtoken=\(token)&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=\(action)&js_ver=20102616&js_type=1&login_sig=\(session.loginSig)&pt_uistyle=40&aid=716027609&daid=383&pt_3rd_aid=100497308&has_onekey=1")!
+        let url = URL(string: "https://ssl.ptlogin2.qq.com/ptqrlogin?u1=https%3A%2F%2Fgraph.qq.com%2Foauth2.0%2Flogin_jump&ptqrtoken=\(token)&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=\(action)&js_ver=22080914&js_type=1&login_sig=&pt_uistyle=40&aid=716027609&daid=383&pt_3rd_aid=100497308&o1vId=49283d5cbb01a744d46314da4608d929")!
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
-        request.setValue(qqXLoginReferer, forHTTPHeaderField: "Referer")
-        request.setValue(session.extraCookies.isEmpty
-            ? "qrsig=\(session.qrsig)"
-            : "qrsig=\(session.qrsig); \(session.extraCookies)",
-            forHTTPHeaderField: "Cookie")
+        request.setValue("https://xui.ptlogin2.qq.com/", forHTTPHeaderField: "Referer")
+        request.setValue("qrsig=\(session.qrsig)", forHTTPHeaderField: "Cookie")
         let (data, response) = try await dataKeepingCookieHeader(request)
         let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? -1
         // ptlogin 返回 GBK 编码，UTF-8 解码整串失败是「状态查询
@@ -181,32 +161,17 @@ enum PlatformLoginService {
         case "67": return .scanned
         case "65": return .expired
         case "0":
-            // fields[2] is the check_sig redirect URL; follow it to collect
-            // the y.qq.com cookies (uin/skey/p_skey…).
             guard fields.count > 2, let redirect = URL(string: fields[2]) else {
                 throw PlatformLoginError.message(String(localized: "登录成功但凭据获取失败"))
             }
-            var follow = URLRequest(url: redirect, timeoutInterval: 15)
-            follow.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
-            let (_, response) = try await dataKeepingCookieHeader(follow)
-            var cookies: [String: String] = [:]
-            if let http = response as? HTTPURLResponse, let finalURL = http.url {
-                for cookie in HTTPCookie.cookies(
-                    withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:],
-                    for: finalURL) {
-                    cookies[cookie.name] = cookie.value
-                }
-            }
-            for cookie in HTTPCookieStorage.shared.cookies ?? []
-            where cookie.domain.contains("qq.com") {
-                cookies[cookie.name] = cookie.value
-            }
-            let uin = (cookies["uin"] ?? cookies["o_cookie"] ?? "")
+            let cookies = try await qqCompleteHandshake(redirect: redirect, qrsig: session.qrsig)
+            let uin = (cookies["uin"] ?? cookies["musicid"] ?? "")
                 .replacingOccurrences(of: "o", with: "")
-            let nickname = fields.count > 5 && !fields[5].isEmpty
-                ? fields[5] : String(localized: "QQ用户 \(uin)")
+            let nickname = cookies["nick"] ?? (fields.count > 5 && !fields[5].isEmpty
+                ? fields[5] : String(localized: "QQ用户 \(uin)"))
             return .success(PlatformCredential(nickname: nickname, cookies: cookies,
-                                               token: nil, userID: uin.isEmpty ? nil : uin))
+                                               token: cookies["musickey"] ?? cookies["qm_keyst"],
+                                               userID: uin.isEmpty ? nil : uin))
         case "68":
             throw PlatformLoginError.message(String(localized: "QQ 二维码已失效或被拒绝（68），请刷新二维码或转平台官方登录"))
         default:
@@ -214,6 +179,156 @@ enum PlatformLoginService {
                 ? String(localized: "QQ 登录状态 \(code)：\(fields[4])")
                 : String(localized: "QQ 登录失败（状态码 \(code)），可转平台官方登录"))
         }
+    }
+
+
+    // MARK: QQ 原生扫码握手（check_sig -> graph 授权 -> musicu 换凭证）
+
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    private static func hash5381(_ text: String) -> Int {
+        var hash = 5381
+        for scalar in text.unicodeScalars {
+            hash = (hash << 5) &+ hash &+ Int(scalar.value)
+        }
+        return hash & 0x7fff_ffff
+    }
+
+    private static func qqCompleteHandshake(redirect: URL, qrsig: String) async throws -> [String: String] {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpCookieStorage = nil
+        let delegate = NoRedirectDelegate()
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        var jar: [HTTPCookie] = []
+
+        func collect(_ response: URLResponse) {
+            guard let http = response as? HTTPURLResponse, let url = http.url else { return }
+            for cookie in HTTPCookie.cookies(
+                withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:],
+                for: url) where !cookie.name.isEmpty {
+                jar.removeAll { $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path }
+                if let expires = cookie.expiresDate, expires <= Date() { continue }
+                jar.append(cookie)
+            }
+        }
+        func cookieHeader(for url: URL, includeQRSig: Bool = false) -> String {
+            guard let host = url.host?.lowercased() else { return "" }
+            var pairs = jar.filter { cookie in
+                let domain = cookie.domain.lowercased()
+                let bare = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
+                return host == bare || (domain.hasPrefix(".") && host.hasSuffix("." + bare))
+            }.filter { !includeQRSig || $0.name != "qrsig" }
+                .map { "\($0.name)=\($0.value)" }
+            if includeQRSig { pairs.append("qrsig=\(qrsig)") }
+            return pairs.joined(separator: "; ")
+        }
+        func isQQHost(_ url: URL) -> Bool {
+            guard url.scheme == "https", let host = url.host?.lowercased() else { return false }
+            return host == "qq.com" || host.hasSuffix(".qq.com")
+        }
+
+        // 1) check_sig 跳转链逐跳收集 Cookie。
+        var current = redirect
+        for _ in 0..<6 {
+            guard isQQHost(current) else {
+                throw PlatformLoginError.message(String(localized: "QQ 登录跳转地址无效，请重新扫码"))
+            }
+            var request = URLRequest(url: current, timeoutInterval: 15)
+            request.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
+            request.setValue("https://xui.ptlogin2.qq.com/", forHTTPHeaderField: "Referer")
+            request.setValue(cookieHeader(for: current, includeQRSig: current.path == "/check_sig"),
+                             forHTTPHeaderField: "Cookie")
+            let (_, response) = try await session.data(for: request)
+            collect(response)
+            guard let http = response as? HTTPURLResponse, http.statusCode < 400 else {
+                throw PlatformLoginError.message(String(localized: "QQ 扫码已确认，但登录会话建立失败，请重新扫码"))
+            }
+            guard (300...399).contains(http.statusCode),
+                  let location = http.value(forHTTPHeaderField: "Location"),
+                  let next = URL(string: location, relativeTo: current)?.absoluteURL else { break }
+            current = next
+        }
+
+        // 2) graph.qq.com 授权换 code。
+        let authURL = URL(string: "https://graph.qq.com/oauth2.0/authorize")!
+        let graphKey = jar.first(where: { $0.name == "p_skey" })?.value
+            ?? jar.first(where: { $0.name == "skey" })?.value ?? ""
+        guard !graphKey.isEmpty else {
+            throw PlatformLoginError.message(String(localized: "QQ 扫码已确认，但未取得授权会话，请重新扫码"))
+        }
+        let fields: [String: String] = [
+            "response_type": "code", "client_id": "100497308",
+            "redirect_uri": "https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https://y.qq.com/",
+            "scope": "all", "state": "state", "switch": "", "from_ptlogin": "1",
+            "src": "1", "update_auth": "1", "openapi": "80901010_1030",
+            "g_tk": "\(hash5381(graphKey))",
+            "auth_time": "\(Int(Date().timeIntervalSince1970 * 1000))",
+            "ui": "DFEC5395-9E69-4D3E-96A6-300BB770874D",
+        ]
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        var authRequest = URLRequest(url: authURL, timeoutInterval: 15)
+        authRequest.httpMethod = "POST"
+        authRequest.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        authRequest.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
+        authRequest.setValue("https://graph.qq.com/", forHTTPHeaderField: "Referer")
+        authRequest.setValue(cookieHeader(for: authURL), forHTTPHeaderField: "Cookie")
+        authRequest.httpBody = fields.keys.sorted().map {
+            "\($0)=\((fields[$0] ?? "").addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
+        }.joined(separator: "&").data(using: .utf8)
+        let (_, authResponse) = try await session.data(for: authRequest)
+        collect(authResponse)
+        guard let authHTTP = authResponse as? HTTPURLResponse,
+              (300...399).contains(authHTTP.statusCode),
+              let location = authHTTP.value(forHTTPHeaderField: "Location"),
+              let callback = URL(string: location, relativeTo: authURL)?.absoluteURL,
+              isQQHost(callback),
+              let code = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "code" })?.value, !code.isEmpty else {
+            throw PlatformLoginError.message(String(localized: "QQ 授权未返回凭证，请重新扫码"))
+        }
+
+        // 3) musicu QQLogin 换 QQ 音乐凭证（musickey 等）。
+        let loginURL = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!
+        var loginRequest = URLRequest(url: loginURL, timeoutInterval: 15)
+        loginRequest.httpMethod = "POST"
+        loginRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        loginRequest.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
+        loginRequest.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        loginRequest.setValue(cookieHeader(for: loginURL), forHTTPHeaderField: "Cookie")
+        loginRequest.httpBody = try JSONSerialization.data(withJSONObject: [
+            "comm": ["g_tk": 5381, "platform": "yqq", "ct": 24, "cv": 0],
+            "req": ["module": "QQConnectLogin.LoginServer", "method": "QQLogin",
+                    "param": ["code": code]],
+        ])
+        let (loginData, loginResponse) = try await session.data(for: loginRequest)
+        collect(loginResponse)
+        let json = (try? JSONSerialization.jsonObject(with: loginData)) as? [String: Any]
+        let req = json?["req"] as? [String: Any]
+        if let ret = (req?["code"] as? NSNumber)?.intValue, ret != 0 {
+            throw PlatformLoginError.message(String(localized: "QQ 音乐凭证换取失败（\(ret)），请重新扫码"))
+        }
+        var merged: [String: String] = [:]
+        for cookie in jar { merged[cookie.name] = cookie.value }
+        if let data = req?["data"] as? [String: Any] {
+            for (key, value) in data {
+                if let text = value as? String, !text.isEmpty { merged[key] = text }
+                else if let number = value as? NSNumber { merged[key] = number.stringValue }
+            }
+        }
+        guard merged["musickey"] != nil || merged["qm_keyst"] != nil || merged["p_skey"] != nil else {
+            throw PlatformLoginError.message(String(localized: "QQ 授权已完成，但未取得音乐凭证，请重新扫码"))
+        }
+        return merged
     }
 
     // MARK: KuGou phone login (signed gateway, MakcRe/KuGouMusicApi)
