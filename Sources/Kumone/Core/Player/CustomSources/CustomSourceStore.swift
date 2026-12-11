@@ -91,6 +91,14 @@ final class CustomSourceStore: ObservableObject {
         self.records = library.loadRecords()
         relay.store = self
         rebuildItems()
+        // Enabled sources start automatically at launch so the list shows
+        // 已启动/可用平台 instead of sitting at 未启动 until first use.
+        let enabledIDs = records.filter(\.isEnabled).map(\.id)
+        if !enabledIDs.isEmpty {
+            Task { @MainActor [weak self] in
+                for id in enabledIDs { await self?.verify(id: id) }
+            }
+        }
 
         if let settings = self.preferences as? SettingsManager {
             settings.$enabledAudioSourceIDs.map { _ in () }
@@ -294,6 +302,10 @@ final class CustomSourceStore: ObservableObject {
         }
         errors[id] = nil
         rebuildItems()
+        if enabled {
+            // Turning a source on starts it right away and reports status.
+            Task { @MainActor [weak self] in await self?.verify(id: id) }
+        }
     }
 
     func clearLastError(id: String) {
