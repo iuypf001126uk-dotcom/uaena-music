@@ -4,6 +4,7 @@ import AppKit
 import UIKit
 #endif
 import Combine
+import Network
 
 enum AudioQuality: String, CaseIterable, Identifiable {
     case standard
@@ -32,6 +33,81 @@ enum AudioQuality: String, CaseIterable, Identifiable {
         case .lossless: return String(localized: "无损")
         case .hires: return String(localized: "高解析")
         }
+    }
+}
+
+/// 音源优选的音源模式：自动（官方平台与自定义源同时查询竞速）、
+/// 官方（只用官方平台）、自定义（优先自定义源）。
+enum SourceMode: String, CaseIterable, Identifiable {
+    case auto
+    case official
+    case custom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: return String(localized: "自动")
+        case .official: return String(localized: "官方")
+        case .custom: return String(localized: "自定义")
+        }
+    }
+}
+
+/// 音源优选页的期望音质档位（Wi-Fi / 蜂窝各一份），比播放链路现有的
+/// `AudioQuality` 多出母带与最高两档。统一方式：`wifiQuality` /
+/// `cellularQuality` 是用户期望的持久化来源，`SettingsManager.audioQuality`
+/// 始终同步为当前网络对应档位的 `audioQuality` 映射（母带/最高在现有
+/// 取流链路里落到 Hi-Res，自定义源再由 `LXQuality` 落到 master），
+/// 播放、下载、缓存等既有代码继续只读 `audioQuality`，不出现两套期望。
+enum SourceQualityPreference: String, CaseIterable, Identifiable, Comparable {
+    case standard
+    case higher
+    case exhigh
+    case lossless
+    case hires
+    case master
+    case highest
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .standard: return String(localized: "标准")
+        case .higher: return String(localized: "较高")
+        case .exhigh: return String(localized: "极高")
+        case .lossless: return String(localized: "无损")
+        case .hires: return "Hi-Res"
+        case .master: return String(localized: "母带")
+        case .highest: return String(localized: "最高")
+        }
+    }
+
+    /// 现有取流链路能表达的最高对应档位。
+    var audioQuality: AudioQuality {
+        switch self {
+        case .standard: return .standard
+        case .higher: return .higher
+        case .exhigh: return .exhigh
+        case .lossless: return .lossless
+        case .hires, .master, .highest: return .hires
+        }
+    }
+
+    init(_ quality: AudioQuality) {
+        switch quality {
+        case .standard: self = .standard
+        case .higher: self = .higher
+        case .exhigh: self = .exhigh
+        case .lossless: self = .lossless
+        case .hires: self = .hires
+        }
+    }
+
+    private var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+
+    static func < (lhs: SourceQualityPreference, rhs: SourceQualityPreference) -> Bool {
+        lhs.rank < rhs.rank
     }
 }
 
@@ -135,6 +211,10 @@ final class SettingsManager: ObservableObject {
     /// the key the same way.
     enum Keys {
         static let quality = "settings.audioQuality"
+        static let sourceMode = "settings.sourceMode"
+        static let wifiQuality = "settings.wifiQuality"
+        static let cellularQuality = "settings.cellularQuality"
+        static let preferAtmos = "settings.preferAtmos"
         static let appearance = "settings.appearance"
         static let nowPlayingMode = "settings.nowPlayingMode"
         static let landscapeNowPlayingStyle = "settings.landscapeNowPlayingStyle"
@@ -147,6 +227,7 @@ final class SettingsManager: ObservableObject {
         static let verbatimLyrics = "settings.verbatimLyrics"
         static let lyricsOffset = "settings.lyricsOffsetSeconds"
         static let glassRipple = "settings.glassRippleEnabled"
+        static let glassTransparency = "settings.glassTransparency"
         static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
         static let unblock = "settings.enableUnblock"
@@ -183,8 +264,76 @@ final class SettingsManager: ObservableObject {
         #endif
     }
 
+    /// 当前网络的期望音质（播放链路唯一读取的档位）。由
+    /// `wifiQuality` / `cellularQuality` 按当前网络同步而来；在本页之外
+    /// （如设置页）直接改它时，反写回当前网络的那份期望，两边不打架。
+    /// 音源优选页为当前歌曲临时切档走 `setTemporaryAudioQuality`，
+    /// 不反写期望。
     @Published var audioQuality: AudioQuality {
-        didSet { UserDefaults.standard.set(audioQuality.rawValue, forKey: Keys.quality) }
+        didSet {
+            UserDefaults.standard.set(audioQuality.rawValue, forKey: Keys.quality)
+            guard !qualitySyncSuspended else { return }
+            let preference = SourceQualityPreference(audioQuality)
+            qualitySyncSuspended = true
+            if isCellularNetwork {
+                if cellularQuality != preference { cellularQuality = preference }
+            } else if wifiQuality != preference {
+                wifiQuality = preference
+            }
+            qualitySyncSuspended = false
+        }
+    }
+
+    /// 音源优选：音源模式（自动/官方/自定义）。
+    @Published var sourceMode: SourceMode {
+        didSet { UserDefaults.standard.set(sourceMode.rawValue, forKey: Keys.sourceMode) }
+    }
+
+    /// 音源优选：Wi-Fi（及有线等非蜂窝网络）下的期望音质。
+    @Published var wifiQuality: SourceQualityPreference {
+        didSet {
+            UserDefaults.standard.set(wifiQuality.rawValue, forKey: Keys.wifiQuality)
+            syncAudioQualityFromNetworkPreference()
+        }
+    }
+
+    /// 音源优选：蜂窝网络下的期望音质。
+    @Published var cellularQuality: SourceQualityPreference {
+        didSet {
+            UserDefaults.standard.set(cellularQuality.rawValue, forKey: Keys.cellularQuality)
+            syncAudioQualityFromNetworkPreference()
+        }
+    }
+
+    /// 音源优选：优先全景声。下一首取流时生效（当前歌曲不中断重取）。
+    @Published var preferAtmos: Bool {
+        didSet { UserDefaults.standard.set(preferAtmos, forKey: Keys.preferAtmos) }
+    }
+
+    /// 当前是否为蜂窝网络（`NWPathMonitor` 实测；未知时按非蜂窝计）。
+    @Published private(set) var isCellularNetwork = false
+
+    /// 同步互斥：`audioQuality` 与双网络期望互相写回时防递归。
+    private var qualitySyncSuspended = false
+    private let networkMonitor = NWPathMonitor()
+
+    /// 把当前网络的期望同步到 `audioQuality`。
+    private func syncAudioQualityFromNetworkPreference() {
+        guard !qualitySyncSuspended else { return }
+        let target = (isCellularNetwork ? cellularQuality : wifiQuality).audioQuality
+        guard audioQuality != target else { return }
+        qualitySyncSuspended = true
+        audioQuality = target
+        qualitySyncSuspended = false
+    }
+
+    /// 只为当前歌曲临时切档（音源优选点选/切最佳时用）：改
+    /// `audioQuality` 让重新取流按此档位请求，但不反写 Wi-Fi/蜂窝期望；
+    /// 切完由调用方用原值再调用一次恢复。
+    func setTemporaryAudioQuality(_ quality: AudioQuality) {
+        qualitySyncSuspended = true
+        audioQuality = quality
+        qualitySyncSuspended = false
     }
 
     static let audioCacheSizeRangeMB = 100...10_000
@@ -290,6 +439,27 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(glassRippleEnabled, forKey: Keys.glassRipple) }
     }
 
+    /// 全局液态玻璃透明度：0 最实（磨砂）、1 最透。默认 0.85——明显透、
+    /// 底下内容能透出来，同时靠描边高光保证可读（用户视频定版程度）。
+    nonisolated static let glassTransparencyRange = 0.0...1.0
+    nonisolated static let defaultGlassTransparency = 0.85
+
+    nonisolated static func normalizedGlassTransparency(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultGlassTransparency }
+        return min(max(value, glassTransparencyRange.lowerBound), glassTransparencyRange.upperBound)
+    }
+
+    @Published var glassTransparency: Double {
+        didSet {
+            let normalized = Self.normalizedGlassTransparency(glassTransparency)
+            guard normalized == glassTransparency else {
+                glassTransparency = normalized
+                return
+            }
+            UserDefaults.standard.set(glassTransparency, forKey: Keys.glassTransparency)
+        }
+    }
+
     /// Resolve gray tracks from third-party sources (unblock-style).
     @Published var enableUnblock: Bool {
         didSet { UserDefaults.standard.set(enableUnblock, forKey: Keys.unblock) }
@@ -317,7 +487,11 @@ final class SettingsManager: ObservableObject {
     }
 
     var canResolveUnblockedTracks: Bool {
-        enableUnblock && (!enabledAudioSourceIDs.isEmpty || CustomSourceStore.shared.hasEnabledSources)
+        // 音源优选选了「官方」时第三方/自定义源不参与取流；「自动」与
+        // 「自定义」沿用现有竞速链路（官方无地址或试听时多源竞速）。
+        sourceMode != .official
+            && enableUnblock
+            && (!enabledAudioSourceIDs.isEmpty || CustomSourceStore.shared.hasEnabledSources)
     }
 
     /// The 热搜 list on the search page; off hides it (#101).
@@ -542,6 +716,13 @@ final class SettingsManager: ObservableObject {
     private init() {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
+        sourceMode = defaults.string(forKey: Keys.sourceMode).flatMap(SourceMode.init) ?? .auto
+        // 双网络期望首次缺省时以既有 audioQuality 为种子，升级不改用户档位。
+        wifiQuality = defaults.string(forKey: Keys.wifiQuality)
+            .flatMap(SourceQualityPreference.init) ?? SourceQualityPreference(audioQuality)
+        cellularQuality = defaults.string(forKey: Keys.cellularQuality)
+            .flatMap(SourceQualityPreference.init) ?? SourceQualityPreference(audioQuality)
+        preferAtmos = defaults.flag(Keys.preferAtmos, default: false)
         enableAudioCache = defaults.flag(Keys.enableAudioCache, default: true)
         // A size somebody chose stays chosen; the untouched default becomes automatic.
         audioCacheAutomatic = defaults.object(forKey: Keys.audioCacheAutomatic) as? Bool
@@ -565,7 +746,9 @@ final class SettingsManager: ObservableObject {
         verbatimLyrics = defaults.flag(Keys.verbatimLyrics, default: true)
         lyricsOffsetSeconds = defaults.double(forKey: Keys.lyricsOffset)
         glassRippleEnabled = defaults.flag(Keys.glassRipple, default: true)
-        enableUnblock = defaults.flag(Keys.unblock, default: true)
+        glassTransparency = Self.normalizedGlassTransparency(
+            defaults.object(forKey: Keys.glassTransparency) as? Double ?? Self.defaultGlassTransparency)
+        enableUnblock = defaults.flag(Keys.unblock, default: false)
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {
             enabledAudioSourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init).filter(\.isBuiltIn))
         } else {
@@ -614,6 +797,17 @@ final class SettingsManager: ObservableObject {
             from: defaults, key: Keys.customEqualizerGains).gains
         publishSoundEffectParameters()
         #endif
+        // 网络类型变化时把 audioQuality 切到该网络的期望档位。回调先到
+        // 主队列再进 MainActor，避免与设置写入竞态。
+        networkMonitor.pathUpdateHandler = { [weak self] path in
+            let cellular = path.usesInterfaceType(.cellular)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isCellularNetwork = cellular
+                self.syncAudioQualityFromNetworkPreference()
+            }
+        }
+        networkMonitor.start(queue: DispatchQueue(label: "settings.network-monitor"))
     }
 }
 

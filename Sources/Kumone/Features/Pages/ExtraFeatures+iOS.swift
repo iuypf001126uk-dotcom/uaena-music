@@ -1,0 +1,1406 @@
+#if os(iOS)
+// ExtraFeatures (iOS): 听歌统计 / 听歌识曲 / 本地 K 歌 / 喜马拉雅相声专区。
+// 四个页面均可直接 push：ListeningStatsViewController、
+// ShazamRecognizeViewController、KaraokeViewController、
+// XimalayaCrosstalkViewController。主程接入播放统计只需在开始播放时调用
+// ListeningStatsStore.record(_:duration:)（见下方 Store 说明）。
+import AVFoundation
+import ShazamKit
+import UIKit
+
+// MARK: - 共享玻璃风格组件（高透明：柔和渐变底 + 半透明毛玻璃卡片）
+
+/// 柔和渐变背景，随深浅色模式切换色板，不使用纯黑/纯白实心底。
+private final class ExtraGradientView: UIView {
+    private let gradient = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        layer.addSublayer(gradient)
+        applyColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        gradient.frame = bounds
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            applyColors()
+        }
+    }
+
+    private func applyColors() {
+        if traitCollection.userInterfaceStyle == .dark {
+            gradient.colors = [
+                UIColor(red: 0.16, green: 0.13, blue: 0.28, alpha: 1).cgColor,
+                UIColor(red: 0.10, green: 0.18, blue: 0.30, alpha: 1).cgColor,
+                UIColor(red: 0.24, green: 0.12, blue: 0.22, alpha: 1).cgColor,
+            ]
+        } else {
+            gradient.colors = [
+                UIColor(red: 0.98, green: 0.90, blue: 0.94, alpha: 1).cgColor,
+                UIColor(red: 0.88, green: 0.93, blue: 1.00, alpha: 1).cgColor,
+                UIColor(red: 0.92, green: 0.96, blue: 0.90, alpha: 1).cgColor,
+            ]
+        }
+    }
+}
+
+/// 半透明毛玻璃卡片容器，内容加到 contentView 里。
+private final class ExtraGlassCardView: UIView {
+    let contentView = UIView()
+    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerRadius = 20
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        layer.borderColor = UIColor.white.withAlphaComponent(0.35).cgColor
+        clipsToBounds = true
+        backgroundColor = UIColor.white.withAlphaComponent(0.12)
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(blur)
+        addSubview(contentView)
+        NSLayoutConstraint.activate([
+            blur.topAnchor.constraint(equalTo: topAnchor),
+            blur.bottomAnchor.constraint(equalTo: bottomAnchor),
+            blur.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: trailingAnchor),
+            contentView.topAnchor.constraint(equalTo: topAnchor),
+            contentView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            contentView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+private func extraMakeLabel(_ text: String, size: CGFloat, weight: UIFont.Weight = .regular,
+                            color: UIColor = .label, lines: Int = 0,
+                            alignment: NSTextAlignment = .left) -> UILabel {
+    let label = UILabel()
+    label.text = text
+    label.font = .systemFont(ofSize: size, weight: weight)
+    label.textColor = color
+    label.numberOfLines = lines
+    label.textAlignment = alignment
+    return label
+}
+
+private func extraMakeButton(_ title: String, symbol: String? = nil,
+                             prominent: Bool = true) -> UIButton {
+    var config = UIButton.Configuration.filled()
+    config.title = title
+    if let symbol {
+        config.image = UIImage(systemName: symbol)
+        config.imagePadding = 6
+    }
+    config.cornerStyle = .capsule
+    config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18)
+    config.baseBackgroundColor = prominent
+        ? UIColor.systemPink.withAlphaComponent(0.85)
+        : UIColor.white.withAlphaComponent(0.35)
+    config.baseForegroundColor = prominent ? .white : .label
+    let button = UIButton(configuration: config)
+    button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+    return button
+}
+
+/// 给页面铺渐变底，返回内容安全区锚点所在的视图（即 view 本身）。
+@MainActor
+private func extraInstallGradient(on viewController: UIViewController) {
+    let gradient = ExtraGradientView()
+    gradient.translatesAutoresizingMaskIntoConstraints = false
+    viewController.view.insertSubview(gradient, at: 0)
+    NSLayoutConstraint.activate([
+        gradient.topAnchor.constraint(equalTo: viewController.view.topAnchor),
+        gradient.bottomAnchor.constraint(equalTo: viewController.view.bottomAnchor),
+        gradient.leadingAnchor.constraint(equalTo: viewController.view.leadingAnchor),
+        gradient.trailingAnchor.constraint(equalTo: viewController.view.trailingAnchor),
+    ])
+}
+
+/// 远程封面加载（带内存缓存），失败保持占位图。
+@MainActor
+private enum ExtraImageLoader {
+    private static var cache: [URL: UIImage] = [:]
+
+    static func load(_ urlString: String?, into imageView: UIImageView) {
+        imageView.image = UIImage(systemName: "music.note")
+        imageView.tintColor = .secondaryLabel
+        guard let urlString, let url = URL(string: extraHTTPS(urlString)) else { return }
+        if let cached = cache[url] {
+            imageView.image = cached
+            return
+        }
+        Task { @MainActor in
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data) else { return }
+            cache[url] = image
+            imageView.image = image
+        }
+    }
+}
+
+/// 喜马拉雅等接口常返回 http:// 或 // 开头地址，统一升级为 https（满足 ATS）。
+private func extraHTTPS(_ string: String) -> String {
+    if string.hasPrefix("//") { return "https:" + string }
+    if string.hasPrefix("http://") { return "https://" + String(string.dropFirst(7)) }
+    return string
+}
+
+private func extraFormatDuration(_ seconds: Double) -> String {
+    let total = max(0, Int(seconds.rounded()))
+    let hours = total / 3600
+    let minutes = (total % 3600) / 60
+    let secs = total % 60
+    if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, secs) }
+    return String(format: "%d:%02d", minutes, secs)
+}
+
+private func extraFormatPlayCount(_ count: Int64) -> String {
+    if count >= 100_000_000 {
+        return String(format: "%.1f亿", Double(count) / 100_000_000)
+    }
+    if count >= 10_000 {
+        return String(format: "%.1f万", Double(count) / 10_000)
+    }
+    return "\(count)"
+}
+
+/// 麦克风权限申请（iOS 17+ 走 AVAudioApplication，旧系统走 AVAudioSession）。
+private func extraRequestRecordPermission(_ completion: @escaping @MainActor (Bool) -> Void) {
+    if #available(iOS 17.0, *) {
+        AVAudioApplication.requestRecordPermission { granted in
+            Task { @MainActor in completion(granted) }
+        }
+    } else {
+        AVAudioSession.sharedInstance().requestRecordPermission { granted in
+            Task { @MainActor in completion(granted) }
+        }
+    }
+}
+
+@MainActor
+private func extraShowAlert(on viewController: UIViewController, title: String, message: String) {
+    let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "好", style: .default))
+    viewController.present(alert, animated: true)
+}
+
+@MainActor
+private func extraShowMicrophoneDenied(on viewController: UIViewController) {
+    let alert = UIAlertController(
+        title: "需要麦克风权限",
+        message: "没有麦克风权限就无法录音或识曲。请到「设置 → 隐私与安全性 → 麦克风」里允许 Uaena Music 使用麦克风。",
+        preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+    alert.addAction(UIAlertAction(title: "去设置", style: .default) { _ in
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    })
+    viewController.present(alert, animated: true)
+}
+
+// MARK: - 1. 本地听歌统计
+
+/// 本地听歌统计存储：JSON 文件落在 Application Support，覆盖安装不丢。
+/// 主程接入：在每次开始播放一首歌时调用
+/// `ListeningStatsStore.record(track, duration: track.duration)` 即可，
+/// duration 为该曲时长（秒）；若想按实际收听时长记，传实际播放秒数。
+enum ListeningStatsStore {
+    struct Entry: Codable {
+        var title: String
+        var artist: String
+        var duration: Double
+        var date: Date
+    }
+
+    private static let lock = NSLock()
+    private static let maxEntries = 5000
+
+    private static var fileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = base.appendingPathComponent("UaenaMusic", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent("listening-stats.json")
+    }
+
+    /// 记录一次播放（Track 版，优先用这个）。
+    static func record(_ track: Track, duration: Double) {
+        record(trackTitle: track.name, artist: track.artistNames, duration: duration)
+    }
+
+    /// 记录一次播放（字段版，供非 Track 来源使用）。
+    static func record(trackTitle: String, artist: String, duration: Double) {
+        let title = trackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var entries = loadLocked()
+        entries.append(Entry(title: title,
+                             artist: artist.trimmingCharacters(in: .whitespacesAndNewlines),
+                             duration: max(0, duration),
+                             date: Date()))
+        if entries.count > maxEntries {
+            entries.removeFirst(entries.count - maxEntries)
+        }
+        saveLocked(entries)
+    }
+
+    /// 全部记录，按时间正序。
+    static func allEntries() -> [Entry] {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadLocked()
+    }
+
+    static func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        saveLocked([])
+    }
+
+    private static func loadLocked() -> [Entry] {
+        guard let data = try? Data(contentsOf: fileURL),
+              let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
+            return []
+        }
+        return entries
+    }
+
+    private static func saveLocked(_ entries: [Entry]) {
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+}
+
+/// 听歌统计页：总次数、总时长、最近播放、常听歌手 Top、常听歌曲 Top。
+@MainActor
+final class ListeningStatsViewController: UIViewController {
+    private let scrollView = UIScrollView()
+    private let stack = UIStackView()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "听歌统计"
+        extraInstallGradient(on: self)
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.alwaysBounceVertical = true
+        view.addSubview(scrollView)
+        stack.axis = .vertical
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -16),
+        ])
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "清空", style: .plain, target: self, action: #selector(clearTapped))
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        render()
+    }
+
+    @objc private func clearTapped() {
+        let alert = UIAlertController(title: "清空听歌统计？",
+                                      message: "本机保存的播放记录会被删除，无法恢复。",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "清空", style: .destructive) { [weak self] _ in
+            ListeningStatsStore.clear()
+            self?.render()
+        })
+        present(alert, animated: true)
+    }
+
+    private func render() {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let entries = ListeningStatsStore.allEntries()
+        guard !entries.isEmpty else {
+            let card = makeCard(title: "还没有听歌记录")
+            let hint = extraMakeLabel(
+                "播放几首歌之后，这里会显示你的总播放次数、总时长、最近播放和常听排行。统计只保存在本机。",
+                size: 14, color: .secondaryLabel)
+            card.contentView.addSubview(hint)
+            pin(hint, in: card.contentView, top: 44)
+            stack.addArrangedSubview(card)
+            return
+        }
+
+        let totalDuration = entries.reduce(0) { $0 + $1.duration }
+        let summary = makeCard(title: "总览")
+        let summaryText = extraMakeLabel(
+            "总播放次数：\(entries.count) 次\n总时长：\(extraFormatDuration(totalDuration))",
+            size: 16, weight: .semibold)
+        summary.contentView.addSubview(summaryText)
+        pin(summaryText, in: summary.contentView, top: 44)
+        stack.addArrangedSubview(summary)
+
+        stack.addArrangedSubview(makeRankCard(
+            title: "常听歌手 Top 5",
+            rows: topRows(entries.map { $0.artist.isEmpty ? "未知歌手" : $0.artist }, limit: 5)))
+        stack.addArrangedSubview(makeRankCard(
+            title: "常听歌曲 Top 5",
+            rows: topRows(entries.map { entry in
+                entry.artist.isEmpty ? entry.title : "\(entry.title) · \(entry.artist)"
+            }, limit: 5)))
+
+        let recent = makeCard(title: "最近播放")
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm"
+        let lines = entries.suffix(20).reversed().map { entry in
+            let artist = entry.artist.isEmpty ? "" : " · \(entry.artist)"
+            return "\(entry.title)\(artist)  \(formatter.string(from: entry.date))"
+        }
+        let recentLabel = extraMakeLabel(lines.joined(separator: "\n"), size: 14)
+        recent.contentView.addSubview(recentLabel)
+        pin(recentLabel, in: recent.contentView, top: 44)
+        stack.addArrangedSubview(recent)
+    }
+
+    private func topRows(_ values: [String], limit: Int) -> [String] {
+        var counts: [String: Int] = [:]
+        for value in values { counts[value, default: 0] += 1 }
+        return counts.sorted { $0.value > $1.value }
+            .prefix(limit)
+            .enumerated()
+            .map { "\($0.offset + 1). \($0.element.key)（\($0.element.value) 次）" }
+    }
+
+    private func makeRankCard(title: String, rows: [String]) -> ExtraGlassCardView {
+        let card = makeCard(title: title)
+        let label = extraMakeLabel(rows.isEmpty ? "暂无数据" : rows.joined(separator: "\n"), size: 14)
+        card.contentView.addSubview(label)
+        pin(label, in: card.contentView, top: 44)
+        return card
+    }
+
+    private func makeCard(title: String) -> ExtraGlassCardView {
+        let card = ExtraGlassCardView()
+        let titleLabel = extraMakeLabel(title, size: 17, weight: .bold)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        card.contentView.addSubview(titleLabel)
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 14),
+            titleLabel.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 16),
+            titleLabel.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -16),
+        ])
+        return card
+    }
+
+    private func pin(_ label: UILabel, in container: UIView, top: CGFloat) {
+        label.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: container.topAnchor, constant: top),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14),
+        ])
+    }
+}
+
+// MARK: - 2. 听歌识曲（ShazamKit）
+
+/// ShazamKit 听歌识曲页。
+/// 注意：真识别需要 App 具备 com.apple.developer.shazamkit entitlement，
+/// 且工程需开启 ShazamKit 能力；没有 entitlement 时 SHSession 会报错，
+/// 本页会如实把错误显示出来，不会假装识别成功。
+@MainActor
+final class ShazamRecognizeViewController: UIViewController, SHSessionDelegate {
+    private let statusLabel = extraMakeLabel("点下方按钮，开始听周围正在播放的音乐",
+                                             size: 15, color: .secondaryLabel, alignment: .center)
+    private let pulseView = UIView()
+    private let toggleButton = extraMakeButton("开始识曲", symbol: "shazam.logo.fill")
+    private let resultCard = ExtraGlassCardView()
+    private let artworkView = UIImageView()
+    private let resultTitleLabel = extraMakeLabel("", size: 18, weight: .bold)
+    private let resultArtistLabel = extraMakeLabel("", size: 14, color: .secondaryLabel)
+    private let searchButton = extraMakeButton("在 Uaena Music 里搜索这首歌", symbol: "magnifyingglass")
+    private let copyButton = extraMakeButton("复制歌名", symbol: "doc.on.doc", prominent: false)
+    private let noteLabel = extraMakeLabel(
+        "说明：识曲由 ShazamKit 提供，需要 App 开通 ShazamKit 能力（entitlement）后才能真正识别；未开通时这里会显示系统返回的错误。",
+        size: 12, color: .secondaryLabel, alignment: .center)
+
+    private var audioEngine: AVAudioEngine?
+    private var session: SHSession?
+    private var isRecognizing = false
+    private var timeoutTask: Task<Void, Never>?
+    private var matchedTitle: String?
+    private var matchedArtist: String?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "听歌识曲"
+        extraInstallGradient(on: self)
+
+        pulseView.backgroundColor = UIColor.systemPink.withAlphaComponent(0.35)
+        pulseView.layer.cornerRadius = 70
+        pulseView.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: UIImage(systemName: "music.note"))
+        icon.tintColor = .white
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        pulseView.addSubview(icon)
+        NSLayoutConstraint.activate([
+            icon.centerXAnchor.constraint(equalTo: pulseView.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: pulseView.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 56),
+            icon.heightAnchor.constraint(equalToConstant: 56),
+        ])
+
+        artworkView.contentMode = .scaleAspectFill
+        artworkView.clipsToBounds = true
+        artworkView.layer.cornerRadius = 12
+        artworkView.backgroundColor = UIColor.white.withAlphaComponent(0.25)
+        artworkView.translatesAutoresizingMaskIntoConstraints = false
+        let resultTextStack = UIStackView(arrangedSubviews: [resultTitleLabel, resultArtistLabel])
+        resultTextStack.axis = .vertical
+        resultTextStack.spacing = 4
+        resultTextStack.translatesAutoresizingMaskIntoConstraints = false
+        resultCard.contentView.addSubview(artworkView)
+        resultCard.contentView.addSubview(resultTextStack)
+        NSLayoutConstraint.activate([
+            artworkView.topAnchor.constraint(equalTo: resultCard.contentView.topAnchor, constant: 14),
+            artworkView.leadingAnchor.constraint(equalTo: resultCard.contentView.leadingAnchor, constant: 14),
+            artworkView.bottomAnchor.constraint(equalTo: resultCard.contentView.bottomAnchor, constant: -14),
+            artworkView.widthAnchor.constraint(equalToConstant: 72),
+            artworkView.heightAnchor.constraint(equalToConstant: 72),
+            resultTextStack.leadingAnchor.constraint(equalTo: artworkView.trailingAnchor, constant: 14),
+            resultTextStack.trailingAnchor.constraint(equalTo: resultCard.contentView.trailingAnchor, constant: -14),
+            resultTextStack.centerYAnchor.constraint(equalTo: resultCard.contentView.centerYAnchor),
+        ])
+        resultCard.isHidden = true
+        searchButton.isHidden = true
+        copyButton.isHidden = true
+
+        toggleButton.addAction(UIAction { [weak self] _ in self?.toggleTapped() }, for: .touchUpInside)
+        searchButton.addAction(UIAction { [weak self] _ in self?.searchTapped() }, for: .touchUpInside)
+        copyButton.addAction(UIAction { [weak self] _ in self?.copyTapped() }, for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [
+            pulseView, statusLabel, toggleButton, resultCard, searchButton, copyButton, noteLabel,
+        ])
+        stack.axis = .vertical
+        stack.spacing = 18
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            pulseView.widthAnchor.constraint(equalToConstant: 140),
+            pulseView.heightAnchor.constraint(equalToConstant: 140),
+            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 36),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            resultCard.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
+            resultCard.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
+        ])
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isRecognizing { stopRecognition(status: "已停止识曲") }
+    }
+
+    private func toggleTapped() {
+        if isRecognizing {
+            stopRecognition(status: "已停止识曲")
+        } else {
+            extraRequestRecordPermission { [weak self] granted in
+                guard let self else { return }
+                if granted {
+                    self.startRecognition()
+                } else {
+                    extraShowMicrophoneDenied(on: self)
+                }
+            }
+        }
+    }
+
+    private func startRecognition() {
+        do {
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.record, mode: .default)
+            try audioSession.setActive(true)
+
+            let engine = AVAudioEngine()
+            let inputNode = engine.inputNode
+            let format = inputNode.outputFormat(forBus: 0)
+            guard format.sampleRate > 0 else {
+                statusLabel.text = "麦克风不可用，请检查设备后重试"
+                return
+            }
+            let shazamSession = SHSession()
+            shazamSession.delegate = self
+            session = shazamSession
+            inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, time in
+                // Tap 回调在音频线程，只把 buffer 交给 SHSession，不碰 UI。
+                shazamSession.matchStreamingBuffer(buffer, at: time)
+            }
+            engine.prepare()
+            try engine.start()
+            audioEngine = engine
+            isRecognizing = true
+            resultCard.isHidden = true
+            searchButton.isHidden = true
+            copyButton.isHidden = true
+            statusLabel.text = "正在聆听…把手机靠近声源"
+            toggleButton.configuration?.title = "停止识曲"
+            startPulse()
+            timeoutTask?.cancel()
+            timeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard let self, self.isRecognizing, !Task.isCancelled else { return }
+                self.stopRecognition(status: "听了 20 秒还没认出来，换个安静点的位置再试试")
+            }
+        } catch {
+            statusLabel.text = "启动识曲失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func stopRecognition(status: String) {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        audioEngine?.stop()
+        audioEngine = nil
+        session = nil
+        isRecognizing = false
+        toggleButton.configuration?.title = "开始识曲"
+        statusLabel.text = status
+        pulseView.layer.removeAllAnimations()
+        pulseView.transform = .identity
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func startPulse() {
+        pulseView.transform = .identity
+        UIView.animate(withDuration: 0.9, delay: 0,
+                       options: [.autoreverse, .repeat, .allowUserInteraction]) { [weak self] in
+            self?.pulseView.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
+        }
+    }
+
+    private func searchTapped() {
+        guard let matchedTitle else { return }
+        let query = [matchedTitle, matchedArtist ?? ""]
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        navigationController?.pushViewController(SearchViewController(query: query), animated: true)
+    }
+
+    private func copyTapped() {
+        guard let matchedTitle else { return }
+        UIPasteboard.general.string = [matchedTitle, matchedArtist ?? ""]
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        statusLabel.text = "歌名已复制，去探索页粘贴搜索也可以"
+    }
+
+    // MARK: SHSessionDelegate（回调不在主线程，统一切回主线程更新 UI）
+
+    nonisolated func session(_ session: SHSession, didFind match: SHMatch) {
+        guard let item = match.mediaItems.first else { return }
+        let title = item.title ?? "未知歌曲"
+        let artist = item.artist ?? ""
+        let artwork = item.artworkURL?.absoluteString
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.matchedTitle = title
+            self.matchedArtist = artist
+            self.resultTitleLabel.text = title
+            self.resultArtistLabel.text = artist.isEmpty ? "未知歌手" : artist
+            ExtraImageLoader.load(artwork, into: self.artworkView)
+            self.resultCard.isHidden = false
+            self.searchButton.isHidden = false
+            self.copyButton.isHidden = false
+            self.stopRecognition(status: "识别到了这首歌")
+        }
+    }
+
+    nonisolated func session(_ session: SHSession, didNotFindMatchFor signature: SHSignature,
+                             error: Error?) {
+        Task { @MainActor [weak self] in
+            guard let self, self.isRecognizing else { return }
+            // 没匹配上时继续听，等超时或用户手动停止；有错误则如实提示。
+            if let error {
+                self.stopRecognition(status: "识曲出错：\(error.localizedDescription)")
+            } else {
+                self.statusLabel.text = "还没认出来，继续聆听中…"
+            }
+        }
+    }
+
+    nonisolated func session(_ session: SHSession, didFailWithError error: Error) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.stopRecognition(
+                status: "识曲失败：\(error.localizedDescription)。若提示权限或 entitlement 相关，说明 App 还未开通 ShazamKit 能力。")
+        }
+    }
+}
+
+// MARK: - 3. 本地 K 歌
+
+/// 本地 K 歌页：大字歌词跟唱 + 录音/回放 + 原唱控制。
+/// 诚实说明：这里没有多人实时房间（那需要服务器），「伴奏模式」只是
+/// 降低原唱音量方便跟唱，并非真人声消除；界面里已写清。
+@MainActor
+final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AVAudioPlayerDelegate {
+    private let songLabel = extraMakeLabel("暂无正在播放的歌曲", size: 20, weight: .bold,
+                                           alignment: .center)
+    private let artistLabel = extraMakeLabel("先在任意页面播放一首歌，再回来跟唱",
+                                             size: 14, color: .secondaryLabel, alignment: .center)
+    private let previousLyricLabel = extraMakeLabel("", size: 16, color: .secondaryLabel,
+                                                    alignment: .center)
+    private let currentLyricLabel = extraMakeLabel("歌词将在这里大字显示", size: 28, weight: .bold,
+                                                   alignment: .center)
+    private let nextLyricLabel = extraMakeLabel("", size: 16, color: .secondaryLabel,
+                                                alignment: .center)
+    private let statusLabel = extraMakeLabel("", size: 13, color: .secondaryLabel, alignment: .center)
+    private let originalButton = extraMakeButton("原唱播放/暂停", symbol: "playpause.fill")
+    private let recordButton = extraMakeButton("开始录音", symbol: "mic.fill")
+    private let playbackButton = extraMakeButton("回放录音", symbol: "play.circle", prominent: false)
+    private let accompanimentSwitch = UISwitch()
+    private let accompanimentNote = extraMakeLabel(
+        "伴奏模式（实验）：开启后只会把原唱音量调低，方便你跟唱；这不是真人声消除，原唱人声仍能听到。",
+        size: 12, color: .secondaryLabel)
+    private let roomNote = extraMakeLabel(
+        "多人实时 K 歌房需要服务器支持，当前版本只有本地跟唱与录音。",
+        size: 12, color: .secondaryLabel, alignment: .center)
+
+    private var recorder: AVAudioRecorder?
+    private var recordingPlayer: AVAudioPlayer?
+    private var recordingURL: URL?
+    private var isRecording = false
+    private var refreshTimer: Timer?
+    private var volumeBeforeAccompaniment: Float?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "K 歌"
+        extraInstallGradient(on: self)
+
+        let lyricCard = ExtraGlassCardView()
+        let lyricStack = UIStackView(arrangedSubviews: [
+            previousLyricLabel, currentLyricLabel, nextLyricLabel,
+        ])
+        lyricStack.axis = .vertical
+        lyricStack.spacing = 12
+        lyricStack.alignment = .center
+        lyricStack.translatesAutoresizingMaskIntoConstraints = false
+        lyricCard.contentView.addSubview(lyricStack)
+        NSLayoutConstraint.activate([
+            lyricStack.topAnchor.constraint(equalTo: lyricCard.contentView.topAnchor, constant: 22),
+            lyricStack.bottomAnchor.constraint(equalTo: lyricCard.contentView.bottomAnchor, constant: -22),
+            lyricStack.leadingAnchor.constraint(equalTo: lyricCard.contentView.leadingAnchor, constant: 16),
+            lyricStack.trailingAnchor.constraint(equalTo: lyricCard.contentView.trailingAnchor, constant: -16),
+        ])
+
+        let switchRow = UIStackView(arrangedSubviews: [
+            extraMakeLabel("伴奏模式（实验）", size: 15, weight: .semibold),
+            accompanimentSwitch,
+        ])
+        switchRow.axis = .horizontal
+        switchRow.spacing = 12
+        switchRow.alignment = .center
+        accompanimentSwitch.addAction(UIAction { [weak self] _ in
+            self?.accompanimentChanged()
+        }, for: .valueChanged)
+
+        originalButton.addAction(UIAction { [weak self] _ in
+            PlayerService.shared.togglePlayPause()
+            self?.refresh()
+        }, for: .touchUpInside)
+        recordButton.addAction(UIAction { [weak self] _ in self?.recordTapped() }, for: .touchUpInside)
+        playbackButton.addAction(UIAction { [weak self] _ in self?.playbackTapped() }, for: .touchUpInside)
+        playbackButton.isEnabled = false
+
+        let buttonRow = UIStackView(arrangedSubviews: [originalButton, recordButton, playbackButton])
+        buttonRow.axis = .horizontal
+        buttonRow.spacing = 10
+        buttonRow.distribution = .fillEqually
+
+        let stack = UIStackView(arrangedSubviews: [
+            songLabel, artistLabel, lyricCard, buttonRow, statusLabel,
+            switchRow, accompanimentNote, roomNote,
+        ])
+        stack.axis = .vertical
+        stack.spacing = 16
+        stack.alignment = .fill
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+        ])
+        refresh()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refresh()
+        refreshTimer?.invalidate()
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        if isRecording { stopRecording() }
+        recordingPlayer?.stop()
+        restoreVolumeIfNeeded()
+        accompanimentSwitch.isOn = false
+    }
+
+    private func refresh() {
+        let player = PlayerService.shared
+        guard let track = player.currentTrack else {
+            songLabel.text = "暂无正在播放的歌曲"
+            artistLabel.text = "先在任意页面播放一首歌，再回来跟唱"
+            previousLyricLabel.text = ""
+            currentLyricLabel.text = "歌词将在这里大字显示"
+            nextLyricLabel.text = ""
+            return
+        }
+        songLabel.text = track.name
+        artistLabel.text = track.artistNames.isEmpty ? "未知歌手" : track.artistNames
+        guard let lyrics = player.lyrics, lyrics.hasUsableLyrics else {
+            previousLyricLabel.text = ""
+            currentLyricLabel.text = "这首歌暂时没有可用歌词"
+            nextLyricLabel.text = "可以先听原唱跟唱，或换一首有歌词的歌"
+            return
+        }
+        let index = lyrics.activeIndex(at: player.progress) ?? 0
+        previousLyricLabel.text = index > 0 ? lyrics.lines[index - 1].text : ""
+        currentLyricLabel.text = lyrics.lines[index].text
+        nextLyricLabel.text = index + 1 < lyrics.lines.count ? lyrics.lines[index + 1].text : ""
+    }
+
+    private func accompanimentChanged() {
+        let player = PlayerService.shared
+        if accompanimentSwitch.isOn {
+            volumeBeforeAccompaniment = player.volume
+            player.volume = min(player.volume, 0.35)
+            statusLabel.text = "伴奏模式已开：原唱音量已调低（非真人声消除）"
+        } else {
+            restoreVolumeIfNeeded()
+            statusLabel.text = "伴奏模式已关：原唱音量已恢复"
+        }
+    }
+
+    private func restoreVolumeIfNeeded() {
+        if let volume = volumeBeforeAccompaniment {
+            PlayerService.shared.volume = volume
+            volumeBeforeAccompaniment = nil
+        }
+    }
+
+    private func recordTapped() {
+        if isRecording {
+            stopRecording()
+            return
+        }
+        extraRequestRecordPermission { [weak self] granted in
+            guard let self else { return }
+            if granted {
+                self.startRecording()
+            } else {
+                extraShowMicrophoneDenied(on: self)
+            }
+        }
+    }
+
+    private func startRecording() {
+        do {
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+            try audioSession.setActive(true)
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("uaena-karaoke-\(Int(Date().timeIntervalSince1970)).m4a")
+            let settings: [String: Any] = [
+                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                AVSampleRateKey: 44100,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+            ]
+            let newRecorder = try AVAudioRecorder(url: url, settings: settings)
+            newRecorder.delegate = self
+            newRecorder.prepareToRecord()
+            guard newRecorder.record() else {
+                statusLabel.text = "录音启动失败，请重试"
+                return
+            }
+            recorder = newRecorder
+            recordingURL = url
+            isRecording = true
+            recordButton.configuration?.title = "停止录音"
+            statusLabel.text = "正在录音…跟着歌词唱吧"
+        } catch {
+            statusLabel.text = "录音启动失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func stopRecording() {
+        recorder?.stop()
+        recorder = nil
+        isRecording = false
+        recordButton.configuration?.title = "开始录音"
+        playbackButton.isEnabled = recordingURL != nil
+        statusLabel.text = "录音完成，点「回放录音」听听效果"
+    }
+
+    private func playbackTapped() {
+        if let player = recordingPlayer, player.isPlaying {
+            player.stop()
+            playbackButton.configuration?.title = "回放录音"
+            return
+        }
+        guard let recordingURL else {
+            statusLabel.text = "还没有录音，先录一段吧"
+            return
+        }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try AVAudioSession.sharedInstance().setActive(true)
+            let player = try AVAudioPlayer(contentsOf: recordingURL)
+            player.delegate = self
+            player.prepareToPlay()
+            player.play()
+            recordingPlayer = player
+            playbackButton.configuration?.title = "停止回放"
+            statusLabel.text = "正在回放你的录音"
+        } catch {
+            statusLabel.text = "回放失败：\(error.localizedDescription)"
+        }
+    }
+
+    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self, !flag else { return }
+            self.statusLabel.text = "录音未成功完成，请重试"
+            self.playbackButton.isEnabled = false
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            self?.playbackButton.configuration?.title = "回放录音"
+        }
+    }
+}
+
+// MARK: - 4. 喜马拉雅相声专区
+
+/// 喜马拉雅相声专辑（只取相声关键词的公开搜索结果）。
+private struct XimalayaAlbum {
+    var id: Int64
+    var title: String
+    var cover: String?
+    var playCount: Int64
+    var nickname: String
+    var trackCount: Int
+    var isPaid: Bool
+}
+
+/// 喜马拉雅相声曲目；playURL 为空表示付费或接口未给出免费地址，不绕过。
+private struct XimalayaTrack {
+    var id: Int64
+    var title: String
+    var duration: Double
+    var playURL: String?
+    var isPaid: Bool
+    var playCount: Int64
+}
+
+/// 喜马拉雅公开接口（实测 2026-12-11）：
+/// - 专辑搜索 search.ximalaya.com/front/v1?core=album&kw=相声 可用；
+/// - 专辑曲目 www.ximalaya.com/revision/play/album 返回空列表、
+///   revision/album/v1/getTracksList 需要登录，均不可用；
+/// - mobile.ximalaya.com/mobile/others/ca/album/track/{id}/true/{page}/{size}
+///   可用，曲目含 playPathAacv224 / playUrl64 等免费地址（http 升级 https 后可播）。
+/// 官方不开放第三方账号登录与收听时长同步，本页不做假同步，界面已如实说明。
+@MainActor
+final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let statusLabel = extraMakeLabel("正在加载相声专辑…", size: 14,
+                                             color: .secondaryLabel, alignment: .center)
+    private let noteLabel = extraMakeLabel(
+        "未与喜马拉雅账号关联，收听时长不同步；付费内容不提供播放。",
+        size: 12, color: .secondaryLabel, alignment: .center)
+    private let loadMoreButton = extraMakeButton("加载更多专辑", prominent: false)
+
+    private var albums: [XimalayaAlbum] = []
+    private var page = 1
+    private var isLoading = false
+    private var hasMore = true
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "喜马拉雅相声"
+        extraInstallGradient(on: self)
+        tableView.backgroundColor = .clear
+        tableView.separatorStyle = .none
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "album")
+        tableView.rowHeight = 92
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        noteLabel.translatesAutoresizingMaskIntoConstraints = false
+        loadMoreButton.translatesAutoresizingMaskIntoConstraints = false
+        loadMoreButton.addAction(UIAction { [weak self] _ in self?.loadAlbums(reset: false) },
+                                 for: .touchUpInside)
+        view.addSubview(tableView)
+        view.addSubview(statusLabel)
+        view.addSubview(noteLabel)
+        view.addSubview(loadMoreButton)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            loadMoreButton.topAnchor.constraint(equalTo: tableView.bottomAnchor, constant: 8),
+            loadMoreButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            noteLabel.topAnchor.constraint(equalTo: loadMoreButton.bottomAnchor, constant: 8),
+            noteLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            noteLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            noteLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+            statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            statusLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+        ])
+        loadAlbums(reset: true)
+    }
+
+    private func loadAlbums(reset: Bool) {
+        guard !isLoading else { return }
+        if reset {
+            page = 1
+            hasMore = true
+        }
+        guard hasMore else { return }
+        isLoading = true
+        loadMoreButton.isEnabled = false
+        if albums.isEmpty { statusLabel.isHidden = false }
+        let requestPage = page
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isLoading = false
+                self.loadMoreButton.isEnabled = self.hasMore
+            }
+            do {
+                let fetched = try await Self.fetchAlbums(page: requestPage)
+                if reset { self.albums = fetched } else { self.albums.append(contentsOf: fetched) }
+                self.hasMore = fetched.count >= 20
+                self.page = requestPage + 1
+                self.statusLabel.isHidden = !self.albums.isEmpty
+                self.statusLabel.text = self.albums.isEmpty ? "暂时没有找到相声专辑，稍后再试" : ""
+                self.loadMoreButton.isHidden = !self.hasMore
+                self.tableView.reloadData()
+            } catch {
+                self.statusLabel.isHidden = false
+                self.statusLabel.text = "加载失败：\(error.localizedDescription)\n检查网络后点「加载更多专辑」重试"
+                self.loadMoreButton.isHidden = false
+            }
+        }
+    }
+
+    private static func fetchAlbums(page: Int) async throws -> [XimalayaAlbum] {
+        var components = URLComponents(string: "https://search.ximalaya.com/front/v1")
+        components?.queryItems = [
+            URLQueryItem(name: "core", value: "album"),
+            URLQueryItem(name: "kw", value: "相声"),
+            URLQueryItem(name: "page", value: "\(page)"),
+            URLQueryItem(name: "rows", value: "20"),
+            URLQueryItem(name: "condition", value: "relation"),
+            URLQueryItem(name: "device", value: "iPhone"),
+        ]
+        guard let url = components?.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                         forHTTPHeaderField: "User-Agent")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let response = root["response"] as? [String: Any],
+              let docs = response["docs"] as? [[String: Any]] else {
+            throw URLError(.cannotParseResponse)
+        }
+        return docs.compactMap { doc in
+            guard let id = extraInt64(doc["id"]) else { return nil }
+            let rawTitle = (doc["title"] as? String) ?? "未命名专辑"
+            return XimalayaAlbum(
+                id: id,
+                title: rawTitle.replacingOccurrences(of: "<em>", with: "")
+                    .replacingOccurrences(of: "</em>", with: ""),
+                cover: doc["cover_path"] as? String,
+                playCount: extraInt64(doc["play"]) ?? 0,
+                nickname: (doc["nickname"] as? String) ?? "",
+                trackCount: Int(extraInt64(doc["tracks"]) ?? 0),
+                isPaid: (doc["is_paid"] as? Bool) ?? false)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        albums.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "album", for: indexPath)
+        let album = albums[indexPath.row]
+        cell.backgroundColor = .clear
+        cell.selectionStyle = .none
+        cell.contentView.subviews.forEach { $0.removeFromSuperview() }
+
+        let card = ExtraGlassCardView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        let cover = UIImageView()
+        cover.contentMode = .scaleAspectFill
+        cover.clipsToBounds = true
+        cover.layer.cornerRadius = 12
+        cover.backgroundColor = UIColor.white.withAlphaComponent(0.25)
+        cover.translatesAutoresizingMaskIntoConstraints = false
+        ExtraImageLoader.load(album.cover, into: cover)
+        let paidMark = album.isPaid ? " · 付费专辑" : ""
+        let titleLabel = extraMakeLabel(album.title, size: 15, weight: .semibold, lines: 2)
+        let metaLabel = extraMakeLabel(
+            "\(album.nickname) · 播放 \(extraFormatPlayCount(album.playCount)) · \(album.trackCount) 集\(paidMark)",
+            size: 12, color: .secondaryLabel, lines: 1)
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, metaLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 5
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        card.contentView.addSubview(cover)
+        card.contentView.addSubview(textStack)
+        cell.contentView.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 5),
+            card.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -5),
+            card.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
+            cover.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 10),
+            cover.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -10),
+            cover.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 10),
+            cover.widthAnchor.constraint(equalToConstant: 62),
+            textStack.leadingAnchor.constraint(equalTo: cover.trailingAnchor, constant: 12),
+            textStack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -12),
+            textStack.centerYAnchor.constraint(equalTo: card.contentView.centerYAnchor),
+        ])
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        let album = albums[indexPath.row]
+        navigationController?.pushViewController(
+            XimalayaAlbumTracksViewController(album: album), animated: true)
+    }
+}
+
+/// 相声专辑曲目页：点曲目用 AVPlayer 播放免费音频，底部播放/暂停。
+@MainActor
+private final class XimalayaAlbumTracksViewController: UIViewController,
+    UITableViewDataSource, UITableViewDelegate {
+    private let album: XimalayaAlbum
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let statusLabel = extraMakeLabel("正在加载曲目…", size: 14,
+                                             color: .secondaryLabel, alignment: .center)
+    private let nowPlayingLabel = extraMakeLabel("点一集开始播放", size: 14, weight: .semibold, lines: 1)
+    private let playPauseButton = extraMakeButton("播放", symbol: "play.fill")
+    private let loadMoreButton = extraMakeButton("加载更多曲目", prominent: false)
+
+    private var tracks: [XimalayaTrack] = []
+    private var page = 1
+    private var isLoading = false
+    private var hasMore = true
+    private var player: AVPlayer?
+    private var currentTrackID: Int64?
+    private var timeObserver: Any?
+
+    init(album: XimalayaAlbum) {
+        self.album = album
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = album.title
+        extraInstallGradient(on: self)
+        tableView.backgroundColor = .clear
+        tableView.separatorStyle = .none
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "track")
+        tableView.rowHeight = 68
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let playerCard = ExtraGlassCardView()
+        playerCard.translatesAutoresizingMaskIntoConstraints = false
+        nowPlayingLabel.translatesAutoresizingMaskIntoConstraints = false
+        playPauseButton.translatesAutoresizingMaskIntoConstraints = false
+        playPauseButton.addAction(UIAction { [weak self] _ in self?.playPauseTapped() },
+                                  for: .touchUpInside)
+        playerCard.contentView.addSubview(nowPlayingLabel)
+        playerCard.contentView.addSubview(playPauseButton)
+        NSLayoutConstraint.activate([
+            nowPlayingLabel.leadingAnchor.constraint(equalTo: playerCard.contentView.leadingAnchor, constant: 14),
+            nowPlayingLabel.centerYAnchor.constraint(equalTo: playerCard.contentView.centerYAnchor),
+            playPauseButton.leadingAnchor.constraint(equalTo: nowPlayingLabel.trailingAnchor, constant: 10),
+            playPauseButton.trailingAnchor.constraint(equalTo: playerCard.contentView.trailingAnchor, constant: -10),
+            playPauseButton.topAnchor.constraint(equalTo: playerCard.contentView.topAnchor, constant: 8),
+            playPauseButton.bottomAnchor.constraint(equalTo: playerCard.contentView.bottomAnchor, constant: -8),
+        ])
+
+        loadMoreButton.translatesAutoresizingMaskIntoConstraints = false
+        loadMoreButton.addAction(UIAction { [weak self] _ in self?.loadTracks(reset: false) },
+                                 for: .touchUpInside)
+        view.addSubview(tableView)
+        view.addSubview(statusLabel)
+        view.addSubview(loadMoreButton)
+        view.addSubview(playerCard)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            loadMoreButton.topAnchor.constraint(equalTo: tableView.bottomAnchor, constant: 8),
+            loadMoreButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            playerCard.topAnchor.constraint(equalTo: loadMoreButton.bottomAnchor, constant: 10),
+            playerCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            playerCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            playerCard.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+            statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            statusLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+        ])
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(playbackFailed(_:)),
+            name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
+        loadTracks(reset: true)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // 离开曲目页就停掉相声，避免与 App 内音乐同时出声。
+        if isMovingFromParent {
+            player?.pause()
+            playPauseButton.configuration?.title = "播放"
+        }
+    }
+
+    @objc private func playbackFailed(_ notification: Notification) {
+        statusLabel.isHidden = false
+        statusLabel.text = "这一集播放失败，可能是付费内容或地址已失效"
+        playPauseButton.configuration?.title = "播放"
+    }
+
+    private func loadTracks(reset: Bool) {
+        guard !isLoading else { return }
+        if reset {
+            page = 1
+            hasMore = true
+        }
+        guard hasMore else { return }
+        isLoading = true
+        loadMoreButton.isEnabled = false
+        if tracks.isEmpty { statusLabel.isHidden = false }
+        let requestPage = page
+        let albumID = album.id
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isLoading = false
+                self.loadMoreButton.isEnabled = self.hasMore
+            }
+            do {
+                let fetched = try await Self.fetchTracks(albumID: albumID, page: requestPage)
+                if reset { self.tracks = fetched } else { self.tracks.append(contentsOf: fetched) }
+                self.hasMore = fetched.count >= 30
+                self.page = requestPage + 1
+                self.statusLabel.isHidden = !self.tracks.isEmpty
+                self.statusLabel.text = self.tracks.isEmpty
+                    ? "这个专辑暂时没有可播曲目，可能已下架或需要付费" : ""
+                self.loadMoreButton.isHidden = !self.hasMore
+                self.tableView.reloadData()
+            } catch {
+                self.statusLabel.isHidden = false
+                self.statusLabel.text = "曲目加载失败：\(error.localizedDescription)"
+                self.loadMoreButton.isHidden = false
+            }
+        }
+    }
+
+    private static func fetchTracks(albumID: Int64, page: Int) async throws -> [XimalayaTrack] {
+        let urlString = "https://mobile.ximalaya.com/mobile/others/ca/album/track/\(albumID)/true/\(page)/30"
+        guard let url = URL(string: urlString) else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                         forHTTPHeaderField: "User-Agent")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tracksObject = root["tracks"] as? [String: Any],
+              let list = tracksObject["list"] as? [[String: Any]] else {
+            throw URLError(.cannotParseResponse)
+        }
+        return list.compactMap { item in
+            guard let id = extraInt64(item["trackId"]) else { return nil }
+            let candidates = ["playPathAacv224", "playPathHq", "playPathAacv164", "playUrl64", "playUrl32"]
+            let playURL = candidates
+                .compactMap { item[$0] as? String }
+                .first { !$0.isEmpty }
+                .map(extraHTTPS)
+            return XimalayaTrack(
+                id: id,
+                title: (item["title"] as? String) ?? "未命名曲目",
+                duration: (item["duration"] as? NSNumber)?.doubleValue ?? 0,
+                playURL: playURL,
+                isPaid: (item["isPaid"] as? Bool) ?? false,
+                playCount: extraInt64(item["playtimes"]) ?? 0)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        tracks.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "track", for: indexPath)
+        let track = tracks[indexPath.row]
+        cell.backgroundColor = .clear
+        cell.selectionStyle = .none
+        cell.contentView.subviews.forEach { $0.removeFromSuperview() }
+
+        let card = ExtraGlassCardView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        let isCurrent = track.id == currentTrackID
+        let titleLabel = extraMakeLabel(
+            (isCurrent ? "▶ " : "") + track.title,
+            size: 14, weight: isCurrent ? .bold : .regular, lines: 1)
+        let paidMark = track.isPaid ? " · 付费" : (track.playURL == nil ? " · 暂无免费地址" : "")
+        let metaLabel = extraMakeLabel(
+            "\(extraFormatDuration(track.duration)) · 播放 \(extraFormatPlayCount(track.playCount))\(paidMark)",
+            size: 12, color: .secondaryLabel, lines: 1)
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, metaLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 4
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        card.contentView.addSubview(textStack)
+        cell.contentView.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 4),
+            card.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -4),
+            card.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
+            textStack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 10),
+            textStack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -10),
+            textStack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 14),
+            textStack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -14),
+        ])
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        play(tracks[indexPath.row])
+    }
+
+    private func play(_ track: XimalayaTrack) {
+        guard let playURL = track.playURL, let url = URL(string: playURL) else {
+            extraShowAlert(on: self, title: "这一集暂时不能播",
+                           message: track.isPaid
+                               ? "这是付费内容，本页不绕过付费，请在喜马拉雅官方 App 内收听。"
+                               : "接口没有给出免费播放地址，换一集试试。")
+            return
+        }
+        // 与 App 内音乐互斥，避免两路声音叠在一起。
+        if PlayerService.shared.isPlaying {
+            PlayerService.shared.pause()
+        }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            statusLabel.isHidden = false
+            statusLabel.text = "音频会话启动失败：\(error.localizedDescription)"
+            return
+        }
+        let item = AVPlayerItem(url: url)
+        if let player {
+            player.replaceCurrentItem(with: item)
+        } else {
+            let newPlayer = AVPlayer(playerItem: item)
+            player = newPlayer
+            timeObserver = newPlayer.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.refreshPlayButton() }
+            }
+        }
+        currentTrackID = track.id
+        nowPlayingLabel.text = track.title
+        statusLabel.isHidden = true
+        player?.play()
+        playPauseButton.configuration?.title = "暂停"
+        tableView.reloadData()
+    }
+
+    private func playPauseTapped() {
+        guard let player, currentTrackID != nil else {
+            statusLabel.isHidden = false
+            statusLabel.text = "先点一集相声开始播放"
+            return
+        }
+        if player.timeControlStatus == .playing {
+            player.pause()
+            playPauseButton.configuration?.title = "播放"
+        } else {
+            player.play()
+            playPauseButton.configuration?.title = "暂停"
+        }
+    }
+
+    private func refreshPlayButton() {
+        guard let player else { return }
+        playPauseButton.configuration?.title =
+            player.timeControlStatus == .playing ? "暂停" : "播放"
+    }
+}
+
+/// JSON 数值字段容错读取（Int / Double / 字符串都可能出现）。
+private func extraInt64(_ value: Any?) -> Int64? {
+    if let number = value as? NSNumber { return number.int64Value }
+    if let string = value as? String { return Int64(string) }
+    return nil
+}
+#endif

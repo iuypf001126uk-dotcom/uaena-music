@@ -12,6 +12,21 @@ enum SoundEffectPreset: String, CaseIterable, Identifiable, Sendable {
     case jazz
     case deepBass
     case clearVocal
+    case hiphop
+    case rnb
+    case folk
+    case metal
+    case dance
+    case acoustic
+    case piano
+    case violin
+    case night
+    case car
+    case headphone
+    case speaker
+    case live
+    case podcast
+    case bright
     case custom
 
     var id: String { rawValue }
@@ -26,6 +41,21 @@ enum SoundEffectPreset: String, CaseIterable, Identifiable, Sendable {
         case .jazz: return String(localized: "爵士")
         case .deepBass: return String(localized: "超重低音")
         case .clearVocal: return String(localized: "清澈人声")
+        case .hiphop: return String(localized: "嘻哈")
+        case .rnb: return String(localized: "R&B")
+        case .folk: return String(localized: "民谣")
+        case .metal: return String(localized: "金属")
+        case .dance: return String(localized: "舞曲")
+        case .acoustic: return String(localized: "原声现场")
+        case .piano: return String(localized: "钢琴")
+        case .violin: return String(localized: "弦乐")
+        case .night: return String(localized: "深夜")
+        case .car: return String(localized: "车载")
+        case .headphone: return String(localized: "耳机")
+        case .speaker: return String(localized: "音箱")
+        case .live: return String(localized: "演唱会")
+        case .podcast: return String(localized: "播客有声")
+        case .bright: return String(localized: "明亮通透")
         case .custom: return String(localized: "自定义")
         }
     }
@@ -40,6 +70,21 @@ enum SoundEffectPreset: String, CaseIterable, Identifiable, Sendable {
         case .jazz: return "pianokeys"
         case .deepBass: return "speaker.wave.3.fill"
         case .clearVocal: return "mic.fill"
+        case .hiphop: return "music.mic"
+        case .rnb: return "heart.fill"
+        case .folk: return "guitars"
+        case .metal: return "bolt.fill"
+        case .dance: return "speaker.wave.3.fill"
+        case .acoustic: return "music.note.house.fill"
+        case .piano: return "pianokeys.inverse"
+        case .violin: return "music.quarternote.3"
+        case .night: return "moon.stars.fill"
+        case .car: return "car.fill"
+        case .headphone: return "headphones"
+        case .speaker: return "hifispeaker.fill"
+        case .live: return "person.3.fill"
+        case .podcast: return "mic.badge.plus"
+        case .bright: return "sun.max.fill"
         case .custom: return "slider.vertical.3"
         }
     }
@@ -62,6 +107,36 @@ enum SoundEffectPreset: String, CaseIterable, Identifiable, Sendable {
             return String(localized: "显著增强低频下潜与弹性，适合强节奏音乐")
         case .clearVocal:
             return String(localized: "收紧低频并抬升中高频，让歌声更靠前")
+        case .hiphop:
+            return String(localized: "低频厚重、人声靠前，适合说唱与律动")
+        case .rnb:
+            return String(localized: "温暖低频与顺滑中高频，适合抒情节奏蓝调")
+        case .folk:
+            return String(localized: "突出木吉他与人声的自然质感")
+        case .metal:
+            return String(localized: "双踩低频与失真吉他亮度拉满")
+        case .dance:
+            return String(localized: "四四拍低频冲击与高频空气感")
+        case .acoustic:
+            return String(localized: "保留现场空间与乐器原味")
+        case .piano:
+            return String(localized: "突出钢琴中频颗粒与高频泛音")
+        case .violin:
+            return String(localized: "弦乐丝滑感，中高频柔和提升")
+        case .night:
+            return String(localized: "压低高频刺激，适合夜晚小音量")
+        case .car:
+            return String(localized: "补偿路噪，低频与人声一起抬升")
+        case .headphone:
+            return String(localized: "耳机听感优化，声场更开阔")
+        case .speaker:
+            return String(localized: "小音箱补低频与清晰度")
+        case .live:
+            return String(localized: "现场氛围，低频包围与欢呼高频")
+        case .podcast:
+            return String(localized: "人声清晰优先，压低频轰鸣")
+        case .bright:
+            return String(localized: "整体提亮，细节与空气感增强")
         case .custom:
             return String(localized: "按照均衡器设置调整各个频段")
         }
@@ -85,6 +160,36 @@ enum SoundEffectPreset: String, CaseIterable, Identifiable, Sendable {
             return EqualizerConfiguration(gains: [6, 5, 4, 2, 0, -1, -2, -2, -1, 0])
         case .clearVocal:
             return EqualizerConfiguration(gains: [-2, -2, -1, 0, 1, 3, 4, 3, 1, 0])
+        case .hiphop:
+            return EqualizerConfiguration(gains: [5, 4, 2, 1, -1, 0, 1, 2, 2, 1])
+        case .rnb:
+            return EqualizerConfiguration(gains: [3, 3, 2, 1, 0, 1, 2, 2, 1, 0])
+        case .folk:
+            return EqualizerConfiguration(gains: [-1, 0, 1, 2, 2, 2, 1, 1, 0, -1])
+        case .metal:
+            return EqualizerConfiguration(gains: [4, 3, 1, -2, -1, 1, 2, 4, 4, 3])
+        case .dance:
+            return EqualizerConfiguration(gains: [5, 4, 2, 0, -1, 0, 1, 3, 4, 3])
+        case .acoustic:
+            return EqualizerConfiguration(gains: [0, 1, 1, 1, 1, 1, 1, 1, 1, 0])
+        case .piano:
+            return EqualizerConfiguration(gains: [-1, 0, 0, 1, 2, 2, 2, 2, 1, 0])
+        case .violin:
+            return EqualizerConfiguration(gains: [-2, -1, 0, 0, 1, 2, 3, 3, 2, 1])
+        case .night:
+            return EqualizerConfiguration(gains: [2, 2, 1, 0, 0, 0, -1, -2, -3, -4])
+        case .car:
+            return EqualizerConfiguration(gains: [4, 3, 2, 1, 1, 2, 2, 1, 0, 0])
+        case .headphone:
+            return EqualizerConfiguration(gains: [2, 1, 0, 0, -1, 0, 1, 2, 3, 2])
+        case .speaker:
+            return EqualizerConfiguration(gains: [4, 3, 1, 0, 0, 1, 2, 2, 1, 0])
+        case .live:
+            return EqualizerConfiguration(gains: [3, 2, 1, 0, 0, 1, 2, 3, 3, 2])
+        case .podcast:
+            return EqualizerConfiguration(gains: [-4, -3, -1, 1, 3, 4, 3, 2, 0, -2])
+        case .bright:
+            return EqualizerConfiguration(gains: [0, 0, -1, -1, 0, 1, 3, 4, 5, 4])
         case .custom:
             return custom
         }

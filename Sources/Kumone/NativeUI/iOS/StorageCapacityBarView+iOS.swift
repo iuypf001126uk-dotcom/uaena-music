@@ -107,7 +107,7 @@ private final class TrackView: UIView {
             addSubview(segment)
         }
         for divider in dividers {
-            divider.backgroundColor = .secondarySystemGroupedBackground
+            divider.backgroundColor = UIColor.white.withAlphaComponent(0.55)
             addSubview(divider)
         }
     }

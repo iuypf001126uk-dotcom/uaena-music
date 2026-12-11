@@ -13,7 +13,7 @@ final class ToplistsViewController: UIViewController, UICollectionViewDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.title = String(localized: "排行榜")
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         let layout = UICollectionViewCompositionalLayout { _, environment in
             let grid = BrowseLayout.grid(environment: environment, minColumn: 300, maxColumn: 420,
                                          regularSpacing: (20, 20), forceAdaptive: true) { _, _ in ToplistCardView.height }

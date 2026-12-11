@@ -85,9 +85,8 @@ final class AmbientTintView: UIView {
     }
 }
 
-/// Bright lilac backdrop behind the browse pages: the high-transparency
-/// clear glass needs something luminous to refract. Pastel in light mode,
-/// luminous lilac (never black/grey) in dark mode.
+/// 高透明液态玻璃的页面背板：浅色清透丁香/粉紫柔和渐变，深色低饱和
+/// 深紫灰渐变——绝不纯黑死黑、绝不深色玻璃氛围。玻璃表面透出的就是它。
 final class GlassBackdropView: UIView {
     private let gradient = CAGradientLayer()
     private let glow = CAGradientLayer()
@@ -129,13 +128,14 @@ final class GlassBackdropView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if dark {
+            // 深色：低饱和深紫灰，有色相、有光感，不是黑。
             gradient.colors = [
-                UIColor(red: 0.36, green: 0.24, blue: 0.58, alpha: 1).cgColor,
-                UIColor(red: 0.22, green: 0.16, blue: 0.44, alpha: 1).cgColor,
-                UIColor(red: 0.30, green: 0.18, blue: 0.40, alpha: 1).cgColor,
+                UIColor(red: 0.24, green: 0.20, blue: 0.36, alpha: 1).cgColor,
+                UIColor(red: 0.17, green: 0.15, blue: 0.27, alpha: 1).cgColor,
+                UIColor(red: 0.21, green: 0.16, blue: 0.29, alpha: 1).cgColor,
             ]
-            glow.colors = [UIColor(red: 0.85, green: 0.55, blue: 0.95, alpha: 0.45).cgColor,
-                           UIColor(red: 0.85, green: 0.55, blue: 0.95, alpha: 0).cgColor]
+            glow.colors = [UIColor(red: 0.78, green: 0.58, blue: 0.95, alpha: 0.32).cgColor,
+                           UIColor(red: 0.78, green: 0.58, blue: 0.95, alpha: 0).cgColor]
         } else {
             gradient.colors = [
                 UIColor(red: 0.96, green: 0.92, blue: 1.00, alpha: 1).cgColor,
@@ -147,6 +147,20 @@ final class GlassBackdropView: UIView {
         }
         gradient.locations = [0, 0.55, 1]
         CATransaction.commit()
+    }
+}
+
+extension UIViewController {
+    /// 页面级高透明底：铺一层丁香渐变背板并把 view 设为透明，替代
+    /// systemBackground 实心底（深色下即纯黑）。在 viewDidLoad 最前面、
+    /// 添加其它子视图之前调用；重复调用只铺一次。
+    func installGlassBackdrop() {
+        view.backgroundColor = .clear
+        guard !view.subviews.contains(where: { $0 is GlassBackdropView }) else { return }
+        let backdrop = GlassBackdropView()
+        backdrop.frame = view.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(backdrop, at: 0)
     }
 }
 #endif

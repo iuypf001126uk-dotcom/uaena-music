@@ -40,7 +40,7 @@ final class ArtistSongsViewController: UIViewController {
         navigationItem.title = artistName.isEmpty ? String(localized: "全部歌曲")
                                                   : "\(artistName) · \(String(localized: "全部歌曲"))"
         navigationItem.largeTitleDisplayMode = .never
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         addChild(list)
         list.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(list.view)

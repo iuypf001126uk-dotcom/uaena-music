@@ -44,7 +44,7 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         var configuration = UICollectionLayoutListConfiguration(appearance: .plain)
         configuration.headerMode = .supplementary
         let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
@@ -128,6 +128,7 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
                 content.text = playlists[id]?.name
             }
             cell.contentConfiguration = content
+            cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionHeader
@@ -137,6 +138,7 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
                 content.text = Self.title(of: category)
             }
             header.contentConfiguration = content
+            header.backgroundConfiguration = .clear()
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { view, indexPath, item in
             view.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: item)

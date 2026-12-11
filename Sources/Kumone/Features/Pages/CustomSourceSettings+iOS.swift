@@ -82,8 +82,22 @@ final class CustomSourceDetailController: SettingsListController {
             textRow("status", String(localized: "状态"), item.status.summary,
                     color: item.status.isFailure ? .systemRed : (item.status.isReady ? .systemGreen : .secondaryLabel)),
         ]
+        if let platformQuality = item.platformQualitySummary {
+            status.append(textRow("platformQuality", String(localized: "支持平台 · 最高音质"), platformQuality))
+        }
+        if item.isVerifying {
+            status.append(textRow("latency", String(localized: "延迟"), String(localized: "正在测速…")))
+        } else if let ms = item.displayLatencyMS {
+            status.append(textRow("latency", String(localized: "延迟"),
+                                  String(localized: "\(ms) ms"), color: item.latencyTier.uiColor))
+        }
         if let error = item.lastError, error != failureMessage(item.status) {
-            status.append(textRow("lastError", String(localized: "最近错误"), error, color: .systemRed))
+            // 中文友好提示在前，英文原文单独一行供排查（列表只显示中文）。
+            let friendly = CustomSourceFriendlyError.message(for: error)
+            status.append(textRow("lastError", String(localized: "最近错误"), friendly, color: .systemRed))
+            if friendly != error {
+                status.append(textRow("lastErrorRaw", String(localized: "原始错误"), error))
+            }
         }
         var test = SettingsRow(id: "verify", title: String(localized: "测试"),
                                kind: .button(destructive: false, busy: verifying) { [weak self] in self?.verify() })
@@ -216,7 +230,7 @@ final class CustomSourceLogController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         textView.isEditable = false
         textView.backgroundColor = .clear
         textView.font = .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .regular)
@@ -282,7 +296,7 @@ final class CustomSourceScriptEditorController: UIViewController, UITextViewDele
         super.viewDidLoad()
         title = String(localized: "粘贴脚本")
         navigationItem.largeTitleDisplayMode = .never
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         textView.font = .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .regular)
         textView.adjustsFontForContentSizeCategory = true
         textView.autocapitalizationType = .none
@@ -332,6 +346,97 @@ final class CustomSourceScriptEditorController: UIViewController, UITextViewDele
         } catch {
             ToastCenter.shared.show(error.localizedDescription)
         }
+    }
+}
+
+extension CustomSourceLatencyTier {
+    /// 延迟颜色分级：快绿 / 中橙 / 慢红 / 失败·未测·测速中灰。
+    var uiColor: UIColor {
+        switch self {
+        case .fast: return .systemGreen
+        case .medium: return .systemOrange
+        case .slow: return .systemRed
+        case .failed, .untested, .verifying: return .secondaryLabel
+        }
+    }
+}
+
+/// 音源管理列表的一行（照参考形态）：状态点 + 名称 + 延迟 ms（测速后
+/// 显示、颜色分级）/ 版本·作者 / 支持平台·最高音质·可用状态·成功率，
+/// 右侧开关。设置页音源区接线时以 .custom 行嵌入即可；底部本地导入/
+/// 在线导入入口保留在设置页原有导入行。
+final class CustomSourceListRowView: UIView {
+    private let dotView = UIView()
+    private let nameLabel = UILabel()
+    private let latencyLabel = UILabel()
+    private let detailLabel = UILabel()
+    private let toggle = UISwitch()
+    private var onToggle: ((Bool) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        dotView.layer.cornerRadius = 4
+        dotView.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.font = .preferredFont(forTextStyle: .body)
+        nameLabel.adjustsFontForContentSizeCategory = true
+        latencyLabel.font = .preferredFont(forTextStyle: .subheadline)
+        latencyLabel.adjustsFontForContentSizeCategory = true
+        detailLabel.font = .preferredFont(forTextStyle: .footnote)
+        detailLabel.textColor = .secondaryLabel
+        detailLabel.adjustsFontForContentSizeCategory = true
+        detailLabel.numberOfLines = 0
+        let titleRow = UIStackView(arrangedSubviews: [nameLabel, latencyLabel])
+        titleRow.axis = .horizontal
+        titleRow.spacing = 8
+        let textStack = UIStackView(arrangedSubviews: [titleRow, detailLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 2
+        let row = UIStackView(arrangedSubviews: [dotView, textStack, toggle])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 10
+        addPinnedSubview(row, insets: UIEdgeInsets(top: 4, left: 0, bottom: 4, right: 0))
+        NSLayoutConstraint.activate([
+            dotView.widthAnchor.constraint(equalToConstant: 8),
+            dotView.heightAnchor.constraint(equalToConstant: 8),
+        ])
+        toggle.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onToggle?(self.toggle.isOn)
+        }, for: .valueChanged)
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(item: CustomSourceItem, onToggle: @escaping (Bool) -> Void) {
+        self.onToggle = onToggle
+        nameLabel.text = item.metadata.name
+        nameLabel.textColor = item.isEnabled ? .label : .secondaryLabel
+        toggle.isOn = item.isEnabled
+        toggle.accessibilityLabel = item.metadata.name
+        dotView.backgroundColor = !item.isEnabled ? .tertiaryLabel
+            : item.isVerifying ? .systemOrange
+            : item.status.isFailure ? .systemRed
+            : item.status.isReady ? .systemGreen : .tertiaryLabel
+        if item.isVerifying {
+            latencyLabel.text = String(localized: "正在测速…")
+            latencyLabel.textColor = .secondaryLabel
+        } else if let ms = item.displayLatencyMS {
+            latencyLabel.text = "\(ms) ms"
+            latencyLabel.textColor = item.latencyTier.uiColor
+        } else if item.latencyTier == .failed {
+            latencyLabel.text = String(localized: "测速失败")
+            latencyLabel.textColor = CustomSourceLatencyTier.failed.uiColor
+        } else {
+            latencyLabel.text = nil
+        }
+        // 版本·作者 / 平台·最高音质·可用状态·成功率（与 listSubtitle 同源，
+        // 去掉行首状态点符号，点已单独绘制）。
+        detailLabel.text = item.listSubtitle
+            .replacingOccurrences(of: item.statusDotSymbol + " · ", with: "")
+        accessibilityLabel = "\(item.metadata.name)，\(detailLabel.text ?? "")"
     }
 }
 #endif

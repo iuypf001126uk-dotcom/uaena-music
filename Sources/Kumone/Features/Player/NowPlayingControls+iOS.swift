@@ -260,14 +260,31 @@ final class NowPlayingSecondaryControlsRow: UIStackView {
                                         tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
     let queue = NowPlayingCircleButton(symbol: "list.bullet", pointSize: 17, diameter: 44,
                                        tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
+    /// 音质选择入口：点开「音源优选」半屏页。
+    let quality = NowPlayingCircleButton(symbol: "hifispeaker.2", pointSize: 17, diameter: 44,
+                                         tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         axis = .horizontal
         distribution = .fillEqually
         alignment = .center
-        for view in [lyrics, route, soundEffects, volume, queue] as [UIView] { addArrangedSubview(slot(view)) }
+        for view in [lyrics, route, soundEffects, quality, volume, queue] as [UIView] { addArrangedSubview(slot(view)) }
         queue.accessibilityIdentifier = "nowPlayingQueueButton"
+        quality.accessibilityLabel = String(localized: "音质选择")
+        quality.accessibilityIdentifier = "nowPlayingQualityButton"
+        quality.addAction(UIAction { [weak self] _ in
+            guard let presenter = self?.window?.rootViewController else { return }
+            var top = presenter
+            while let presented = top.presentedViewController { top = presented }
+            let sheet = UINavigationController(rootViewController: SourcePreferenceViewController())
+            sheet.modalPresentationStyle = .pageSheet
+            if let detent = sheet.sheetPresentationController {
+                detent.detents = [.medium(), .large()]
+                detent.prefersGrabberVisible = true
+            }
+            top.present(sheet, animated: true)
+        }, for: .touchUpInside)
         heightAnchor.constraint(equalToConstant: 44).isActive = true
         player.$volume.map(Self.volumeSymbol).removeDuplicates()
             .sinkOnMain { [weak self] symbol in self?.volume.setSymbol(symbol) }

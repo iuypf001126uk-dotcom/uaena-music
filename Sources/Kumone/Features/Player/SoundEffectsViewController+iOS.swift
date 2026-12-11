@@ -40,7 +40,7 @@ final class SoundEffectsViewController: UIViewController {
         super.viewDidLoad()
         title = String(localized: "音效")
         navigationItem.largeTitleDisplayMode = .never
-        view.backgroundColor = .systemGroupedBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         // No accent-coloured text here: controls that carry the accent (the
         // checkmark, the switch, the band handles) set it themselves.
         view.tintColor = .label

@@ -41,7 +41,7 @@ final class PlaylistDetailViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.title = ""
 

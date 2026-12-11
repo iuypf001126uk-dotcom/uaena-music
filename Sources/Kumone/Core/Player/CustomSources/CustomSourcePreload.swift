@@ -108,6 +108,52 @@ enum CustomSourcePreload {
       for (let i = 0; i < b.length; i++) if (b[i] !== this[i]) return false
       return true
     }
+    // Node Buffer semantics scripts rely on (Uint8Array's slice/subarray
+    // alone lose the encoding-aware toString and these helpers).
+    slice(start, end) { return asBuffer(new Uint8Array(this).slice(start, end)) }
+    subarray(start, end) { return asBuffer(super.subarray(start, end).slice()) }
+    write(string, offset, length, encoding) {
+      if (typeof offset === 'string') { encoding = offset; offset = 0 }
+      if (typeof length === 'string') { encoding = length; length = undefined }
+      const bytes = bufferFrom(String(string), encoding)
+      const start = Math.max(0, offset || 0)
+      const count = Math.min(bytes.length, length === undefined ? bytes.length : length, this.length - start)
+      if (count > 0) this.set(bytes.subarray(0, count), start)
+      return Math.max(0, count)
+    }
+    copy(target, targetStart, sourceStart, sourceEnd) {
+      const t = toU8(target)
+      const src = this.subarray(sourceStart || 0, sourceEnd === undefined ? this.length : sourceEnd)
+      const count = Math.min(src.length, t.length - (targetStart || 0))
+      if (count > 0) t.set(src.subarray(0, count), targetStart || 0)
+      return Math.max(0, count)
+    }
+    indexOf(value, byteOffset) {
+      if (typeof value === 'number') return super.indexOf(value, byteOffset)
+      const needle = typeof value === 'string' ? native.utf8Encode(value) : toU8(value)
+      if (needle.length === 0) return Math.min(Math.max(byteOffset || 0, 0), this.length)
+      outer: for (let i = Math.max(byteOffset || 0, 0); i + needle.length <= this.length; i++) {
+        for (let j = 0; j < needle.length; j++) if (this[i + j] !== needle[j]) continue outer
+        return i
+      }
+      return -1
+    }
+    includes(value, byteOffset) { return this.indexOf(value, byteOffset) !== -1 }
+    readUInt8(offset) { return this[offset || 0] }
+    readUInt16BE(offset) { const o = offset || 0; return (this[o] << 8) | this[o + 1] }
+    readUInt16LE(offset) { const o = offset || 0; return this[o] | (this[o + 1] << 8) }
+    readUInt32BE(offset) { const o = offset || 0; return ((this[o] << 24) | (this[o + 1] << 16) | (this[o + 2] << 8) | this[o + 3]) >>> 0 }
+    readUInt32LE(offset) { const o = offset || 0; return (this[o] | (this[o + 1] << 8) | (this[o + 2] << 16) | (this[o + 3] << 24)) >>> 0 }
+    readInt8(offset) { const v = this[offset || 0]; return v > 127 ? v - 256 : v }
+    readInt16BE(offset) { const v = this.readUInt16BE(offset); return v > 32767 ? v - 65536 : v }
+    readInt16LE(offset) { const v = this.readUInt16LE(offset); return v > 32767 ? v - 65536 : v }
+    readInt32BE(offset) { return this.readUInt32BE(offset) | 0 }
+    readInt32LE(offset) { return this.readUInt32LE(offset) | 0 }
+    writeUInt8(value, offset) { this[offset || 0] = value & 0xff; return (offset || 0) + 1 }
+    writeUInt16BE(value, offset) { const o = offset || 0; this[o] = (value >> 8) & 0xff; this[o + 1] = value & 0xff; return o + 2 }
+    writeUInt16LE(value, offset) { const o = offset || 0; this[o] = value & 0xff; this[o + 1] = (value >> 8) & 0xff; return o + 2 }
+    writeUInt32BE(value, offset) { const o = offset || 0; this[o] = (value >>> 24) & 0xff; this[o + 1] = (value >>> 16) & 0xff; this[o + 2] = (value >>> 8) & 0xff; this[o + 3] = value & 0xff; return o + 4 }
+    writeUInt32LE(value, offset) { const o = offset || 0; this[o] = value & 0xff; this[o + 1] = (value >>> 8) & 0xff; this[o + 2] = (value >>> 16) & 0xff; this[o + 3] = (value >>> 24) & 0xff; return o + 4 }
   }
   const asBuffer = (u8) => {
     if (u8 instanceof LxBuffer) return u8
@@ -154,7 +200,9 @@ enum CustomSourcePreload {
       default: return native.utf8Decode(u8)
     }
   }
-  function bufferFrom(input, encoding) {
+  function bufferFrom(input, encoding, offset, length) {
+    // Node: Buffer.from(arrayBuffer, byteOffset, length) — no encoding.
+    if (typeof encoding === 'number') { length = offset; offset = encoding; encoding = undefined }
     if (typeof input === 'string') {
       switch (normalizeEncoding(encoding)) {
         case 'hex': return asBuffer(hexDecode(input))
@@ -166,7 +214,27 @@ enum CustomSourcePreload {
         default: return asBuffer(native.utf8Encode(input))
       }
     }
+    // Node: Buffer.from(arrayBuffer[, byteOffset[, length]]) and
+    // Buffer.from(buffer) copies.
+    if (input instanceof ArrayBuffer) {
+      const start = Math.max(0, offset || 0)
+      const count = length === undefined ? input.byteLength - start : length
+      return asBuffer(new Uint8Array(input, start, Math.max(0, Math.min(count, input.byteLength - start))).slice())
+    }
     return asBuffer(toU8(input).slice())
+  }
+  const bufferConcat = (list, totalLength) => {
+    const parts = list.map((part) => toU8(part))
+    const total = totalLength === undefined
+      ? parts.reduce((sum, part) => sum + part.length, 0) : totalLength
+    const out = new Uint8Array(total)
+    let at = 0
+    for (const part of parts) {
+      if (at >= total) break
+      out.set(part.subarray(0, total - at), at)
+      at += part.length
+    }
+    return asBuffer(out)
   }
 
   G.btoa = (str) => native.base64Encode(latin1Encode(String(str)))
@@ -181,6 +249,81 @@ enum CustomSourcePreload {
     G.TextDecoder = class TextDecoder {
       get encoding() { return 'utf-8' }
       decode(buf) { return buf === undefined ? '' : native.utf8Decode(toU8(buf)) }
+    }
+  }
+
+  // JavaScriptCore alone has no URL/URLSearchParams (LX desktop's
+  // Electron and mobile's preload environment do); scripts building
+  // signed query strings reach for them unconditionally.
+  if (typeof G.URLSearchParams !== 'function') {
+    G.URLSearchParams = class URLSearchParams {
+      constructor(init) {
+        this._pairs = []
+        if (typeof init === 'string') {
+          const query = init.startsWith('?') ? init.slice(1) : init
+          for (const part of query.split('&')) {
+            if (!part) continue
+            const eq = part.indexOf('=')
+            const decode = (s) => { try { return decodeURIComponent(s.replace(/\+/g, ' ')) } catch (_) { return s } }
+            this._pairs.push(eq === -1 ? [decode(part), ''] : [decode(part.slice(0, eq)), decode(part.slice(eq + 1))])
+          }
+        } else if (init && typeof init === 'object') {
+          if (Array.isArray(init)) for (const [k, v] of init) this.append(k, v)
+          else for (const k of Object.keys(init)) this.append(k, init[k])
+        }
+      }
+      append(name, value) { this._pairs.push([String(name), String(value)]) }
+      set(name, value) {
+        this.delete(name)
+        this._pairs.push([String(name), String(value)])
+      }
+      delete(name) { this._pairs = this._pairs.filter(([k]) => k !== String(name)) }
+      get(name) { const pair = this._pairs.find(([k]) => k === String(name)); return pair ? pair[1] : null }
+      getAll(name) { return this._pairs.filter(([k]) => k === String(name)).map(([, v]) => v) }
+      has(name) { return this._pairs.some(([k]) => k === String(name)) }
+      forEach(callback) { for (const [k, v] of this._pairs) callback(v, k, this) }
+      *entries() { yield* this._pairs }
+      *keys() { for (const [k] of this._pairs) yield k }
+      *values() { for (const [, v] of this._pairs) yield v }
+      [Symbol.iterator]() { return this.entries() }
+      toString() {
+        return this._pairs
+          .map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v))
+          .join('&')
+      }
+    }
+  }
+  if (typeof G.URL !== 'function') {
+    G.URL = class URL {
+      constructor(url, base) {
+        let text = String(url)
+        if (base !== undefined && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(text)) {
+          const b = new G.URL(String(base))
+          text = text.startsWith('//') ? b.protocol + text
+            : text.startsWith('/') ? b.origin + text
+            : b.origin + b.pathname.replace(/[^/]*$/, '') + text
+        }
+        const match = /^([a-zA-Z][a-zA-Z0-9+.-]*:)?(\/\/([^/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/.exec(text)
+        if (!match || !match[1]) throw new TypeError('Invalid URL: ' + text)
+        this.protocol = match[1].toLowerCase()
+        this.host = match[3] || ''
+        const hostParts = this.host.split(':')
+        this.hostname = hostParts[0] || ''
+        this.port = hostParts[1] || ''
+        this.pathname = match[4] || (this.host ? '/' : '')
+        this.search = match[5] || ''
+        this.hash = match[6] || ''
+        this.origin = this.host ? this.protocol + '//' + this.host : 'null'
+        this.searchParams = new G.URLSearchParams(this.search)
+      }
+      get href() {
+        const search = this.searchParams.toString()
+        return this.protocol + (this.host ? '//' + this.host : '') + this.pathname
+          + (search ? '?' + search : '') + this.hash
+      }
+      set href(value) { Object.assign(this, new G.URL(String(value))) }
+      toString() { return this.href }
+      toJSON() { return this.href }
     }
   }
 
@@ -205,6 +348,15 @@ enum CustomSourcePreload {
     buffer: {
       from: bufferFrom,
       bufToString,
+      // Beyond LX's documented pair, harmless extras scripts feature-check.
+      alloc: (size, fill) => {
+        const out = new Uint8Array(Math.max(0, Number(size) || 0))
+        if (fill !== undefined) out.fill(typeof fill === 'number' ? fill : toU8(fill)[0] || 0)
+        return asBuffer(out)
+      },
+      concat: bufferConcat,
+      isBuffer: (value) => value instanceof Uint8Array,
+      byteLength: (value, encoding) => bufferFrom(value, encoding).length,
     },
     zlib: {
       inflate(buf) {
@@ -229,9 +381,12 @@ enum CustomSourcePreload {
     for (const key of Object.keys(headers)) if (key.toLowerCase() === lower) return headers[key]
     return undefined
   }
-  const urlEncode = (object) => Object.keys(object)
-    .map((key) => encodeURIComponent(key) + '=' + encodeURIComponent(object[key] == null ? '' : object[key]))
-    .join('&')
+  const urlEncode = (object, prefix) => Object.keys(object).flatMap((key) => {
+    const name = prefix ? prefix + '[' + key + ']' : key
+    const value = object[key]
+    if (value && typeof value === 'object') return [urlEncode(value, name)]
+    return [encodeURIComponent(name) + '=' + encodeURIComponent(value == null ? '' : value)]
+  }).join('&')
   const encodeMultipart = (object, headers) => {
     const boundary = '----KumoneFormBoundary' + Math.random().toString(16).slice(2)
     let body = ''
@@ -285,7 +440,7 @@ enum CustomSourcePreload {
     native.request(id, String(url), JSON.stringify({
       method: String(options.method || 'get').toUpperCase(),
       headers,
-      timeout: typeof options.timeout === 'number' && options.timeout > 0 ? options.timeout : 0,
+      timeout: Number(options.timeout) > 0 ? Number(options.timeout) : 0,
       binary: options.binary === true,
     }), body)
     return () => {

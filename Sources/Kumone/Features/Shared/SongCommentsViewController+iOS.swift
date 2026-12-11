@@ -55,7 +55,7 @@ final class SongCommentsViewController: UIViewController, UISheetPresentationCon
         view.addPinnedSubview(stack)
         switch style {
         case .sheet:
-            view.backgroundColor = .systemBackground
+            installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
             view.accessibilityIdentifier = "songCommentsSheet"
             stack.addArrangedSubview(makeHeader())
             let divider = UIView()
@@ -387,7 +387,7 @@ final class CommentFloorViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = embedded ? .clear : .systemBackground
+        if embedded { view.backgroundColor = .clear } else { installGlassBackdrop() }
         view.accessibilityIdentifier = "commentFloor"
 
         var back = UIButton.Configuration.plain()

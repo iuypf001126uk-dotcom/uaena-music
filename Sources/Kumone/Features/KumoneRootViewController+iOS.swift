@@ -43,7 +43,10 @@ public final class KumoneRootViewController: UIViewController {
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        // 壳层自带丁香渐变背板；根只给同色系兜底，深色不纯黑。
+        view.backgroundColor = .dynamic(
+            light: UIColor(red: 0.95, green: 0.91, blue: 1.0, alpha: 1),
+            dark: UIColor(red: 0.19, green: 0.16, blue: 0.30, alpha: 1))
         view.tintColor = NativeTheme.accent
 
         // Uaena Music: no first-launch gate; straight into the shell.

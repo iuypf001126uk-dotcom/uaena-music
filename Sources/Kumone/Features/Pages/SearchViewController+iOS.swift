@@ -71,7 +71,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         definesPresentationContext = true
         configureSearchController()
         configureCollectionView()
@@ -113,7 +113,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         }, configuration: configuration)
         collectionView = ShelfCollectionView(frame: view.bounds, collectionViewLayout: layout)
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        collectionView.backgroundColor = .systemBackground
+        collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.keyboardDismissMode = .onDrag
         collectionView.accessibilityIdentifier = "searchResults"
@@ -1016,7 +1016,9 @@ private final class ClipboardLinkCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = .secondarySystemBackground
+        contentView.backgroundColor = GlassStyle.cardFill()
+        contentView.layer.borderWidth = 0.7
+        contentView.layer.borderColor = GlassStyle.cardStroke().cgColor
         contentView.layer.cornerRadius = Theme.Radius.large
         contentView.layer.cornerCurve = .continuous
 

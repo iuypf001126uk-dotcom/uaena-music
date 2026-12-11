@@ -194,6 +194,12 @@ enum SourceStats {
             if lastSuccess == nil, successes > 0 { return averageLatencyMS }
             return .max
         }
+        /// The latency the list shows — the very field sorting uses, so
+        /// the displayed number can never disagree with the order.
+        /// `nil` for failed/untested (shown as 测速失败/未测速, sorted last).
+        var displayLatencyMS: Int? {
+            sortLatencyMS == .max ? nil : sortLatencyMS
+        }
     }
 
     private static let key = "sourceStats.v1"
@@ -217,6 +223,10 @@ enum SourceStats {
     }
 
     static func entry(sourceID: String) -> Entry? { load()[sourceID] }
+
+    /// One consistent snapshot of every entry, for sorting: per-comparison
+    /// `entry` reads let a concurrent record change keys mid-sort.
+    static func allEntries() -> [String: Entry] { load() }
 
     static func clear() { UserDefaults.standard.removeObject(forKey: key) }
 

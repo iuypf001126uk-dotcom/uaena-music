@@ -1,9 +1,12 @@
 #if os(iOS)
+import CoreImage
+import Photos
 import UIKit
 
-/// Per-platform login sheet: QQ 扫码二维码（真实生成+轮询）, 酷狗/汽水/波点
-/// 手机号+验证码, plus Cookie paste for every platform. Credentials go
-/// only to the platform's official endpoints and the local Keychain.
+/// Per-platform login sheet. Priority fixed by the user: QR scan first
+/// (default), phone + SMS code second, no Cookie paste entry.
+/// QQ / 汽水 / 酷狗 / 波点 all have real QR channels; credentials go only
+/// to the platform's official endpoints and the local Keychain.
 @MainActor
 final class PlatformLoginViewController: UIViewController {
     private let platform: MusicPlatform
@@ -11,9 +14,12 @@ final class PlatformLoginViewController: UIViewController {
     private let statusLabel = UILabel()
     private let phoneField = UITextField()
     private let codeField = UITextField()
-    private let cookieView = UITextView()
+    private let segment = UISegmentedControl(items: [
+        String(localized: "扫码登录"), String(localized: "手机号登录"),
+    ])
+    private let qrStack = UIStackView()
+    private let phoneStack = UIStackView()
     private var pollTask: Task<Void, Never>?
-    private var countdown = 0
 
     init(platform: MusicPlatform) {
         self.platform = platform
@@ -26,13 +32,13 @@ final class PlatformLoginViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "\(platform.displayName)登录")
-        view.backgroundColor = .systemBackground
+        installGlassBackground()
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(close))
 
         let stack = UIStackView()
         stack.axis = .vertical
-        stack.spacing = 16
+        stack.spacing = 18
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -50,66 +56,106 @@ final class PlatformLoginViewController: UIViewController {
         if let credential = PlatformCredentialStore.load(platform) {
             statusLabel.text = String(localized: "已登录：\(credential.nickname)")
             stack.addArrangedSubview(statusLabel)
-            let logout = makeButton(String(localized: "退出登录"), destructive: true) { [weak self] in
+            stack.addArrangedSubview(makeButton(String(localized: "退出登录"), destructive: true) { [weak self] in
                 guard let self else { return }
                 PlatformCredentialStore.clear(self.platform)
                 PlatformAccountStore.shared.refreshLoginState()
                 self.close()
-            }
-            stack.addArrangedSubview(logout)
+            })
             return
         }
 
-        if platform == .qq {
-            qrImageView.contentMode = .scaleAspectFit
-            qrImageView.translatesAutoresizingMaskIntoConstraints = false
-            qrImageView.heightAnchor.constraint(equalToConstant: 220).isActive = true
-            qrImageView.accessibilityLabel = String(localized: "QQ登录二维码")
-            stack.addArrangedSubview(qrImageView)
-            statusLabel.text = String(localized: "正在获取二维码…")
-            stack.addArrangedSubview(statusLabel)
-            stack.addArrangedSubview(makeButton(String(localized: "刷新二维码")) { [weak self] in
-                self?.startQQQR()
-            })
-            startQQQR()
-        } else {
-            phoneField.placeholder = String(localized: "手机号")
-            phoneField.keyboardType = .phonePad
-            phoneField.textContentType = .telephoneNumber
-            phoneField.borderStyle = .roundedRect
-            codeField.placeholder = String(localized: "验证码")
-            codeField.keyboardType = .numberPad
-            codeField.textContentType = .oneTimeCode
-            codeField.borderStyle = .roundedRect
-            stack.addArrangedSubview(phoneField)
-            let codeRow = UIStackView(arrangedSubviews: [codeField])
-            codeRow.spacing = 12
-            let send = makeButton(String(localized: "发送验证码")) { [weak self] in
-                self?.sendCode()
-            }
-            codeRow.addArrangedSubview(send)
-            stack.addArrangedSubview(codeRow)
-            stack.addArrangedSubview(makeButton(String(localized: "登录")) { [weak self] in
-                self?.loginWithCode()
-            })
-            statusLabel.text = String(localized: "验证码由\(platform.displayName)官方接口发送，凭据只保存在本机。")
-            stack.addArrangedSubview(statusLabel)
-        }
+        segment.selectedSegmentIndex = 0
+        segment.addAction(UIAction { [weak self] _ in self?.segmentChanged() }, for: .valueChanged)
+        stack.addArrangedSubview(segment)
 
-        let cookieTitle = UILabel()
-        cookieTitle.text = String(localized: "或粘贴 Cookie 登录")
-        cookieTitle.font = .preferredFont(forTextStyle: .headline)
-        stack.addArrangedSubview(cookieTitle)
-        cookieView.layer.borderWidth = 0.5
-        cookieView.layer.borderColor = UIColor.separator.cgColor
-        cookieView.layer.cornerRadius = 10
-        cookieView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        cookieView.translatesAutoresizingMaskIntoConstraints = false
-        cookieView.heightAnchor.constraint(equalToConstant: 80).isActive = true
-        stack.addArrangedSubview(cookieView)
-        stack.addArrangedSubview(makeButton(String(localized: "用 Cookie 登录")) { [weak self] in
-            self?.loginWithCookie()
+        // QR first (default).
+        qrStack.axis = .vertical
+        qrStack.spacing = 14
+        qrStack.alignment = .center
+        qrImageView.contentMode = .scaleAspectFit
+        qrImageView.backgroundColor = UIColor.white.withAlphaComponent(0.92)
+        qrImageView.layer.cornerRadius = 20
+        qrImageView.layer.cornerCurve = .continuous
+        qrImageView.clipsToBounds = true
+        qrImageView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            qrImageView.widthAnchor.constraint(equalToConstant: 260),
+            qrImageView.heightAnchor.constraint(equalToConstant: 260),
+        ])
+        qrImageView.accessibilityLabel = String(localized: "\(platform.displayName)登录二维码")
+        qrStack.addArrangedSubview(qrImageView)
+        qrStack.addArrangedSubview(makeButton(String(localized: "刷新二维码")) { [weak self] in
+            self?.startQR()
         })
+        qrStack.addArrangedSubview(makeButton(String(localized: "保存二维码到相册")) { [weak self] in
+            self?.saveQRToAlbum()
+        })
+        let guide = UILabel()
+        guide.numberOfLines = 0
+        guide.textAlignment = .center
+        guide.font = .preferredFont(forTextStyle: .footnote)
+        guide.textColor = .secondaryLabel
+        guide.text = String(localized: "同一台手机扫码：先保存二维码，再打开对应 App 的扫一扫从相册选图。二维码到期前会自动刷新，不用手动点。")
+        qrStack.addArrangedSubview(guide)
+        stack.addArrangedSubview(qrStack)
+
+        // Phone second.
+        phoneStack.axis = .vertical
+        phoneStack.spacing = 14
+        phoneStack.alignment = .fill
+        phoneStack.isHidden = true
+        phoneField.placeholder = String(localized: "手机号")
+        phoneField.keyboardType = .phonePad
+        phoneField.textContentType = .telephoneNumber
+        phoneField.borderStyle = .roundedRect
+        codeField.placeholder = String(localized: "验证码")
+        codeField.keyboardType = .numberPad
+        codeField.textContentType = .oneTimeCode
+        codeField.borderStyle = .roundedRect
+        phoneStack.addArrangedSubview(phoneField)
+        let codeRow = UIStackView(arrangedSubviews: [codeField])
+        codeRow.spacing = 12
+        codeRow.addArrangedSubview(makeButton(String(localized: "发送验证码")) { [weak self] in
+            self?.sendCode()
+        })
+        phoneStack.addArrangedSubview(codeRow)
+        phoneStack.addArrangedSubview(makeButton(String(localized: "登录")) { [weak self] in
+            self?.loginWithCode()
+        })
+        stack.addArrangedSubview(phoneStack)
+
+        statusLabel.text = String(localized: "正在获取二维码…")
+        stack.addArrangedSubview(statusLabel)
+        startQR()
+    }
+
+    /// High-transparency glass backdrop: soft lilac gradient showing
+    /// through, never solid black in dark mode or solid white in light.
+    private func installGlassBackground() {
+        let gradient = CAGradientLayer()
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        gradient.colors = dark
+            ? [UIColor(red: 0.16, green: 0.12, blue: 0.26, alpha: 1).cgColor,
+               UIColor(red: 0.10, green: 0.10, blue: 0.20, alpha: 1).cgColor,
+               UIColor(red: 0.20, green: 0.10, blue: 0.22, alpha: 1).cgColor]
+            : [UIColor(red: 0.93, green: 0.90, blue: 1.0, alpha: 1).cgColor,
+               UIColor(red: 0.88, green: 0.94, blue: 1.0, alpha: 1).cgColor,
+               UIColor(red: 1.0, green: 0.92, blue: 0.95, alpha: 1).cgColor]
+        gradient.frame = view.bounds
+        gradient.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.layer.insertSublayer(gradient, at: 0)
+        view.backgroundColor = .clear
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            view.layer.sublayers?.first { $0 is CAGradientLayer }?.removeFromSuperlayer()
+            installGlassBackground()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -119,10 +165,24 @@ final class PlatformLoginViewController: UIViewController {
 
     @objc private func close() { dismiss(animated: true) }
 
+    private func segmentChanged() {
+        let qr = segment.selectedSegmentIndex == 0
+        qrStack.isHidden = !qr
+        phoneStack.isHidden = qr
+        if qr {
+            startQR()
+        } else {
+            pollTask?.cancel()
+            statusLabel.textColor = .secondaryLabel
+            statusLabel.text = String(localized: "验证码由\(platform.displayName)官方接口发送，凭据只保存在本机。")
+        }
+    }
+
     private func makeButton(_ title: String, destructive: Bool = false,
                             action: @escaping () -> Void) -> UIButton {
         var config = UIButton.Configuration.filled()
         config.title = title
+        config.cornerStyle = .capsule
         if destructive { config.baseBackgroundColor = .systemRed }
         let button = UIButton(configuration: config)
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
@@ -130,6 +190,7 @@ final class PlatformLoginViewController: UIViewController {
     }
 
     private func finish(_ credential: PlatformCredential) {
+        pollTask?.cancel()
         PlatformCredentialStore.save(credential, for: platform)
         PlatformAccountStore.shared.refreshLoginState()
         ToastCenter.shared.show(String(localized: "\(platform.displayName)已登录：\(credential.nickname)"))
@@ -141,32 +202,80 @@ final class PlatformLoginViewController: UIViewController {
         statusLabel.textColor = .systemRed
     }
 
-    // MARK: QQ QR
+    private func scanHint() -> String {
+        switch platform {
+        case .qq: return String(localized: "请用手机 QQ 扫码登录")
+        case .qishui: return String(localized: "请用抖音或汽水音乐 App 扫码登录")
+        case .kugou: return String(localized: "请用酷狗音乐 App 扫码登录")
+        case .bodian: return String(localized: "请用波点音乐 App 扫码登录")
+        case .netease: return String(localized: "请用网易云音乐 App 扫码登录")
+        }
+    }
 
-    private func startQQQR() {
+    // MARK: QR login (all platforms)
+
+    private func startQR() {
         pollTask?.cancel()
         statusLabel.textColor = .secondaryLabel
         statusLabel.text = String(localized: "正在获取二维码…")
         pollTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let session = try await PlatformLoginService.qqQRSession()
-                self.qrImageView.image = UIImage(data: session.imageData)
-                self.statusLabel.text = String(localized: "请用手机 QQ 扫码登录")
-                while !Task.isCancelled {
-                    try await Task.sleep(for: .seconds(2))
-                    switch try await PlatformLoginService.qqQRPoll(session) {
-                    case .waiting:
-                        continue
-                    case .scanned:
-                        self.statusLabel.text = String(localized: "已扫码，请在手机上确认")
-                    case .expired:
-                        self.statusLabel.text = String(localized: "二维码已失效，请点刷新二维码")
-                        return
-                    case .success(let credential):
-                        self.finish(credential)
-                        return
+                switch self.platform {
+                case .qq:
+                    let session = try await PlatformLoginService.qqQRSession()
+                    self.qrImageView.image = UIImage(data: session.imageData)
+                    self.statusLabel.text = self.scanHint()
+                    var failures = 0
+                    var elapsed = 0
+                    while !Task.isCancelled {
+                        try await Task.sleep(for: .seconds(2))
+                        elapsed += 2
+                        if elapsed >= 100 {
+                            self.statusLabel.text = String(localized: "二维码即将到期，正在自动刷新…")
+                            self.startQR()
+                            return
+                        }
+                        let state: PlatformLoginService.QQQRState
+                        do {
+                            state = try await PlatformLoginService.qqQRPoll(session)
+                            failures = 0
+                        } catch {
+                            failures += 1
+                            if failures >= 6 { throw error }
+                            self.statusLabel.text = String(localized: "状态查询重试中（\(failures)/6）…")
+                            continue
+                        }
+                        switch state {
+                        case .waiting: continue
+                        case .scanned:
+                            self.statusLabel.text = String(localized: "已扫码，请在手机上确认")
+                        case .expired:
+                            self.statusLabel.text = String(localized: "二维码已失效，正在自动刷新…")
+                            self.startQR()
+                            return
+                        case .success(let credential):
+                            self.finish(credential)
+                            return
+                        }
                     }
+                case .qishui:
+                    let session = try await PlatformLoginService.qishuiQRSession()
+                    self.qrImageView.image = UIImage(data: session.imageData)
+                    self.statusLabel.text = self.scanHint()
+                    try await self.pollLoop { try await PlatformLoginService.qishuiQRPoll(session) }
+                case .kugou:
+                    let session = try await PlatformLoginService.kugouQRSession()
+                    self.qrImageView.image = UIImage(data: session.imageData)
+                    self.statusLabel.text = self.scanHint()
+                    try await self.pollLoop { try await PlatformLoginService.kugouQRPoll(session) }
+                case .bodian:
+                    let session = try await PlatformLoginService.bodianQRSession()
+                    self.qrImageView.image = Self.qrImage(content: session.qrContent)
+                    self.statusLabel.text = self.scanHint()
+                    try await self.pollLoop { try await PlatformLoginService.bodianQRPoll(session) }
+                case .netease:
+                    self.statusLabel.text = String(localized: "网易云音乐请在账号管理页扫码登录")
                 }
             } catch {
                 if !Task.isCancelled { self.showError(error) }
@@ -174,7 +283,84 @@ final class PlatformLoginViewController: UIViewController {
         }
     }
 
-    // MARK: Phone code
+    /// Poll with retry: transient status-query failures back off and retry
+    /// instead of killing the login; the QR auto-refreshes before expiry.
+    private func pollLoop(_ poll: () async throws -> PlatformLoginService.QRLoginState) async throws {
+        var failures = 0
+        var elapsed = 0
+        while !Task.isCancelled {
+            try await Task.sleep(for: .seconds(2))
+            elapsed += 2
+            if elapsed >= 100 {
+                statusLabel.text = String(localized: "二维码即将到期，正在自动刷新…")
+                startQR()
+                return
+            }
+            let state: PlatformLoginService.QRLoginState
+            do {
+                state = try await poll()
+                failures = 0
+            } catch {
+                failures += 1
+                if failures >= 6 { throw error }
+                statusLabel.text = String(localized: "状态查询重试中（\(failures)/6）…")
+                try await Task.sleep(for: .seconds(min(2 * failures, 8)))
+                continue
+            }
+            switch state {
+            case .waiting:
+                continue
+            case .scanned:
+                statusLabel.text = String(localized: "已扫码，请在手机上确认")
+            case .expired:
+                statusLabel.text = String(localized: "二维码已失效，正在自动刷新…")
+                startQR()
+                return
+            case .success(let credential):
+                finish(credential)
+                return
+            }
+        }
+    }
+
+    private static func qrImage(content: String) -> UIImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(content.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
+        guard let cg = CIContext().createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    private func saveQRToAlbum() {
+        guard let image = qrImageView.image else {
+            statusLabel.text = String(localized: "二维码还没生成，请稍等")
+            return
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard status == .authorized || status == .limited else {
+                    self.statusLabel.text = String(localized: "没有相册权限，请在系统设置里允许保存图片")
+                    self.statusLabel.textColor = .systemRed
+                    return
+                }
+                PHPhotoLibrary.shared().performChanges({
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }) { success, _ in
+                    DispatchQueue.main.async {
+                        self.statusLabel.textColor = .secondaryLabel
+                        self.statusLabel.text = success
+                            ? String(localized: "已保存到相册，去对应 App 扫一扫从相册选图登录")
+                            : String(localized: "保存失败，请重试")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Phone code (second choice)
 
     private func sendCode() {
         let phone = phoneField.text?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -192,7 +378,8 @@ final class PlatformLoginViewController: UIViewController {
                 case .kugou: try await PlatformLoginService.kugouSendCode(phone: phone)
                 case .qishui: try await PlatformLoginService.qishuiSendCode(phone: phone)
                 case .bodian: try await PlatformLoginService.bodianSendCode(phone: phone)
-                default: break
+                default:
+                    throw PlatformLoginError.message(String(localized: "该平台请用扫码登录"))
                 }
                 self.statusLabel.text = String(localized: "验证码已发送，请查收短信")
             } catch {
@@ -219,22 +406,13 @@ final class PlatformLoginViewController: UIViewController {
                 case .kugou: credential = try await PlatformLoginService.kugouLogin(phone: phone, code: code)
                 case .qishui: credential = try await PlatformLoginService.qishuiLogin(phone: phone, code: code)
                 case .bodian: credential = try await PlatformLoginService.bodianLogin(phone: phone, code: code)
-                default: throw PlatformLoginError.message(String(localized: "该平台请用扫码或 Cookie 登录"))
+                default:
+                    throw PlatformLoginError.message(String(localized: "该平台请用扫码登录"))
                 }
                 self.finish(credential)
             } catch {
                 self.showError(error)
             }
-        }
-    }
-
-    private func loginWithCookie() {
-        do {
-            let credential = try PlatformLoginService.credential(
-                fromCookieText: cookieView.text ?? "", platform: platform)
-            finish(credential)
-        } catch {
-            showError(error)
         }
     }
 }

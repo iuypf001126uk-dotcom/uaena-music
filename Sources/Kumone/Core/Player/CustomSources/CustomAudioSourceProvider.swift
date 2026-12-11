@@ -209,7 +209,8 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
             } catch CustomSourceError.scriptUnresponsive {
                 throw CustomSourceError.scriptUnresponsive
             } catch {
-                SourceStats.record(sourceID: record.id, success: false, latencyMS: 0)
+                SourceStats.record(sourceID: record.id, success: false,
+                                   latencyMS: Int(Date().timeIntervalSince(started) * 1000))
                 lastError = error
             }
         }

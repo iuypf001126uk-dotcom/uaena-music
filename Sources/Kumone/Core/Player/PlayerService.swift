@@ -1190,6 +1190,9 @@ final class PlayerService: ObservableObject {
 
         scrobbleIfNeeded(completed: false)
         currentTrack = track
+        #if os(iOS)
+        ListeningStatsStore.record(track, duration: track.duration)
+        #endif
         embeddedLyrics.reset(trackID: track.id)
         playbackAccountID = AccountStore.shared.profile?.userId
         progress = resumeAt

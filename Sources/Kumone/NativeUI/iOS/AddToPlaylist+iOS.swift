@@ -43,11 +43,13 @@ final class AddToPlaylistController: UIViewController, UITableViewDataSource, UI
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "收藏到歌单")
-        view.backgroundColor = .systemGroupedBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.navigationController?.dismiss(animated: true)
         })
 
+        table.backgroundColor = .clear
+        table.separatorStyle = .none
         table.dataSource = self
         table.delegate = self
         table.register(PlaylistPickCell.self, forCellReuseIdentifier: PlaylistPickCell.identifier)
@@ -175,6 +177,7 @@ private final class PlaylistPickCell: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = GlassStyle.cardFill()
         cover.shape = .rounded(6)
         cover.placeholderSymbolPointSize = 14
         cover.animatesReveal = false

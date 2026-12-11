@@ -104,7 +104,9 @@ final class ToastOverlayView: PassthroughView {
         stack.insertArrangedSubview(bubble, at: 0)
         stack.layoutIfNeeded()
         bubble.alpha = 0
+        // 玻璃形变出现：压扁 + 上移，弹簧弹回原形。
         bubble.transform = CGAffineTransform(translationX: 0, y: -(bubble.bounds.height + 16))
+            .scaledBy(x: 0.92, y: 0.80)
         animate {
             bubble.alpha = 1
             bubble.transform = .identity

@@ -5,8 +5,11 @@ import Security
 /// Platform login credentials, stored only on this device in the Keychain.
 /// Nothing is sent anywhere except the platform's own official endpoints.
 /// Protocol references (self-implemented): QQ ptlogin QR (Rain120/qq-music-api,
-/// Beans-Music), KuGou signed mobile login (MakcRe/KuGouMusicApi), Qishui
-/// passport (guowenye/qishui-api), Bodian/Kuwo (bodian-music-api).
+/// Beans-Music), KuGou QR + signed mobile login (MakcRe/KuGouMusicApi),
+/// Qishui passport QR/SMS (guowenye/qishui-api, CharlesPikachu/musicdl),
+/// Bodian/Kuwo QR + SMS (ldm0715/bowen_music, bodian-music-api).
+/// Login priority everywhere: QR scan first, phone code second, no Cookie
+/// paste entry in the login UI.
 struct PlatformCredential: Codable, Sendable {
     var nickname: String
     var cookies: [String: String]
@@ -153,7 +156,7 @@ enum PlatformLoginService {
 
     private static func kugouSigned(_ path: String, _ extra: [String: String]) async throws -> [String: Any] {
         var params: [String: String] = [
-            "appid": "1005", "srcappid": "2919", "clientver": "10540",
+            "appid": "1005", "srcappid": "2919", "clientver": "20489",
             "clienttime": String(Int(Date().timeIntervalSince1970)),
             "mid": "0123456789abcdef0123456789abcdef",
             "uuid": "0123456789abcdef0123456789abcdef",
@@ -195,14 +198,294 @@ enum PlatformLoginService {
         return PlatformCredential(nickname: nickname, cookies: [:], token: token, userID: userID)
     }
 
-    // MARK: Qishui / Bodian phone login (official passport endpoints;
-    // region/version gating surfaces as the real server error)
+    // MARK: Qishui QR login (ByteDance passport, guowenye/qishui-api;
+    // verified live 2026-12-11: get_qrcode returns base64 PNG + token,
+    // check_qrconnect returns status "new" while waiting)
+
+    struct QishuiQRSession {
+        let imageData: Data
+        let token: String
+        let cookieHeader: String
+    }
+
+    private static let qishuiUA = "LunaPC/3.5.1(408871041)"
+    private static let qishuiPassportQuery =
+        "passport_jssdk_version=2.4.13&passport_jssdk_type=normal&is_from_ttaccountsdk=1&aid=386088"
+
+    private static func cookieHeader(from response: URLResponse) -> String {
+        guard let http = response as? HTTPURLResponse, let url = http.url else { return "" }
+        return HTTPCookie.cookies(
+            withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:],
+            for: url).map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+    }
+
+    private static func cookies(from response: URLResponse) -> [String: String] {
+        guard let http = response as? HTTPURLResponse, let url = http.url else { return [:] }
+        var result: [String: String] = [:]
+        for cookie in HTTPCookie.cookies(
+            withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:],
+            for: url) {
+            result[cookie.name] = cookie.value
+        }
+        return result
+    }
+
+    static func qishuiQRSession() async throws -> QishuiQRSession {
+        let url = URL(string: "https://api.qishui.com/passport/web/get_qrcode/?\(qishuiPassportQuery)&next=https%3A%2F%2Fapi.qishui.com&need_logo=false&need_short_url=false&is_new_login=1")!
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue(qishuiUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://api.qishui.com/", forHTTPHeaderField: "Referer")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (object["message"] as? String) == "success",
+              let payload = object["data"] as? [String: Any],
+              let token = payload["token"] as? String, !token.isEmpty else {
+            throw PlatformLoginError.message(String(localized: "二维码获取失败，请重试"))
+        }
+        var imageData = Data()
+        if let qrcode = payload["qrcode"] as? String,
+           let comma = qrcode.firstIndex(of: ",") {
+            imageData = Data(base64Encoded: String(qrcode[qrcode.index(after: comma)...])) ?? Data()
+        }
+        guard !imageData.isEmpty else {
+            throw PlatformLoginError.message(String(localized: "二维码图片获取失败，请重试"))
+        }
+        return QishuiQRSession(imageData: imageData, token: token,
+                               cookieHeader: cookieHeader(from: response))
+    }
+
+    enum QRLoginState {
+        case waiting, scanned, expired
+        case success(PlatformCredential)
+    }
+
+    static func qishuiQRPoll(_ session: QishuiQRSession) async throws -> QRLoginState {
+        let url = URL(string: "https://api.qishui.com/passport/web/check_qrconnect/?\(qishuiPassportQuery)&iid=27960026095955")!
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue(qishuiUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://api.qishui.com/", forHTTPHeaderField: "Referer")
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        if !session.cookieHeader.isEmpty {
+            request.setValue(session.cookieHeader, forHTTPHeaderField: "Cookie")
+        }
+        request.httpBody = "need_logo=false&need_short_url=false&is_frontier=true&token=\(session.token)&is_new_login=1&next=https%3A%2F%2Fapi.qishui.com"
+            .data(using: .utf8)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let payload = object["data"] as? [String: Any] else {
+            throw PlatformLoginError.message(String(localized: "登录状态查询失败"))
+        }
+        switch payload["status"] as? String ?? "" {
+        case "new", "waiting", "":
+            if (payload["error_code"] as? NSNumber)?.intValue ?? 0 != 0 {
+                let desc = payload["description"] as? String
+                throw PlatformLoginError.message(desc ?? String(localized: "登录失败"))
+            }
+            return .waiting
+        case "scanned":
+            return .scanned
+        case "expired":
+            return .expired
+        case "confirmed":
+            var jar = cookies(from: response)
+            for pair in session.cookieHeader.split(separator: ";") {
+                let parts = pair.split(separator: "=", maxSplits: 1)
+                if parts.count == 2 {
+                    jar[String(parts[0]).trimmingCharacters(in: .whitespaces)] =
+                        String(parts[1]).trimmingCharacters(in: .whitespaces)
+                }
+            }
+            let nickname = await qishuiNickname(cookieHeader: jar.map { "\($0.key)=\($0.value)" }
+                .joined(separator: "; "))
+            return .success(PlatformCredential(
+                nickname: nickname ?? String(localized: "汽水用户"),
+                cookies: jar, token: jar["sessionid"], userID: jar["uid"] ?? jar["user_id"]))
+        default:
+            return .waiting
+        }
+    }
+
+    private static func qishuiNickname(cookieHeader: String) async -> String? {
+        guard !cookieHeader.isEmpty,
+              let url = URL(string: "https://api.qishui.com/luna/pc/me?aid=386088") else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue(qishuiUA, forHTTPHeaderField: "User-Agent")
+        request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        func findName(_ value: Any) -> String? {
+            if let dict = value as? [String: Any] {
+                for key in ["nickname", "name", "screen_name"] {
+                    if let name = dict[key] as? String, !name.isEmpty { return name }
+                }
+                for child in dict.values {
+                    if let name = findName(child) { return name }
+                }
+            } else if let array = value as? [Any] {
+                for child in array {
+                    if let name = findName(child) { return name }
+                }
+            }
+            return nil
+        }
+        return findName(object)
+    }
+
+    // MARK: KuGou QR login (MakcRe/KuGouMusicApi login_qr_*;
+    // verified live 2026-12-11: /v2/qrcode returns key + base64 PNG)
+
+    struct KuGouQRSession {
+        let imageData: Data
+        let key: String
+    }
+
+    static func kugouQRSession() async throws -> KuGouQRSession {
+        let object = try await kugouSigned("v2/qrcode", [
+            "appid": "1001", "type": "1",
+            "qrcode_txt": "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1005&",
+        ])
+        guard let data = object["data"] as? [String: Any],
+              let key = data["qrcode"] as? String, !key.isEmpty else {
+            throw PlatformLoginError.message(String(localized: "二维码获取失败，请重试"))
+        }
+        var imageData = Data()
+        if let img = data["qrcode_img"] as? String, let comma = img.firstIndex(of: ",") {
+            imageData = Data(base64Encoded: String(img[img.index(after: comma)...])) ?? Data()
+        }
+        guard !imageData.isEmpty else {
+            throw PlatformLoginError.message(String(localized: "二维码图片获取失败，请重试"))
+        }
+        return KuGouQRSession(imageData: imageData, key: key)
+    }
+
+    static func kugouQRPoll(_ session: KuGouQRSession) async throws -> QRLoginState {
+        let object = try await kugouSigned("v2/get_userinfo_qrcode",
+                                           ["qrcode": session.key])
+        guard let data = object["data"] as? [String: Any] else { return .waiting }
+        // 0 expired, 1 waiting, 2 scanned awaiting confirm, 4 success.
+        switch (data["status"] as? NSNumber)?.intValue ?? 1 {
+        case 0:
+            return .expired
+        case 2:
+            return .scanned
+        case 4:
+            let nickname = data["nickname"] as? String ?? String(localized: "酷狗用户")
+            let userID = (data["userid"] as? NSNumber)?.stringValue ?? data["userid"] as? String
+            return .success(PlatformCredential(nickname: nickname, cookies: [:],
+                                               token: data["token"] as? String,
+                                               userID: userID))
+        default:
+            return .waiting
+        }
+    }
+
+    // MARK: Bodian QR login (ldm0715/bowen_music BodianLogin;
+    // verified live 2026-12-11: ucenter/login/qrCode returns qrCode key)
+
+    struct BodianQRSession {
+        let key: String
+        /// Text the QR code encodes; rendered locally by the login UI.
+        var qrContent: String {
+            "https://bodian-oia.kuwo.cn/bodian/download.html?pageName=login_pc&pt=3&id=\(key)"
+        }
+    }
+
+    private static func bodianRequest(_ path: String, query: [String: String] = [:],
+                                      jsonBody: String? = nil) async throws -> [String: Any] {
+        var pairs: [(String, String)] = query.sorted { $0.key < $1.key }
+        pairs.append(("uid", "-1"))
+        pairs.append(("token", ""))
+        pairs.append(("timestamp", String(Int(Date().timeIntervalSince1970 * 1000))))
+        pairs.append(("sign", ""))
+        func encode(_ pairs: [(String, String)]) -> String {
+            pairs.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0.1)" }
+                .joined(separator: "&")
+        }
+        let seedQuery = encode(pairs)
+        var seed = "kuwotest" + String(seedQuery.filter { $0.isLetter || $0.isNumber }.sorted())
+        if let jsonBody, !jsonBody.isEmpty {
+            seed += Insecure.MD5.hash(data: Data((jsonBody + "kuwotest").utf8))
+                .map { String(format: "%02x", $0) }.joined()
+        }
+        let sign = Insecure.MD5.hash(data: Data((seed + path).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        pairs[pairs.count - 1] = ("sign", sign)
+        let url = URL(string: "https://bd-api.kuwo.cn/api/\(path)?\(encode(pairs))")!
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Dart/3.3 (dart:io)", forHTTPHeaderField: "User-Agent")
+        request.setValue("win", forHTTPHeaderField: "plat")
+        request.setValue("W1", forHTTPHeaderField: "channel")
+        request.setValue("1.1.7", forHTTPHeaderField: "ver")
+        request.setValue("13", forHTTPHeaderField: "svrver")
+        request.setValue("application/json", forHTTPHeaderField: "api-ver")
+        request.setValue("Windows", forHTTPHeaderField: "brand")
+        request.setValue("wifi", forHTTPHeaderField: "net")
+        let device = "uaena-\(UUID().uuidString.lowercased())"
+        request.setValue(device, forHTTPHeaderField: "devid")
+        request.setValue(device, forHTTPHeaderField: "qimei36")
+        if let jsonBody {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = jsonBody.data(using: .utf8)
+        }
+        let (data, _) = try await URLSession.shared.data(for: request)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw PlatformLoginError.message(String(localized: "波点接口返回异常"))
+        }
+        return object
+    }
+
+    static func bodianQRSession() async throws -> BodianQRSession {
+        let object = try await bodianRequest("ucenter/login/qrCode")
+        guard (object["code"] as? NSNumber)?.intValue == 200,
+              let data = object["data"] as? [String: Any],
+              let key = data["qrCode"] as? String, !key.isEmpty else {
+            let message = object["msg"] as? String
+            throw PlatformLoginError.message(message ?? String(localized: "二维码获取失败，请重试"))
+        }
+        return BodianQRSession(key: key)
+    }
+
+    static func bodianQRPoll(_ session: BodianQRSession) async throws -> QRLoginState {
+        let object = try await bodianRequest("ucenter/login/qrCodeStatus",
+                                             query: ["qrCode": session.key])
+        let code = (object["code"] as? NSNumber)?.intValue ?? -1
+        if code == 11027 { return .scanned }
+        guard code == 200, let data = object["data"] as? [String: Any] else {
+            return .waiting
+        }
+        // 1 waiting, 2 expired, 3 confirmed.
+        switch (data["status"] as? NSNumber)?.intValue ?? 1 {
+        case 2:
+            return .expired
+        case 3:
+            let body = "{\"qrCode\":\"\(session.key)\"}"
+            let login = try await bodianRequest("ucenter/users/login", jsonBody: body)
+            if (login["code"] as? NSNumber)?.intValue == 11027 { return .scanned }
+            guard (login["code"] as? NSNumber)?.intValue == 200,
+                  let info = login["data"] as? [String: Any] else {
+                let message = login["msg"] as? String
+                throw PlatformLoginError.message(message ?? String(localized: "登录失败，请重试"))
+            }
+            return .success(PlatformCredential(
+                nickname: info["nickname"] as? String ?? String(localized: "波点用户"),
+                cookies: [:], token: info["token"] as? String,
+                userID: (info["uid"] as? NSNumber)?.stringValue ?? info["uid"] as? String))
+        default:
+            return .waiting
+        }
+    }
+
+    // MARK: Qishui / Bodian phone login (second choice after QR)
 
     private static func passportPost(_ url: String, _ body: [String: String],
                                      userAgent: String) async throws -> [String: Any] {
         var request = URLRequest(url: URL(string: url)!, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://api.qishui.com/", forHTTPHeaderField: "Referer")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = body.map {
             "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0.value)"
@@ -214,11 +497,22 @@ enum PlatformLoginService {
         return object
     }
 
+    // The passport_jssdk parameters are what lifts the 4031
+    // "当前版本过低，需要 2.8.8 及以上版本" gate: verified live 2026-12-11,
+    // without them send_code returns 4031 at any version_code, with them it
+    // reaches the real rate-limit/business layer.
+    private static var qishuiSMSURL: String {
+        "https://api.qishui.com/passport/web/send_code/?\(qishuiPassportQuery)&app_name=luna_pc&version_code=30050100&version_name=3.5.1&device_platform=windows"
+    }
+    private static var qishuiSMSLoginURL: String {
+        "https://api.qishui.com/passport/web/sms_login/?\(qishuiPassportQuery)&app_name=luna_pc&version_code=30050100&version_name=3.5.1&device_platform=windows"
+    }
+
     static func qishuiSendCode(phone: String) async throws {
         let object = try await passportPost(
-            "https://api.qishui.com/passport/web/send_code/?aid=386088&app_name=luna_pc&version_code=30040000&version_name=3.4.0&device_platform=windows",
+            qishuiSMSURL,
             ["mobile": phone, "type": "3731", "aid": "386088", "app_name": "luna_pc"],
-            userAgent: "LunaPC/3.4.0(388267242)")
+            userAgent: qishuiUA)
         if (object["message"] as? String) == "success" { return }
         let desc = (object["data"] as? [String: Any])?["description"] as? String
         throw PlatformLoginError.message(desc ?? String(localized: "验证码发送失败"))
@@ -226,9 +520,9 @@ enum PlatformLoginService {
 
     static func qishuiLogin(phone: String, code: String) async throws -> PlatformCredential {
         let object = try await passportPost(
-            "https://api.qishui.com/passport/web/sms_login/?aid=386088&app_name=luna_pc&version_code=30040000&version_name=3.4.0&device_platform=windows",
+            qishuiSMSLoginURL,
             ["mobile": phone, "code": code, "aid": "386088", "app_name": "luna_pc"],
-            userAgent: "LunaPC/3.4.0(388267242)")
+            userAgent: qishuiUA)
         guard (object["message"] as? String) == "success",
               let data = object["data"] as? [String: Any] else {
             let desc = (object["data"] as? [String: Any])?["description"] as? String
@@ -249,7 +543,7 @@ enum PlatformLoginService {
         if (object["code"] as? NSNumber)?.intValue == 200 { return }
         let message = object["msg"] as? String ?? object["message"] as? String
         throw PlatformLoginError.message(message
-            ?? String(localized: "验证码发送失败（波点接口未返回成功，可改用 Cookie 登录）"))
+            ?? String(localized: "验证码发送失败，请稍后再试或用扫码登录"))
     }
 
     static func bodianLogin(phone: String, code: String) async throws -> PlatformCredential {
@@ -261,7 +555,7 @@ enum PlatformLoginService {
               let data = object["data"] as? [String: Any] else {
             let message = object["msg"] as? String ?? object["message"] as? String
             throw PlatformLoginError.message(message
-                ?? String(localized: "登录失败（可改用 Cookie 登录）"))
+                ?? String(localized: "登录失败，请确认验证码或用扫码登录"))
         }
         return PlatformCredential(
             nickname: data["nickname"] as? String ?? String(localized: "波点用户"),

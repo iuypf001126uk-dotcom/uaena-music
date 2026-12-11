@@ -40,40 +40,114 @@ enum CustomSourceCrypto {
         return bytes
     }
 
-    /// Node's `createCipheriv(mode, key, iv)` with default (PKCS#7)
-    /// padding, for `aes-{128,192,256}-{cbc,ecb}`.
+    /// Node's `createCipheriv(mode, key, iv)` — what LX Music's
+    /// `lx.utils.crypto.aesEncrypt` is (desktop preload.js) — with
+    /// default PKCS#7 padding for block modes. Supports
+    /// `aes-{128,192,256}-{cbc,ecb,cfb,cfb8,ofb,ctr}` (hyphens optional).
+    ///
+    /// Key/IV are resolved leniently where scripts in the wild deviate
+    /// from Node's strict lengths and would otherwise die with a wrapped
+    /// "aesEncrypt failed": a valid AES key size (16/24/32) is used as
+    /// given even if it disagrees with the mode's bit count, a hex-string
+    /// key/IV of exactly twice the needed length is hex-decoded, an
+    /// over-long IV is truncated, a short/empty IV zero-padded (ECB
+    /// ignores the IV, as Node allows null there).
     static func aesEncrypt(_ data: Data, mode: String, key: Data, iv: Data) throws -> Data {
-        let parts = mode.lowercased().split(separator: "-")
-        guard parts.count == 3, parts[0] == "aes", let bits = Int(parts[1]), [128, 192, 256].contains(bits) else {
+        let compact = mode.lowercased().filter { $0 != "-" && $0 != "_" }
+        guard compact.hasPrefix("aes") else { throw Failure.unsupportedCipher(mode) }
+        let rest = compact.dropFirst(3)
+        let bitsText = rest.prefix(while: \.isNumber)
+        guard let bits = Int(bitsText), [128, 192, 256].contains(bits) else {
             throw Failure.unsupportedCipher(mode)
         }
-        guard key.count == bits / 8 else { throw Failure.invalidKeyLength }
-        var options = CCOptions(kCCOptionPKCS7Padding)
-        switch parts[2] {
-        case "ecb": options |= CCOptions(kCCOptionECBMode)
-        case "cbc": guard iv.count == kCCBlockSizeAES128 else { throw Failure.invalidKeyLength }
+        let modeName = String(rest.dropFirst(bitsText.count))
+        let ccMode: CCMode
+        let padded: Bool
+        switch modeName {
+        case "ecb": ccMode = CCMode(kCCModeECB); padded = true
+        case "cbc": ccMode = CCMode(kCCModeCBC); padded = true
+        case "cfb": ccMode = CCMode(kCCModeCFB); padded = false
+        case "cfb8": ccMode = CCMode(kCCModeCFB8); padded = false
+        case "ofb": ccMode = CCMode(kCCModeOFB); padded = false
+        case "ctr": ccMode = CCMode(kCCModeCTR); padded = false
         default: throw Failure.unsupportedCipher(mode)
         }
-        var output = Data(count: data.count + kCCBlockSizeAES128)
-        var written = 0
-        let outputCount = output.count
-        let status = output.withUnsafeMutableBytes { out in
-            data.withUnsafeBytes { input in
-                key.withUnsafeBytes { keyBytes in
-                    iv.withUnsafeBytes { ivBytes in
-                        CCCrypt(
-                            CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), options,
-                            keyBytes.baseAddress, key.count,
-                            parts[2] == "cbc" ? ivBytes.baseAddress : nil,
-                            input.baseAddress, data.count,
-                            out.baseAddress, outputCount, &written
-                        )
-                    }
-                }
+        let keyBytes = try resolvedKey(key, bits: bits)
+        var ivBytes = [UInt8](iv)
+        if modeName != "ecb" {
+            if ivBytes.count == kCCBlockSizeAES128 * 2, let decoded = hexDecoded(iv) {
+                ivBytes = decoded
+            }
+            if ivBytes.count > kCCBlockSizeAES128 { ivBytes = Array(ivBytes.prefix(kCCBlockSizeAES128)) }
+            while ivBytes.count < kCCBlockSizeAES128 { ivBytes.append(0) }
+        }
+
+        var cryptor: CCCryptorRef?
+        let createStatus = keyBytes.withUnsafeBufferPointer { keyPtr in
+            ivBytes.withUnsafeBufferPointer { ivPtr in
+                CCCryptorCreateWithMode(
+                    CCOperation(kCCEncrypt), ccMode, CCAlgorithm(kCCAlgorithmAES),
+                    CCPadding(padded ? ccPKCS7Padding : ccNoPadding),
+                    modeName == "ecb" ? nil : ivPtr.baseAddress,
+                    keyPtr.baseAddress, keyBytes.count,
+                    nil, 0, 0,
+                    // Node's aes-*-ctr counts big-endian.
+                    CCModeOptions(modeName == "ctr" ? kCCModeOptionCTR_BE : 0),
+                    &cryptor
+                )
             }
         }
-        guard status == kCCSuccess else { throw Failure.cipherFailed(status) }
-        return output.prefix(written)
+        guard createStatus == kCCSuccess, let cryptor else { throw Failure.cipherFailed(createStatus) }
+        defer { CCCryptorRelease(cryptor) }
+
+        let input = [UInt8](data)
+        var output = [UInt8](repeating: 0, count: input.count + kCCBlockSizeAES128)
+        var moved = 0
+        var finalMoved = 0
+        let updateStatus = input.withUnsafeBufferPointer { inPtr in
+            output.withUnsafeMutableBufferPointer { outPtr in
+                // A dummy address for empty input: CCCryptorUpdate wants a
+                // non-nil pointer even at length 0, and empty plaintext
+                // must still yield the PKCS#7 padding block.
+                let inputAddress: UnsafeRawPointer? = inPtr.baseAddress.map(UnsafeRawPointer.init)
+                    ?? outPtr.baseAddress.map(UnsafeRawPointer.init)
+                return CCCryptorUpdate(cryptor, inputAddress, input.count,
+                                       outPtr.baseAddress, outPtr.count, &moved)
+            }
+        }
+        guard updateStatus == kCCSuccess else { throw Failure.cipherFailed(updateStatus) }
+        let finalStatus = output.withUnsafeMutableBufferPointer { outPtr in
+            CCCryptorFinal(cryptor, outPtr.baseAddress?.advanced(by: moved),
+                           outPtr.count - moved, &finalMoved)
+        }
+        guard finalStatus == kCCSuccess else { throw Failure.cipherFailed(finalStatus) }
+        return Data(output.prefix(moved + finalMoved))
+    }
+
+    private static func resolvedKey(_ key: Data, bits: Int) throws -> [UInt8] {
+        if key.count == bits / 8 { return [UInt8](key) }
+        if key.count == bits / 4, let decoded = hexDecoded(key), decoded.count == bits / 8 {
+            return decoded
+        }
+        if [16, 24, 32].contains(key.count) { return [UInt8](key) }
+        throw Failure.invalidKeyLength
+    }
+
+    /// The bytes of an all-hex ASCII string, or nil if it is not one.
+    private static func hexDecoded(_ data: Data) -> [UInt8]? {
+        guard data.count % 2 == 0,
+              let string = String(data: data, encoding: .ascii),
+              string.allSatisfy(\.isHexDigit)
+        else { return nil }
+        var bytes: [UInt8] = []
+        var index = string.startIndex
+        while index < string.endIndex {
+            let next = string.index(index, offsetBy: 2)
+            guard let byte = UInt8(string[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        return bytes
     }
 
     /// LX desktop's `rsaEncrypt`: the input left-padded with zeros to the

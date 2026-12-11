@@ -1,4 +1,5 @@
 #if os(iOS)
+import Combine
 import UIKit
 
 /// 账号管理 — the five platform account cards (Uaena Music, layout after the
@@ -24,6 +25,10 @@ final class PlatformAccountsViewController: UITableViewController {
         super.viewDidLoad()
         title = String(localized: "账号管理")
         navigationItem.largeTitleDisplayMode = .never
+        // 高透明底：丁香渐变背板（深色低饱和深紫灰，不纯黑），行半透明。
+        tableView.backgroundView = GlassBackdropView()
+        tableView.backgroundColor = .clear
+        tableView.separatorStyle = .none
         navigationItem.rightBarButtonItem = editButtonItem
         tableView.register(PlatformCardCell.self, forCellReuseIdentifier: PlatformCardCell.reuseIdentifier)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
@@ -33,11 +38,18 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.estimatedSectionHeaderHeight = 44
         tableView.sectionFooterHeight = UITableView.automaticDimension
         tableView.estimatedSectionFooterHeight = 56
-        // 悬浮播放条 + 标签栏会盖住列表底部（截图反馈）：留足安全间距，
-        // 滚到底时最后一行完整露出。
-        tableView.contentInset.bottom = 180
-        tableView.verticalScrollIndicatorInsets.bottom = 180
+        // 悬浮播放条 + 标签栏会盖住列表底部（截图反馈）：按新尺寸
+        // （播放条 68 + 间距 10 + 底栏 80）留足安全间距，滚到底最后一行完整露出。
+        let clearance = Theme.Layout.FloatingChrome.fullChromeClearance + 12
+        tableView.contentInset.bottom = clearance
+        tableView.verticalScrollIndicatorInsets.bottom = clearance
         coalescedChanges(of: store, account) { [weak self] in self?.tableView.reloadData() }
+            .store(in: &bag)
+        // 全局透明度变化时行填充同步（延后一拍读新值）。
+        SettingsManager.shared.$glassTransparency
+            .sinkDistinctOnMain { [weak self] _ in
+                DispatchQueue.main.async { self?.tableView.reloadData() }
+            }
             .store(in: &bag)
     }
 
@@ -97,6 +109,7 @@ final class PlatformAccountsViewController: UITableViewController {
             content.image = UIImage(systemName: indexPath.row == 0 ? "doc.on.clipboard" : "clipboard")
             cell.contentConfiguration = content
             cell.accessoryType = .none
+            cell.backgroundColor = GlassStyle.cardFill()
             return cell
         }
         let platform = store.order[indexPath.row]
@@ -252,6 +265,7 @@ private final class PlatformCardCell: UITableViewCell {
     private let tileLabel = UILabel()
     private let nameLabel = UILabel()
     private let stateLabel = UILabel()
+    private let enableLabel = UILabel()
     private let toggle = UISwitch()
     private var onToggle: ((Bool) -> Void)?
 
@@ -264,20 +278,39 @@ private final class PlatformCardCell: UITableViewCell {
         tileLabel.textAlignment = .center
         nameLabel.font = .preferredFont(forTextStyle: .headline)
         nameLabel.numberOfLines = 1
+        nameLabel.lineBreakMode = .byClipping
         nameLabel.adjustsFontSizeToFitWidth = true
         nameLabel.minimumScaleFactor = 0.85
+        // 平台名完整显示不截断：抗压缩最高，宁可副标题换行。
+        nameLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        nameLabel.setContentHuggingPriority(.required, for: .horizontal)
         stateLabel.font = .preferredFont(forTextStyle: .subheadline)
         stateLabel.textColor = .secondaryLabel
         // 副标题完整显示：允许换行，绝不截断成「免登录搜索·账…」。
         stateLabel.numberOfLines = 0
         stateLabel.lineBreakMode = .byWordWrapping
+        stateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let labels = UIStackView(arrangedSubviews: [nameLabel, stateLabel])
         labels.axis = .vertical
         labels.spacing = 2
         labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         toggle.setContentHuggingPriority(.required, for: .horizontal)
         toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let stack = UIStackView(arrangedSubviews: [tile, labels, toggle])
+        // 「启用」与开关横排：标签固定不换行、不被挤压，开关不挤压名称。
+        enableLabel.text = String(localized: "启用")
+        enableLabel.font = .preferredFont(forTextStyle: .footnote)
+        enableLabel.textColor = .secondaryLabel
+        enableLabel.numberOfLines = 1
+        enableLabel.lineBreakMode = .byClipping
+        enableLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        enableLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let enableStack = UIStackView(arrangedSubviews: [enableLabel, toggle])
+        enableStack.axis = .horizontal
+        enableStack.alignment = .center
+        enableStack.spacing = 6
+        enableStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        enableStack.setContentHuggingPriority(.required, for: .horizontal)
+        let stack = UIStackView(arrangedSubviews: [tile, labels, enableStack])
         stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = 12
@@ -307,6 +340,13 @@ private final class PlatformCardCell: UITableViewCell {
     func configure(platform: MusicPlatform, stateText: String, isLoggedIn: Bool,
                    isEnabled: Bool, onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
+        // 半透明玻璃卡：填充跟随全局透明度，细亮边框。
+        backgroundColor = GlassStyle.cardFill()
+        layer.borderWidth = 0.7
+        layer.borderColor = GlassStyle.cardStroke().resolvedColor(with: traitCollection).cgColor
+        layer.cornerRadius = 12
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
         tile.backgroundColor = Self.brandColor(platform).withAlphaComponent(isEnabled ? 0.38 : 0.16)
         tile.layer.borderWidth = 0.5
         tile.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
@@ -317,6 +357,13 @@ private final class PlatformCardCell: UITableViewCell {
         toggle.isOn = isEnabled
         toggle.onTintColor = Self.brandColor(platform)
         accessoryType = .none
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            layer.borderColor = GlassStyle.cardStroke().resolvedColor(with: traitCollection).cgColor
+        }
     }
 
     private static func brandColor(_ platform: MusicPlatform) -> UIColor {

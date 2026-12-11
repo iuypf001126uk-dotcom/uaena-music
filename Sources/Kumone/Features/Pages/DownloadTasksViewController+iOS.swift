@@ -18,7 +18,7 @@ final class DownloadTasksViewController: UIViewController, UICollectionViewDeleg
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         title = String(localized: "下载任务")
         navigationItem.largeTitleDisplayMode = .automatic
 

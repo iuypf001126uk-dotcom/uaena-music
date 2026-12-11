@@ -467,6 +467,32 @@ struct CustomSourceCryptoTests {
         }
     }
 
+    @Test func aesModesMatchNode() throws {
+        // Vectors from Node createCipheriv (LX desktop's aesEncrypt).
+        let key = Data("0123456789abcdef".utf8)
+        let iv = Data("abcdef0123456789".utf8)
+        let plain = Data("hello world hello!".utf8)
+        let vectors = [
+            "aes-128-cbc": "0686fffb7fa15c3bed4046f0698966f51fa3c9545d76a64229e190883f0a8513",
+            "aes-128-cfb": "67fe85f8feeb56bd922ecb3388698dfb67b4",
+            "aes-128-cfb8": "67b223c1334fe5a874835fac678a8b1b8e3c",
+            "aes-128-ofb": "67fe85f8feeb56bd922ecb3388698dfbb809",
+            "aes-128-ctr": "67fe85f8feeb56bd922ecb3388698dfbde6c",
+        ]
+        for (mode, expected) in vectors {
+            let encrypted = try CustomSourceCrypto.aesEncrypt(plain, mode: mode, key: key, iv: iv)
+            #expect(encrypted.map { String(format: "%02x", $0) }.joined() == expected, "\(mode)")
+        }
+        // Empty plaintext still yields the PKCS#7 padding block.
+        let empty = try CustomSourceCrypto.aesEncrypt(Data(), mode: "aes-128-ecb", key: key, iv: Data())
+        #expect(empty.map { String(format: "%02x", $0) }.joined() == "377222e061a924c591cd9c27ea163ed4")
+        // Hex-string key/IV and a short IV are recovered, not fatal.
+        let hexKey = try CustomSourceCrypto.aesEncrypt(
+            plain, mode: "aes-128-cbc",
+            key: Data("30313233343536373839616263646566".utf8), iv: iv)
+        #expect(hexKey.map { String(format: "%02x", $0) }.joined() == vectors["aes-128-cbc"])
+    }
+
     @Test func zlibRoundTripsAndReadsPythonOutput() throws {
         let payload = Data("zlib payload".utf8)
         #expect(try CustomSourceCrypto.inflate(CustomSourceCrypto.deflate(payload)) == payload)
@@ -781,22 +807,23 @@ struct UnblockPrecedenceTests {
         let a = try store.importScript(script)
         let b = try store.importScript(script.replacingOccurrences(of: "测试音源", with: "B"))
 
-        // Imported sources start after the built-ins.
-        #expect(store.unblockProviders(quality: .exhigh).map(\.id) == [.pyncmd, .kugou, .kuwo, a.sourceID, b.sourceID])
-        #expect(store.sources.map(\.isCustom) == [false, false, false, true, true])
+        // 自定义音源管理列表只显示自定义源：pyncmd/酷狗/酷我三条内置
+        // 都不出现。pyncmd 由设置-播放单独开关控制、开启时仍参与竞速；
+        // 酷狗/酷我即使存量偏好开启也不参与。
+        #expect(store.unblockProviders(quality: .exhigh).map(\.id) == [.pyncmd, a.sourceID, b.sourceID])
+        #expect(store.sources.map(\.id) == [a.sourceID, b.sourceID])
+        #expect(store.sources.allSatisfy(\.isCustom))
 
-        // Move B to the front of the combined list, turn Kugou and A off.
-        store.moveSources(fromOffsets: IndexSet(integer: 4), toOffset: 0)
-        store.setSourceEnabled(false, for: .kugou)
+        // Move B to the front of the visible list and turn A off.
+        store.moveSources(fromOffsets: IndexSet(integer: 1), toOffset: 0)
         store.setSourceEnabled(false, for: a.sourceID)
-        #expect(store.unblockProviders(quality: .exhigh).map(\.id) == [b.sourceID, .pyncmd, .kuwo])
-        #expect(store.sources.map(\.id) == [b.sourceID, .pyncmd, .kugou, .kuwo, a.sourceID])
-        #expect(store.sources.map(\.isEnabled) == [true, true, false, true, false])
-        #expect(!preferences.enabledAudioSourceIDs.contains(.kugou))
+        #expect(store.unblockProviders(quality: .exhigh).map(\.id) == [.pyncmd, b.sourceID])
+        #expect(store.sources.map(\.id) == [b.sourceID, a.sourceID])
+        #expect(store.sources.map(\.isEnabled) == [true, false])
 
         // Reordering custom sources among themselves keeps built-in slots.
         store.move(fromOffsets: IndexSet(integer: 1), toOffset: 0)
-        #expect(store.sources.map(\.id) == [a.sourceID, .pyncmd, .kugou, .kuwo, b.sourceID])
+        #expect(store.sources.map(\.id) == [a.sourceID, b.sourceID])
         #expect(store.hasEnabledSources)
         store.setEnabled(false, id: b.id)
         #expect(!store.hasEnabledSources)
@@ -867,6 +894,51 @@ struct UnblockPrecedenceTests {
         let resolution = await UnblockService.resolve(try CustomSourceFixture.track(), providers: providers, excluding: [])
         #expect(resolution.source?.id == .kuwo)
         #expect(resolution.attemptedSources == [broken.sourceID, .kuwo])
+    }
+}
+
+@Suite("Smart sort and friendly errors")
+struct CustomSourceSmartSortTests {
+    @Test func sortsByLatencyWithLoadingLast() {
+        // 参考截图数值：541、正在加载、783、851、1342、1341、675
+        // 必须排成 541、675、783、851、1341、1342、正在加载。
+        let entries: [(id: String, latencyMS: Int?, successRate: Double, isVerifying: Bool)] = [
+            ("玉宁熙", 541, 1, false),
+            ("聚合API", nil, 0, true),
+            ("独家", 783, 1, false),
+            ("星海", 851, 1, false),
+            ("fish", 1342, 1, false),
+            ("椰子", 1341, 1, false),
+            ("1010", 675, 1, false),
+        ]
+        #expect(CustomSourceStore.smartSortOrder(entries)
+            == ["玉宁熙", "1010", "独家", "星海", "椰子", "fish", "聚合API"])
+    }
+
+    @Test func failedAndUntestedSortLast() {
+        let entries: [(id: String, latencyMS: Int?, successRate: Double, isVerifying: Bool)] = [
+            ("failed", nil, 0, false),
+            ("slow", 3000, 0.5, false),
+            ("untested", nil, -1, false),
+            ("fast", 100, 1, false),
+        ]
+        #expect(CustomSourceStore.smartSortOrder(entries) == ["fast", "slow", "failed", "untested"])
+    }
+
+    @Test func latencyTiersGradeBySpeed() {
+        #expect(CustomSourceLatencyTier.tier(latencyMS: 541, lastSuccess: true, isVerifying: false) == .fast)
+        #expect(CustomSourceLatencyTier.tier(latencyMS: 851, lastSuccess: true, isVerifying: false) == .medium)
+        #expect(CustomSourceLatencyTier.tier(latencyMS: 2000, lastSuccess: true, isVerifying: false) == .slow)
+        #expect(CustomSourceLatencyTier.tier(latencyMS: nil, lastSuccess: false, isVerifying: false) == .failed)
+        #expect(CustomSourceLatencyTier.tier(latencyMS: nil, lastSuccess: nil, isVerifying: true) == .verifying)
+    }
+
+    @Test func englishErrorsBecomeChinese() {
+        #expect(CustomSourceFriendlyError.message(for: "脚本未在限定时间内完成初始化").contains("初始化超时"))
+        #expect(CustomSourceFriendlyError.message(for: "netease aesEncrypt failed").contains("加密失败"))
+        #expect(CustomSourceFriendlyError.message(for: "netease 获取失败").contains("获取失败"))
+        #expect(CustomSourceFriendlyError.message(for: "netease The request timed out.").contains("请求超时"))
+        #expect(CustomSourceFriendlyError.message(for: "HTTP 503").contains("503"))
     }
 }
 

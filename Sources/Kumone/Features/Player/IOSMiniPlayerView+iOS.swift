@@ -28,9 +28,9 @@ final class IOSMiniPlayerView: UIView {
     private var surface: GlassSurfaceView?
     private let row = UIStackView()
     private let summary = SummaryControl()
-    private let previousButton = IconButton(symbol: "backward.fill", pointSize: 14, weight: .semibold, tint: .secondaryLabel)
-    private let playButton = IconButton(symbol: "play.fill", pointSize: 15, weight: .bold, tint: .label)
-    private let nextButton = IconButton(symbol: "forward.fill", pointSize: 14, weight: .semibold, tint: .secondaryLabel)
+    private let previousButton = IconButton(symbol: "backward.fill", pointSize: 17, weight: .semibold, tint: .secondaryLabel, hitSize: 48)
+    private let playButton = IconButton(symbol: "play.fill", pointSize: 19, weight: .bold, tint: .label, hitSize: 48)
+    private let nextButton = IconButton(symbol: "forward.fill", pointSize: 17, weight: .semibold, tint: .secondaryLabel, hitSize: 48)
 
     init(presentation: Presentation) {
         self.presentation = presentation
@@ -38,7 +38,7 @@ final class IOSMiniPlayerView: UIView {
 
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 4
+        row.spacing = 6
         row.addArrangedSubview(summary)
         row.addArrangedSubview(playButton)
 
@@ -46,21 +46,29 @@ final class IOSMiniPlayerView: UIView {
             // Floating capsule (cover + title + play/pause) flanked by two
             // separate circular glass buttons (previous / next).
             let surface = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
-            surface.strokeColor = UIColor.white.withAlphaComponent(0.55)
+            // 68pt 高胶囊（Theme.FloatingChrome.miniPlayerHeight），
+            // 材质走 GlassSurfaceView 自动跟随全局透明度。
+            surface.strokeColor = .dynamic(light: UIColor.white.withAlphaComponent(0.85),
+                                           dark: UIColor.white.withAlphaComponent(0.45))
+            surface.strokeWidth = 0.8
             surface.shadow = .init(color: UIColor.black.withAlphaComponent(0.12), radius: 10, offset: CGSize(width: 0, height: 4))
             self.surface = surface
-            surface.contentView.addPinnedSubview(row, insets: UIEdgeInsets(top: 4, left: 14, bottom: 4, right: 8))
+            surface.contentView.addPinnedSubview(row, insets: UIEdgeInsets(top: 6, left: 16, bottom: 6, right: 10))
             func circle(_ button: IconButton) -> GlassSurfaceView {
                 let glass = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
-                glass.strokeColor = UIColor.white.withAlphaComponent(0.55)
+                glass.strokeColor = .dynamic(light: UIColor.white.withAlphaComponent(0.85),
+                                             dark: UIColor.white.withAlphaComponent(0.45))
+                glass.strokeWidth = 0.8
                 glass.shadow = .init(color: UIColor.black.withAlphaComponent(0.12), radius: 10, offset: CGSize(width: 0, height: 4))
                 glass.contentView.addPinnedSubview(button)
-                glass.widthAnchor.constraint(equalToConstant: 52).isActive = true
+                // 60pt 圆形玻璃，垂直居中、不贴边（外层还有 12pt 屏边距）。
+                glass.widthAnchor.constraint(equalToConstant: 60).isActive = true
+                glass.heightAnchor.constraint(equalToConstant: 60).isActive = true
                 return glass
             }
             let outer = UIStackView(arrangedSubviews: [circle(previousButton), surface, circle(nextButton)])
             outer.axis = .horizontal
-            outer.alignment = .fill
+            outer.alignment = .center
             outer.spacing = 10
             addPinnedSubview(outer)
         } else {
@@ -251,7 +259,7 @@ private final class SummaryControl: UIControl {
         labels.translatesAutoresizingMaskIntoConstraints = false
         addSubview(artworkShadow)
         addSubview(labels)
-        artworkSize = artworkShadow.widthAnchor.constraint(equalToConstant: 32)
+        artworkSize = artworkShadow.widthAnchor.constraint(equalToConstant: 44)
         NSLayoutConstraint.activate([
             artworkSize,
             artworkShadow.heightAnchor.constraint(equalTo: artworkShadow.widthAnchor),
@@ -273,9 +281,9 @@ private final class SummaryControl: UIControl {
 
 
     func apply(inline: Bool) {
-        artworkSize.constant = inline ? 28 : 32
-        titleLabel.font = .systemFont(ofSize: inline ? 10 : 13, weight: .semibold)
-        artistLabel.font = .systemFont(ofSize: inline ? 8 : 10)
+        artworkSize.constant = inline ? 28 : 44
+        titleLabel.font = .systemFont(ofSize: inline ? 10 : 15, weight: .semibold)
+        artistLabel.font = .systemFont(ofSize: inline ? 8 : 12)
         labels.spacing = inline ? 2 : 3
     }
 

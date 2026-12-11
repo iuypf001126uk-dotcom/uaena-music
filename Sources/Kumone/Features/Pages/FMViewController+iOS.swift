@@ -47,7 +47,7 @@ final class FMViewController: UIViewController {
         navigationItem.standardAppearance = appearance
         navigationItem.scrollEdgeAppearance = appearance
         navigationItem.compactAppearance = appearance
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底，封面晕染叠其上
 
         backdrop.contentMode = .scaleAspectFill
         backdrop.clipsToBounds = true
@@ -109,7 +109,10 @@ final class FMViewController: UIViewController {
 
     private func updateBackdropColors() {
         backdrop.alpha = traitCollection.userInterfaceStyle == .dark ? 0.45 : 0.3
-        let background = UIColor.systemBackground.resolvedColor(with: traitCollection)
+        // 渐隐到丁香背板色（深色低饱和深紫灰），不渐隐到纯黑。
+        let background = traitCollection.userInterfaceStyle == .dark
+            ? UIColor(red: 0.19, green: 0.16, blue: 0.30, alpha: 1)
+            : UIColor(red: 0.95, green: 0.91, blue: 1.0, alpha: 1)
         fade.colors = [background.withAlphaComponent(0).cgColor, background.withAlphaComponent(0.6).cgColor]
     }
 

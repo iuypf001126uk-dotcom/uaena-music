@@ -120,9 +120,14 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 高透明底：丁香渐变背板（深色低饱和深紫灰，不纯黑），
+        // 列表行半透明玻璃卡，底下渐变透得出来。
+        installGlassBackdrop()
         var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         configuration.headerMode = .supplementary
         configuration.footerMode = .supplementary
+        // 行自带细亮边框，不再叠系统分隔线。
+        configuration.showsSeparators = false
         configuration.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
             guard let self, let id = dataSource.itemIdentifier(for: indexPath),
                   let delete = rowsByID[id]?.deleteAction else { return nil }
@@ -137,7 +142,15 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.delegate = self
         collectionView.keyboardDismissMode = .onDrag
+        collectionView.backgroundColor = .clear
         view.addSubview(collectionView)
+        // 全局透明度变化时重刷行背景（@Published 在 willSet 发射，
+        // 延后一拍读到的才是新值；滑杆行复用同一视图，不打断拖动）。
+        SettingsManager.shared.$glassTransparency
+            .sinkDistinctOnMain { [weak self] _ in
+                DispatchQueue.main.async { self?.refreshGlassBackgrounds() }
+            }
+            .store(in: &bag)
         adoptContentScrollView(collectionView)
         configureDataSource()
         applyRows(animated: false)
@@ -155,6 +168,15 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
     }
 
     func row(withID id: String) -> SettingsRow? { rowsByID[id] }
+
+    private func refreshGlassBackgrounds() {
+        guard dataSource != nil else { return }
+        var snapshot = dataSource.snapshot()
+        let ids = snapshot.itemIdentifiers
+        guard !ids.isEmpty else { return }
+        snapshot.reconfigureItems(ids)
+        dataSource.apply(snapshot, animatingDifferences: false)
+    }
 
     #if DEBUG
     func debugIndexPath(for id: String) -> IndexPath? { dataSource.indexPath(for: id) }
@@ -207,19 +229,23 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         let plain = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
             guard let self, let row = rowsByID[id] else { return }
             Self.configurePlain(cell, row)
+            GlassStyle.applyCardBackground(to: cell, plain: row.plainBackground)
         }
         let toggle = UICollectionView.CellRegistration<SettingsToggleCell, String> { [weak self] cell, _, id in
             guard let self, let row = rowsByID[id] else { return }
             cell.configure(row)
+            GlassStyle.applyCardBackground(to: cell, plain: row.plainBackground)
             cell.onToggled = { [weak self] in self?.setNeedsRowsUpdate() }
         }
         let menu = UICollectionView.CellRegistration<SettingsMenuCell, String> { [weak self] cell, _, id in
             guard let self, let row = rowsByID[id] else { return }
             cell.configure(row)
+            GlassStyle.applyCardBackground(to: cell, plain: row.plainBackground)
         }
         let custom = UICollectionView.CellRegistration<SettingsCustomCell, String> { [weak self] cell, _, id in
             guard let self, let row = rowsByID[id] else { return }
             cell.configure(row)
+            GlassStyle.applyCardBackground(to: cell, plain: row.plainBackground)
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] collectionView, indexPath, id in
             switch self?.rowsByID[id]?.kind {
@@ -236,6 +262,7 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
             var content = UIListContentConfiguration.groupedHeader()
             content.text = self?.section(at: indexPath.section)?.header
             cell.contentConfiguration = content
+            cell.backgroundConfiguration = .clear()
         }
         let footer = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionFooter
@@ -243,6 +270,7 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
             var content = UIListContentConfiguration.groupedFooter()
             content.text = self?.section(at: indexPath.section)?.footer
             cell.contentConfiguration = content
+            cell.backgroundConfiguration = .clear()
         }
         dataSource.supplementaryViewProvider = { collectionView, kind, indexPath in
             collectionView.dequeueConfiguredReusableSupplementary(
@@ -508,7 +536,6 @@ final class SettingsCustomCell: UICollectionViewListCell {
         }
         if let hosted { update(hosted) }
         accessories = []
-        backgroundConfiguration = row.plainBackground ? .clear() : .listGroupedCell()
         accessibilityIdentifier = row.accessibilityIdentifier
     }
 }

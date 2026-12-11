@@ -265,7 +265,9 @@ final class IPadPlayerBarView: UIView {
     }
 
     private func updateFade() {
-        let color = UIColor.systemBackground.resolvedColor(with: traitCollection)
+        let color = traitCollection.userInterfaceStyle == .dark
+            ? UIColor(red: 0.19, green: 0.16, blue: 0.30, alpha: 1)
+            : UIColor(red: 0.95, green: 0.91, blue: 1.0, alpha: 1)
         fade.colors = [color.withAlphaComponent(0).cgColor, color.withAlphaComponent(0.25).cgColor]
     }
 

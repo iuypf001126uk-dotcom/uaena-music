@@ -21,6 +21,13 @@ struct CustomSourceItem: Identifiable, Hashable {
     /// Where it was downloaded from, for an http(s) import.
     let originURL: URL?
     let status: Status
+    /// A verify/测速 for this source is in flight right now; the list shows
+    /// 正在测速 instead of the previous run's (stale) latency.
+    let isVerifying: Bool
+    /// LX platform code (`wy`, `kw`, …) → quality keys it declared, from
+    /// the last successful start; empty until the script has run. The
+    /// list shows 支持平台 · 最高音质 from this.
+    let qualitysBySource: [String: [String]]
     /// The latest failure (start-up or request), cleared by a success.
     let lastError: String?
     /// What the script announced with `lx.send('updateAlert', …)`.
@@ -33,6 +40,8 @@ struct AudioSourceEntry: Identifiable, Hashable {
     let id: AudioSourceID
     let displayName: String
     let isEnabled: Bool
+    /// 说明副标题（内置源用；自定义源的完整信息在 item.listSubtitle）。
+    let subtitle: String?
     var isCustom: Bool { !id.isBuiltIn }
 }
 
@@ -60,7 +69,23 @@ final class CustomSourceStore: ObservableObject {
     private let songLookup: any CustomSourceSongLookup
     private var records: [CustomSourceRecord]
     private var statuses: [String: CustomSourceItem.Status] = [:]
+    /// Sources with a verify in flight (测速中), for the list and sorting.
+    private var verifyingIDs: Set<String> = []
+    /// In-flight verifies by source id, so concurrent verify calls for the
+    /// same source join one run instead of evicting each other's script
+    /// and recording competing latencies after a sort.
+    private var verifyTasks: [String: (token: UUID, task: Task<CustomSourceItem.Status, Never>)] = [:]
+    /// >0 inside `speedTestAllAndSort`; each result then re-sorts at once.
+    private var speedTestBatchDepth = 0
+    /// Set when verifies overlap (the settings 一键测速 fires them in
+    /// parallel): the batch re-sorts as each result lands, not only at
+    /// the end, so the list is never left showing fresh latencies in the
+    /// old order. Cleared when the last overlapping verify finishes.
+    private var concurrentVerifyBatch = false
+    /// Whether a batch 测速 is running (explicit or overlapping verifies).
+    @Published private(set) var isSpeedTesting = false
     private var errors: [String: String] = [:]
+    private var qualitysByID: [String: [String: [String]]] = [:]
     private var updateAlerts: [String: CustomSourceScript.UpdateAlert] = [:]
     private var cancellables: Set<AnyCancellable> = []
 
@@ -126,25 +151,37 @@ final class CustomSourceStore: ObservableObject {
         records.contains(where: \.isEnabled)
     }
 
-    /// Built-in and custom sources together, in unblock order.
+    /// Built-in sources hidden from the 自定义音源管理 list (user
+    /// decision): pyncmd/酷狗/酷我 entries do not appear there. pyncmd
+    /// is the retained built-in resolver with its own switch in
+    /// 设置-播放 (off by default) and still takes part in unblock when
+    /// that switch is on; 酷狗/酷我 never take part (an invisible-but-
+    /// enabled source could never be turned off), while their platform
+    /// search/login features and the kw/kg song lookup LX scripts rely
+    /// on live elsewhere and are untouched.
+    static let hiddenBuiltInIDs: Set<AudioSourceID> = [.pyncmd, .kugou, .kuwo]
+    /// Hidden built-ins that also never join unblock.
+    static let excludedBuiltInIDs: Set<AudioSourceID> = [.kugou, .kuwo]
+
+    /// The 自定义音源管理 list: custom sources only, in unblock order.
     var sources: [AudioSourceEntry] {
         effectiveOrder.compactMap { id in
-            if id.isBuiltIn {
-                return AudioSourceEntry(
-                    id: id,
-                    displayName: id.displayName,
-                    isEnabled: preferences.enabledAudioSourceIDs.contains(id)
-                )
-            }
+            if Self.hiddenBuiltInIDs.contains(id) { return nil }
             guard let record = record(for: id) else { return nil }
-            return AudioSourceEntry(id: id, displayName: record.metadata.name, isEnabled: record.isEnabled)
+            return AudioSourceEntry(id: id, displayName: record.metadata.name,
+                                    isEnabled: record.isEnabled, subtitle: nil)
         }
     }
 
     /// The enabled sources, built-in and custom, as unblock providers in the
-    /// user's order.
+    /// user's order. 酷狗/酷我 never take part, even if a stored
+    /// preference from an older build still enables them; the stored
+    /// switch itself is left alone. pyncmd takes part only when its
+    /// 设置-播放 switch enabled it (default off; an existing manually
+    /// enabled state is not forced off).
     func unblockProviders(quality: AudioQuality) -> [any AudioSourceProvider] {
         effectiveOrder.compactMap { id -> (any AudioSourceProvider)? in
+            if Self.excludedBuiltInIDs.contains(id) { return nil }
             if id.isBuiltIn {
                 return preferences.enabledAudioSourceIDs.contains(id) ? UnblockService.builtInProvider(for: id) : nil
             }
@@ -266,6 +303,8 @@ final class CustomSourceStore: ObservableObject {
         library.deleteScript(id: id)
         statuses[id] = nil
         errors[id] = nil
+        qualitysByID[id] = nil
+        verifyingIDs.remove(id)
         updateAlerts[id] = nil
         preferences.audioSourceOrder.removeAll { $0 == .custom(id) }
         let runtime = runtime
@@ -314,18 +353,45 @@ final class CustomSourceStore: ObservableObject {
     }
 
     /// Starts the script now (a "test" button) and reports how it went.
+    /// Concurrent calls for the same source join the one in-flight run:
+    /// two runs would evict each other's script and the later, staler
+    /// latency would overwrite the sorted one in place.
     @discardableResult
     func verify(id: String) async -> CustomSourceItem.Status {
+        if let inFlight = verifyTasks[id] { return await inFlight.task.value }
+        let token = UUID()
+        let task = Task { @MainActor [weak self] in
+            await self?.performVerify(id: id) ?? .unknown
+        }
+        verifyTasks[id] = (token, task)
+        if verifyTasks.count > 1 {
+            // Overlapping verifies = a batch 测速 (一键测速 fires them in
+            // parallel): re-sort as each result lands.
+            concurrentVerifyBatch = true
+            isSpeedTesting = true
+        }
+        let status = await task.value
+        if verifyTasks[id]?.token == token { verifyTasks[id] = nil }
+        if verifyTasks.isEmpty, speedTestBatchDepth == 0 {
+            concurrentVerifyBatch = false
+            isSpeedTesting = false
+        }
+        return status
+    }
+
+    private func performVerify(id: String) async -> CustomSourceItem.Status {
         guard let record = records.first(where: { $0.id == id }) else { return .failed(CustomSourceError.notFound.localizedDescription) }
-        statuses[id] = .unknown // 测速中：列表实时显示状态，测完显示延迟
+        verifyingIDs.insert(id)
+        statuses[id] = .unknown // 测速中：列表显示正在测速，不显示旧延迟
         rebuildItems()
         await runtime.evict(id: id)
         let started = Date()
         do {
             let capabilities = try await runtime.capabilities(for: record)
             statuses[id] = .ready(sources: capabilities.musicURLSources)
+            qualitysByID[id] = capabilities.sources.mapValues(\.qualitys)
             errors[id] = nil
-            // 测速结果持久保存：列表显示延迟 ms 与成功率。
+            // 测速结果持久保存：列表显示延迟 ms 与成功率，排序用同一字段。
             SourceStats.record(sourceID: id, success: true,
                                latencyMS: Int(Date().timeIntervalSince(started) * 1000))
         } catch {
@@ -334,24 +400,60 @@ final class CustomSourceStore: ObservableObject {
             SourceStats.record(sourceID: id, success: false,
                                latencyMS: Int(Date().timeIntervalSince(started) * 1000))
         }
+        verifyingIDs.remove(id)
         rebuildItems()
+        // 批次测速中每个结果回来立即按最新延迟重排（仍在测速的排最后），
+        // 不等全部测完才排，列表顺序与显示的延迟始终一致。
+        if speedTestBatchDepth > 0 || concurrentVerifyBatch {
+            applySmartSort()
+        }
         return statuses[id] ?? .unknown
     }
 
-    /// 智能排序：按最近一次测速延迟升序（快→慢），失败/未测排最后，
-    /// 同延迟成功率高者靠前。一次性写入持久顺序（preferences +
-    /// records），列表与多源竞速共用 effectiveOrder，顺序一致。
-    func applySmartSort() {
-        let sorted = items.sorted { a, b in
-            let sa = SourceStats.entry(sourceID: a.id)
-            let sb = SourceStats.entry(sourceID: b.id)
-            let la = sa?.sortLatencyMS ?? .max
-            let lb = sb?.sortLatencyMS ?? .max
-            if la != lb { return la < lb }
-            let ra = sa?.successRate ?? -1, rb = sb?.successRate ?? -1
-            if ra != rb { return ra > rb }
-            return a.metadata.name < b.metadata.name
+    /// 一键测速全部已启用音源并按延迟排序：全部目标先标为测速中（排
+    /// 最后、不显示旧延迟），并行测速，每个结果回来即重排，全部完成
+    /// 后再排一次定版。顺序持久化（preferences + records），重启保持，
+    /// 多源竞速共用 effectiveOrder。
+    func speedTestAllAndSort() async {
+        let targets = items.filter(\.isEnabled).map(\.id)
+        guard !targets.isEmpty else { return }
+        speedTestBatchDepth += 1
+        isSpeedTesting = true
+        verifyingIDs.formUnion(targets)
+        for id in targets { statuses[id] = .unknown }
+        rebuildItems()
+        applySmartSort()
+        await withTaskGroup(of: Void.self) { group in
+            for id in targets {
+                group.addTask { @MainActor [weak self] in _ = await self?.verify(id: id) }
+            }
         }
+        speedTestBatchDepth -= 1
+        if speedTestBatchDepth == 0 {
+            concurrentVerifyBatch = false
+            isSpeedTesting = false
+        }
+        applySmartSort()
+    }
+
+    /// 智能排序：按最近一次测速延迟升序（快→慢，与列表显示同一字段），
+    /// 正在测速其次，失败/未测排最后，同延迟成功率高者靠前，其余保持
+    /// 当前相对顺序。一次性写入持久顺序（preferences + records），
+    /// 列表与多源竞速共用 effectiveOrder，顺序一致。
+    func applySmartSort() {
+        // One stats snapshot for the whole sort: reading UserDefaults per
+        // comparison let a concurrent record change keys mid-sort and
+        // break the comparator's transitivity (675 ms landing after
+        // 1342 ms), quite apart from decoding the store O(n log n) times.
+        let stats = SourceStats.allEntries()
+        let order = Self.smartSortOrder(items.map { item in
+            (id: item.id,
+             latencyMS: stats[item.id]?.displayLatencyMS,
+             successRate: stats[item.id]?.successRate ?? -1,
+             isVerifying: verifyingIDs.contains(item.id))
+        })
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let sorted = order.compactMap { byID[$0] }
         let customOrder = sorted.map(\.sourceID)
         preferences.audioSourceOrder = AudioSourceOrdering.reorderingCustom(effectiveOrder, to: customOrder)
         records.sort { lhs, rhs in
@@ -362,13 +464,38 @@ final class CustomSourceStore: ObservableObject {
         objectWillChange.send()
     }
 
+    /// The smart-sort ordering, pure for testing: measured sources by
+    /// latency ascending (ties: higher success rate first), then sources
+    /// still verifying, then failed/untested (`latencyMS == nil`); equal
+    /// keys keep their current relative order.
+    static func smartSortOrder(
+        _ entries: [(id: String, latencyMS: Int?, successRate: Double, isVerifying: Bool)]
+    ) -> [String] {
+        func tier(_ entry: (id: String, latencyMS: Int?, successRate: Double, isVerifying: Bool)) -> Int {
+            if entry.isVerifying { return 1 }
+            return entry.latencyMS == nil ? 2 : 0
+        }
+        return entries.enumerated().sorted { lhs, rhs in
+            let (a, b) = (lhs.element, rhs.element)
+            if tier(a) != tier(b) { return tier(a) < tier(b) }
+            let (la, lb) = (a.latencyMS ?? .max, b.latencyMS ?? .max)
+            if la != lb { return la < lb }
+            if a.successRate != b.successRate { return a.successRate > b.successRate }
+            return lhs.offset < rhs.offset
+        }.map(\.element.id)
+    }
+
     // MARK: - Combined order
 
-    /// Reorders the combined list (`sources` offsets).
+    /// Reorders the combined list (`sources` offsets). Hidden built-ins
+    /// keep their slots in the stored order; only visible rows move.
     func moveSources(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var order = sources.map(\.id)
-        order.moveElements(fromOffsets: source, toOffset: destination)
-        preferences.audioSourceOrder = order
+        var visible = sources.map(\.id)
+        visible.moveElements(fromOffsets: source, toOffset: destination)
+        var remaining = visible[...]
+        preferences.audioSourceOrder = effectiveOrder.map { id in
+            Self.hiddenBuiltInIDs.contains(id) ? id : (remaining.popFirst() ?? id)
+        }
         rebuildItems()
     }
 
@@ -406,6 +533,8 @@ final class CustomSourceStore: ObservableObject {
                 importedAt: record.importedAt,
                 originURL: record.originURL,
                 status: statuses[record.id] ?? .unknown,
+                isVerifying: verifyingIDs.contains(record.id),
+                qualitysBySource: qualitysByID[record.id] ?? [:],
                 lastError: errors[record.id],
                 updateAlert: updateAlerts[record.id]
             )
@@ -416,6 +545,7 @@ final class CustomSourceStore: ObservableObject {
         switch event {
         case .ready(let id, let capabilities):
             statuses[id] = .ready(sources: capabilities.musicURLSources)
+            qualitysByID[id] = capabilities.sources.mapValues(\.qualitys)
         case .initFailed(let id, let message):
             statuses[id] = .failed(message)
             errors[id] = message

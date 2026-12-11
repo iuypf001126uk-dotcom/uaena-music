@@ -17,7 +17,7 @@ final class RecentsViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         title = String(localized: "最近播放")
         // SwiftUI padded these library lists `contentInset - 10` on phones too.
         list.rowInsetOverride = Theme.Layout.contentInset - 10

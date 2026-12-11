@@ -15,9 +15,14 @@ import os.log
 final class CustomSourceScript: @unchecked Sendable {
     struct Configuration: @unchecked Sendable {
         /// How long the script may take to call `lx.send('inited', …)`.
-        var initTimeout: TimeInterval = 10
-        /// How long one `musicUrl` request may take, all its HTTP included.
-        var requestTimeout: TimeInterval = 15
+        /// 20s: some sources fetch config from a slow (e.g. Cloudflare
+        /// Worker) endpoint during init and died at the old 10s. A script
+        /// stuck in synchronous JS is still told apart at the deadline
+        /// (`isStuck` → scriptUnresponsive, not initTimedOut).
+        var initTimeout: TimeInterval = 20
+        /// How long one `musicUrl` request may take, all its HTTP included
+        /// (including the one automatic retry of a failed GET).
+        var requestTimeout: TimeInterval = 20
         /// Default and ceiling for a single `lx.request`.
         var httpTimeout: TimeInterval = 15
         /// Largest response body `lx.request` reads.
@@ -111,6 +116,8 @@ final class CustomSourceScript: @unchecked Sendable {
     private var context: JSContext?
     private var hooks: JSValue?
     private var httpTasks: [Int: URLSessionTask] = [:]
+    /// Requests the script aborted: their failure is delivered, never retried.
+    private var abortedRequestIDs: Set<Int> = []
 
     init(
         id: String,
@@ -439,12 +446,71 @@ final class CustomSourceScript: @unchecked Sendable {
             body: body,
             timeout: requested > 0 ? min(requested, cap) : cap
         )
+        startHTTPAttempt(requestID: requestID, request: request, binary: binary, attempt: 0)
+    }
+
+    /// One `lx.request` attempt. A GET/HEAD that fails in transport
+    /// (timeout, connection drop) or with a gateway status (502/503/504)
+    /// is retried once after a short pause — transient server/network
+    /// failures were surfacing as 获取失败/超时 with no second chance.
+    /// Other methods are never replayed, and an aborted request's
+    /// failure is delivered as-is.
+    private func startHTTPAttempt(
+        requestID: Int,
+        request: CustomSourceHTTPClient.Request,
+        binary: Bool,
+        attempt: Int
+    ) {
         let task = http.start(request) { [weak self] result in
             self?.queue.async {
-                self?.runJS { $0.deliverHTTP(requestID: requestID, result: result, binary: binary) }
+                guard let self else { return }
+                self.httpTasks.removeValue(forKey: requestID)
+                let aborted = self.abortedRequestIDs.remove(requestID) != nil
+                let shutDown = self.lock.withLock { self.isShutDown }
+                if !aborted, !shutDown, attempt == 0,
+                   request.method == "GET" || request.method == "HEAD",
+                   Self.isRetryable(result) {
+                    self.record(.warn, "lx.request retrying once after: \(Self.describe(result))")
+                    self.queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                        guard let self else { return }
+                        if self.abortedRequestIDs.remove(requestID) != nil {
+                            self.runJS {
+                                $0.deliverHTTP(requestID: requestID,
+                                               result: .failure(.transport("cancelled")), binary: binary)
+                            }
+                            return
+                        }
+                        self.startHTTPAttempt(requestID: requestID, request: request,
+                                              binary: binary, attempt: attempt + 1)
+                    }
+                    return
+                }
+                self.runJS { $0.deliverHTTP(requestID: requestID, result: result, binary: binary) }
             }
         }
         if let task { httpTasks[requestID] = task }
+    }
+
+    private static func isRetryable(
+        _ result: Result<CustomSourceHTTPClient.Response, CustomSourceHTTPClient.Failure>
+    ) -> Bool {
+        switch result {
+        case .success(let response):
+            return [502, 503, 504].contains(response.statusCode)
+        case .failure(.transport):
+            return true
+        case .failure(.unsupportedScheme), .failure(.tooLarge):
+            return false
+        }
+    }
+
+    private static func describe(
+        _ result: Result<CustomSourceHTTPClient.Response, CustomSourceHTTPClient.Failure>
+    ) -> String {
+        switch result {
+        case .success(let response): return "HTTP \(response.statusCode)"
+        case .failure(let failure): return failure.localizedDescription
+        }
     }
 
     // MARK: - Native bridge
@@ -557,7 +623,11 @@ final class CustomSourceScript: @unchecked Sendable {
         define("request", request)
 
         let abortRequest: @convention(block) (JSValue) -> Void = { [weak self] id in
-            self?.httpTasks.removeValue(forKey: Int(id.toInt32()))?.cancel()
+            guard let self else { return }
+            let requestID = Int(id.toInt32())
+            // Marked so the cancelled failure is delivered, not retried.
+            self.abortedRequestIDs.insert(requestID)
+            self.httpTasks.removeValue(forKey: requestID)?.cancel()
         }
         define("abortRequest", abortRequest)
 

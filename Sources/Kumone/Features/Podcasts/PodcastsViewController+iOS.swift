@@ -33,7 +33,7 @@ final class PodcastsViewController: UIViewController, UICollectionViewDelegate {
         super.viewDidLoad()
         navigationItem.title = String(localized: "播客")
         navigationItem.largeTitleDisplayMode = .always
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
 
         collectionView = ShelfCollectionView(frame: .zero, collectionViewLayout: makeLayout())
         collectionView.backgroundColor = .clear

@@ -25,7 +25,7 @@ final class FeatureCardView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.cornerRadius = Theme.Radius.large
+        layer.cornerRadius = 16 // 大圆角卡片
         layer.cornerCurve = .continuous
         clipsToBounds = true
         layer.addSublayer(gradient)
@@ -56,8 +56,8 @@ final class FeatureCardView: UIView {
             addSubview(view)
         }
         border.fillColor = nil
-        border.lineWidth = 0.5
-        border.strokeColor = UIColor.white.withAlphaComponent(0.12).cgColor
+        border.lineWidth = 0.7
+        border.strokeColor = UIColor.white.withAlphaComponent(0.38).cgColor // 细亮边框
         layer.addSublayer(border)
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -94,7 +94,7 @@ final class FeatureCardView: UIView {
         cover.frame = bounds
         coverShade.frame = bounds
         border.frame = bounds
-        border.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), cornerRadius: Theme.Radius.large).cgPath
+        border.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.35, dy: 0.35), cornerRadius: 16).cgPath
         CATransaction.commit()
         let padding: CGFloat = 14
         let iconSize = icon.image?.size ?? .zero
@@ -163,7 +163,11 @@ final class ChipCell: UICollectionViewCell {
         label.text = title
         label.font = .systemFont(ofSize: 12, weight: selected ? .semibold : .medium)
         label.textColor = selected ? .white : .label
-        contentView.backgroundColor = selected ? NativeTheme.accent : UIColor.label.withAlphaComponent(0.06)
+        // 选中半透明品牌色玻璃 + 细亮边框，未选中半透明白。
+        contentView.backgroundColor = selected
+            ? NativeTheme.accent.withAlphaComponent(0.82) : GlassStyle.cardFill()
+        contentView.layer.borderWidth = 0.7
+        contentView.layer.borderColor = GlassStyle.cardStroke().cgColor
         accessibilityLabel = title
         accessibilityTraits = selected ? [.button, .selected] : .button
     }

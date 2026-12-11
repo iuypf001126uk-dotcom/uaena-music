@@ -1,4 +1,5 @@
 #if os(iOS)
+import Combine
 import UIKit
 
 /// A capsule or rounded-rect surface in Uaena Music's high-transparency liquid
@@ -28,7 +29,9 @@ final class GlassSurfaceView: UIView {
     }
 
     var shape: Shape { didSet { setNeedsLayout() } }
-    var contentView: UIView { effectView.contentView }
+    /// 内容层在材质层之上独立存在：调材质 alpha 时内容（图标/文字/按钮）
+    /// 不跟着变淡，这是全局透明度能拉到极透还可读的前提。
+    let contentView = UIView()
 
     /// Hairline stroke; a dynamic color is re-resolved on trait changes.
     var strokeColor: UIColor? { didSet { applyColors() } }
@@ -36,7 +39,12 @@ final class GlassSurfaceView: UIView {
     /// Shadow color per appearance (dynamic colors welcome).
     var shadow: Shadow? { didSet { applyColors(); setNeedsLayout() } }
 
+    private let material: Material
     private let effectView: UIVisualEffectView
+    /// 材质与内容之间的半透明填充：透明度低时偏实（磨砂感），
+    /// 透明度高时几乎消失，只剩模糊 + 描边高光。
+    private let tintView = UIView()
+    private var bag = CancellableBag()
     private let strokeLayer = CAShapeLayer()
     /// Specular highlight along the top edge (glass reflection).
     private let highlightLayer = CAGradientLayer()
@@ -45,6 +53,7 @@ final class GlassSurfaceView: UIView {
 
     init(shape: Shape, material: Material) {
         self.shape = shape
+        self.material = material
         effectView = UIVisualEffectView(effect: Self.effect(for: material))
         super.init(frame: .zero)
         backgroundColor = .clear
@@ -52,7 +61,23 @@ final class GlassSurfaceView: UIView {
         effectView.layer.cornerCurve = .continuous
         effectView.frame = bounds
         effectView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        effectView.isUserInteractionEnabled = false
         addSubview(effectView)
+        tintView.isUserInteractionEnabled = false
+        tintView.frame = bounds
+        tintView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        tintView.layer.cornerCurve = .continuous
+        tintView.clipsToBounds = true
+        addSubview(tintView)
+        contentView.frame = bounds
+        contentView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.clipsToBounds = true
+        contentView.layer.cornerCurve = .continuous
+        addSubview(contentView)
+        // 全局透明度滑杆实时刷新所有玻璃表面（与 AmbientTintView 同一订阅方式）。
+        SettingsManager.shared.$glassTransparency
+            .sinkDistinctOnMain { [weak self] value in self?.applyTransparency(value) }
+            .store(in: &bag)
 
         strokeLayer.fillColor = nil
         strokeLayer.lineWidth = strokeWidth
@@ -75,7 +100,7 @@ final class GlassSurfaceView: UIView {
         layer.addSublayer(refractionLayer)
         layer.addSublayer(strokeLayer)
         layer.shadowOpacity = 0
-        applyColors()
+        applyTransparency()
     }
 
     @available(*, unavailable)
@@ -109,6 +134,8 @@ final class GlassSurfaceView: UIView {
         super.layoutSubviews()
         let radius = cornerRadius
         effectView.layer.cornerRadius = radius
+        tintView.layer.cornerRadius = radius
+        contentView.layer.cornerRadius = radius
         let path = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
         let inset = strokeWidth / 2
         strokeLayer.path = UIBezierPath(
@@ -186,23 +213,62 @@ final class GlassSurfaceView: UIView {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            applyColors()
+            applyTransparency()
         }
     }
 
-    private func applyColors() {
+    /// 全局透明度映射（t = 0 最实 … 1 最透，默认 0.85）：
+    /// - 材质层 alpha 1 → 0.45：模糊始终保留一层，底下文字透得出但不刺眼；
+    /// - 半透明填充 alpha 0.42 → 0.02：t 低时是磨砂实底，t 高时近乎全透；
+    /// - iOS 26 UIGlassEffect clear 的 tint 同步变淡；
+    /// - 描边/高光随 t 增强（见 applyColors），极透时靠边缘保证可读。
+    private func applyTransparency() { applyTransparency(SettingsManager.shared.glassTransparency) }
+
+    private func applyTransparency(_ t: Double) {
+        effectView.alpha = CGFloat(1 - 0.55 * t)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let tintAlpha = CGFloat(0.02 + 0.40 * (1 - t))
+        tintView.backgroundColor = dark
+            ? UIColor(red: 0.78, green: 0.70, blue: 1.0, alpha: tintAlpha * 0.55)
+            : UIColor.white.withAlphaComponent(tintAlpha)
+        if #available(iOS 26.0, *), case .glass = material,
+           let glass = effectView.effect as? UIGlassEffect {
+            glass.tintColor = UIColor.white.withAlphaComponent(CGFloat(0.22 * (1 - t)))
+            effectView.effect = glass
+        }
+        applyColors(transparency: t)
+    }
+
+    private func applyColors() { applyColors(transparency: SettingsManager.shared.glassTransparency) }
+
+    private func applyColors(transparency: Double) {
         let traits = traitCollection
-        strokeLayer.strokeColor = strokeColor?.resolvedColor(with: traits).cgColor
+        // 极透时描边加亮：边缘高光是玻璃形状与可读性的最后保障。
+        let t = transparency
+        if let strokeColor {
+            let base = strokeColor.resolvedColor(with: traits)
+            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+            if base.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha) {
+                strokeLayer.strokeColor = UIColor(
+                    hue: hue, saturation: saturation, brightness: brightness,
+                    alpha: min(1, alpha + CGFloat(0.25 * t))).cgColor
+            } else {
+                strokeLayer.strokeColor = base.cgColor
+            }
+        } else {
+            strokeLayer.strokeColor = nil
+        }
         let dark = traits.userInterfaceStyle == .dark
+        let boost = CGFloat(0.75 + 0.55 * t)
         highlightLayer.colors = [
-            UIColor.white.withAlphaComponent(dark ? 0.32 : 0.5).cgColor,
-            UIColor.white.withAlphaComponent(dark ? 0.04 : 0.10).cgColor,
+            UIColor.white.withAlphaComponent(min(0.85, (dark ? 0.32 : 0.5) * boost)).cgColor,
+            UIColor.white.withAlphaComponent((dark ? 0.04 : 0.10) * boost).cgColor,
             UIColor.clear.cgColor,
         ]
         refractionLayer.colors = [
             UIColor.clear.cgColor,
             UIColor.clear.cgColor,
-            UIColor.white.withAlphaComponent(dark ? 0.18 : 0.28).cgColor,
+            UIColor.white.withAlphaComponent(min(0.6, (dark ? 0.18 : 0.28) * boost)).cgColor,
         ]
         if let shadow {
             layer.shadowColor = shadow.color.resolvedColor(with: traits).cgColor
@@ -214,6 +280,41 @@ final class GlassSurfaceView: UIView {
         } else {
             layer.shadowOpacity = 0
         }
+    }
+}
+
+/// 卡片类表面的半透明填充 + 细亮边框（设置行/账号卡/列表卡片共用），
+/// 填充 alpha 跟随全局透明度：默认 0.85 时浅色约 26%、深色约 12% 白，
+/// 底下渐变透得出来；滑杆拉实则同步变实。
+enum GlassStyle {
+    static func cardFill() -> UIColor {
+        let t = SettingsManager.shared.glassTransparency
+        return UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(CGFloat(0.20 - 0.10 * t))
+                : UIColor.white.withAlphaComponent(CGFloat(0.62 - 0.42 * t))
+        }
+    }
+
+    static func cardStroke() -> UIColor {
+        UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.38)
+                : UIColor.white.withAlphaComponent(0.80)
+        }
+    }
+
+    /// 给列表行套半透明玻璃卡背景（保留 insetGrouped 的分组圆角）。
+    static func applyCardBackground(to cell: UICollectionViewListCell, plain: Bool = false) {
+        if plain {
+            cell.backgroundConfiguration = .clear()
+            return
+        }
+        var background = UIBackgroundConfiguration.listGroupedCell()
+        background.backgroundColor = cardFill()
+        background.strokeColor = cardStroke()
+        background.strokeWidth = 0.7
+        cell.backgroundConfiguration = background
     }
 }
 #endif

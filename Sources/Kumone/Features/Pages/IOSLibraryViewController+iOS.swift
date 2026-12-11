@@ -39,6 +39,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
 
         var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         configuration.headerMode = .supplementary
+        configuration.showsSeparators = false // 行自带细亮边框
         let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
             var config = configuration
             let section = self?.dataSource?.sectionIdentifier(for: index)
@@ -142,18 +143,25 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             content.textProperties.font = .preferredFont(forTextStyle: .body)
             if case .liked = item { content.textProperties.color = NativeTheme.accent }
             cell.contentConfiguration = content
+            GlassStyle.applyCardBackground(to: cell)
             cell.accessories = [.disclosureIndicator()]
         }
         let playlistRow = UICollectionView.CellRegistration<PlaylistRowCell, Item> { [weak self] cell, _, item in
             guard case .playlist(let id, _) = item, let playlist = self?.playlists[id] else { return }
             cell.show(playlist)
+            GlassStyle.applyCardBackground(to: cell)
             cell.accessories = [.disclosureIndicator()]
         }
         let profileRow = UICollectionView.CellRegistration<ProfileRowCell, Item> { [weak self] cell, _, _ in
             cell.show(self?.account.profile)
+            GlassStyle.applyCardBackground(to: cell)
         }
-        let loginRow = UICollectionView.CellRegistration<LoginRowCell, Item> { _, _, _ in }
-        let syncedLoginsRow = UICollectionView.CellRegistration<SyncedLoginsCell, Item> { _, _, _ in }
+        let loginRow = UICollectionView.CellRegistration<LoginRowCell, Item> { cell, _, _ in
+            GlassStyle.applyCardBackground(to: cell)
+        }
+        let syncedLoginsRow = UICollectionView.CellRegistration<SyncedLoginsCell, Item> { cell, _, _ in
+            GlassStyle.applyCardBackground(to: cell)
+        }
 
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collectionView, indexPath, item in
             switch item {
@@ -182,6 +190,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             default: content.text = nil
             }
             cell.contentConfiguration = content
+            cell.backgroundConfiguration = .clear()
             if section == .created {
                 let button = UIButton(type: .system)
                 button.setImage(UIImage(systemName: "plus",

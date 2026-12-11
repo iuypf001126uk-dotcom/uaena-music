@@ -26,6 +26,17 @@ final class SettingsSheetController: UINavigationController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.tintColor = NativeTheme.accent
+        view.backgroundColor = .clear
+        // 导航栏高透明玻璃：无深色洗、无分隔线，丁香渐变透出来。
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        appearance.backgroundColor = .clear
+        appearance.shadowColor = .clear
+        navigationBar.standardAppearance = appearance
+        navigationBar.compactAppearance = appearance
+        navigationBar.scrollEdgeAppearance = appearance
+        navigationBar.compactScrollEdgeAppearance = appearance
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -66,7 +77,7 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
     override func makeSections() -> [SettingsSection] {
         var sections = [playbackSection()]
         sections += automixSections()
-        if settings.enableUnblock { sections.append(sourcesSection()) }
+        sections.append(sourcesSection())
         sections.append(appearanceSection())
         sections.append(tabBarSection())
         sections.append(SettingsSection(id: "storage", header: String(localized: "存储"), rows: [
@@ -78,6 +89,7 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             }(),
         ]))
         sections.append(syncSection())
+        sections.append(extraFeaturesSection())
         sections.append(accountSection())
         sections.append(versionSection())
         return sections
@@ -114,8 +126,8 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
                  name: \.displayName) { settings.audioQuality = $0 },
             caption("qualityCaption", String(localized: "无损与 Hi-Res 需要黑胶 VIP，未开通时自动回落到可用音质")),
             soundEffects,
-            toggle("unblock", String(localized: "灰色歌曲解锁"), settings.enableUnblock) { settings.enableUnblock = $0 },
-            caption("unblockCaption", String(localized: "无版权或下架歌曲将从已启用音源中匹配播放")),
+            toggle("unblock", String(localized: "内置解析源（pyncmd）"), settings.enableUnblock) { settings.enableUnblock = $0 },
+            caption("unblockCaption", String(localized: "默认关闭。开启后，网易云灰色歌曲会走第三方解析接口（pyncmd）查找可播放地址，请求会发到该解析服务；自定义音源在下方单独管理。")),
         ])
     }
 
@@ -398,6 +410,18 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             toggle("glassRipple", String(localized: "液态玻璃水面涟漪"), settings.glassRippleEnabled) {
                 settings.glassRippleEnabled = $0
             },
+            glassTransparencyRow(),
+            caption("glassTransparencyCaption",
+                    String(localized: "控制全 App 液态玻璃的透明程度：底栏、悬浮播放条、设置卡片等同步变化；越透底下内容越清晰，描边高光会同步增强保证可读")),
+            SettingsRow(id: "glassTransparencyReset", title: String(localized: "恢复默认透明度（85%）"),
+                        kind: .button(destructive: false, busy: false) {
+                            settings.glassTransparency = SettingsManager.defaultGlassTransparency
+                        }),
+            // 主图标即定版（红底白应援棒），仓库无 alternate icons，
+            // 不做假切换，只如实展示。
+            SettingsRow(id: "appIcon", title: String(localized: "App 图标"),
+                        kind: .value(String(localized: "红底白应援棒（默认）"))),
+            caption("appIconCaption", String(localized: "当前主图标即定版图标，暂无可切换的备用图标")),
             toggle("ambient", String(localized: "主界面环境色"), settings.showMainWindowAmbientBackground) {
                 settings.showMainWindowAmbientBackground = $0
             },
@@ -416,6 +440,16 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             make: { SettingsSliderView(kind: .lyricsFont) },
             update: { ($0 as? SettingsSliderView)?.update() }))
         row.extraSignature = "\(scale)"
+        return row
+    }
+
+    /// 全局透明度滑杆（复用 SettingsSliderView 机制）。
+    private func glassTransparencyRow() -> SettingsRow {
+        var row = SettingsRow(id: "glassTransparency", title: String(localized: "全局透明度"), kind: .custom(
+            reuseKey: "glassTransparency",
+            make: { SettingsSliderView(kind: .glassTransparency) },
+            update: { ($0 as? SettingsSliderView)?.update() }))
+        row.extraSignature = "\(settings.glassTransparency)"
         return row
     }
 
@@ -554,6 +588,36 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
 
     // MARK: 账号 / 更新 / version
 
+    /// 听歌统计 / 听歌识曲 / 本地 K 歌 / 喜马拉雅相声入口。
+    private func extraFeaturesSection() -> SettingsSection {
+        func row(_ id: String, _ title: String, _ image: String,
+                 _ make: @escaping () -> UIViewController) -> SettingsRow {
+            var row = SettingsRow(id: id, title: title,
+                                  kind: .navigation(value: nil) { [weak self] in
+                                      self?.navigationController?.pushViewController(make(), animated: true)
+                                  })
+            row.image = image
+            return row
+        }
+        return SettingsSection(id: "extraFeatures", header: String(localized: "更多功能"), rows: [
+            row("listeningStats", String(localized: "听歌统计"), "chart.bar.fill") {
+                ListeningStatsViewController()
+            },
+            row("shazam", String(localized: "听歌识曲"), "waveform.badge.magnifyingglass") {
+                ShazamRecognizeViewController()
+            },
+            row("karaoke", String(localized: "K 歌房（本地跟唱）"), "mic.fill") {
+                KaraokeViewController()
+            },
+            row("ximalaya", String(localized: "喜马拉雅相声"), "theatermasks.fill") {
+                XimalayaCrosstalkViewController()
+            },
+            row("plugins", String(localized: "插件"), "puzzlepiece.extension.fill") {
+                PluginManagerViewController()
+            },
+        ])
+    }
+
     private func accountSection() -> SettingsSection {
         var platformRow = SettingsRow(id: "platformAccounts",
                                       title: String(localized: "账号管理（五平台）"),
@@ -628,7 +692,7 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
 /// The slider rows: 歌词字号 with a live preview line (#187), and the ambient
 /// background 背景色强度 (50%–150%, step 10%).
 final class SettingsSliderView: UIView {
-    enum Kind { case lyricsFont, ambientIntensity }
+    enum Kind { case lyricsFont, ambientIntensity, glassTransparency }
 
     private let kind: Kind
     private let settings = SettingsManager.shared
@@ -666,12 +730,27 @@ final class SettingsSliderView: UIView {
             preview.minimumScaleFactor = 0.5
             preview.isAccessibilityElement = false
             let previewBox = UIView()
-            previewBox.backgroundColor = .tertiarySystemFill
+            previewBox.backgroundColor = GlassStyle.cardFill()
             previewBox.layer.cornerRadius = 10
             previewBox.layer.cornerCurve = .continuous
             previewBox.addPinnedSubview(preview, insets: UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
             stack.addArrangedSubview(previewBox)
             stack.setCustomSpacing(10, after: slider)
+        case .glassTransparency:
+            titleLabel.text = String(localized: "全局透明度")
+            let range = SettingsManager.glassTransparencyRange
+            slider.minimumValue = Float(range.lowerBound)
+            slider.maximumValue = Float(range.upperBound)
+            slider.accessibilityLabel = String(localized: "全局透明度")
+            let low = UILabel(), high = UILabel()
+            low.text = String(localized: "0% 更实")
+            high.text = String(localized: "100% 更透")
+            for label in [low, high] {
+                label.font = .preferredFont(forTextStyle: .caption1)
+                label.textColor = .secondaryLabel
+            }
+            let ends = UIStackView(arrangedSubviews: [low, UIView(), high])
+            stack.addArrangedSubview(ends)
         case .ambientIntensity:
             titleLabel.text = String(localized: "背景色强度")
             let range = SettingsManager.mainWindowAmbientBackgroundIntensityRange
@@ -696,7 +775,11 @@ final class SettingsSliderView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     private var value: Double {
-        kind == .lyricsFont ? settings.lyricsFontScale : settings.mainWindowAmbientBackgroundIntensity
+        switch kind {
+        case .lyricsFont: return settings.lyricsFontScale
+        case .ambientIntensity: return settings.mainWindowAmbientBackgroundIntensity
+        case .glassTransparency: return settings.glassTransparency
+        }
     }
 
     func update() {
@@ -717,6 +800,9 @@ final class SettingsSliderView: UIView {
             settings.lyricsFontScale = (Double(slider.value) * 20).rounded() / 20
         case .ambientIntensity:
             settings.mainWindowAmbientBackgroundIntensity = (Double(slider.value) * 10).rounded() / 10
+        case .glassTransparency:
+            // 5% 步进，拖动时全 App 玻璃实时跟随。
+            settings.glassTransparency = (Double(slider.value) * 20).rounded() / 20
         }
         update()
     }

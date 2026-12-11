@@ -57,7 +57,7 @@ final class LoginViewController: UIViewController, UITextFieldDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         view.tintColor = NativeTheme.accent
         model.onDismiss = { [weak self] in self?.dismiss(animated: true) }
         buildLayout()

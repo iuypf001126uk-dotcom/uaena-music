@@ -31,10 +31,12 @@ final class IOSSplitShellController: UIViewController, UISplitViewControllerDele
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
 
         let sidebarStack = UINavigationController(rootViewController: sidebar)
         sidebarStack.navigationBar.prefersLargeTitles = false
+        sidebarStack.view.backgroundColor = .clear
+        split.view.backgroundColor = .clear
         split.setViewController(sidebarStack, for: .primary)
         split.setViewController(detail, for: .secondary)
         split.preferredDisplayMode = .oneBesideSecondary
@@ -222,7 +224,7 @@ final class IOSSplitShellController: UIViewController, UISplitViewControllerDele
 private final class LikedSongsLoginPromptController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
         let icon = UIImageView(image: UIImage(systemName: "heart.circle",
                                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 48)))
         icon.tintColor = .tertiaryLabel

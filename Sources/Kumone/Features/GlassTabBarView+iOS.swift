@@ -1,16 +1,14 @@
 #if os(iOS)
 import UIKit
 
-/// Floating tab bar for iOS 16–25 (no system Liquid Glass), modelled on
-/// Telegram's `TabBarComponent`:
-///   • a full-height material capsule (56pt content + 4pt inset = 64pt),
-///     12pt from the screen edges;
-///   • a sliding selection capsule that fills the bar height, tinted black @
-///     7.5% in light / white @ 10% in dark;
-///   • items whose 23pt filled icon and 10pt semibold label share one colour:
-///     the label colour @ 80% unselected, accent when selected;
-///   • the pill can be dragged across the tabs — it tracks the finger and
-///     switches tabs live, then settles with a spring; a tap slides it there.
+/// 悬浮底部导航胶囊（用户视频定版）：高度足、圆角大、极高透明——底下
+/// 滚动卡片的文字图片能透过导航看出来，带背景模糊 + 边缘高光
+/// （材质走 GlassSurfaceView，跟随全局透明度滑杆）；
+///   • 68pt 内容 + 6pt 内边距 = 80pt 总高，距屏幕边缘 12pt；
+///   • 选中项是放大的紫粉渐变半透明胶囊（比未选中格更宽、图标文字放大），
+///     未选中只有图标 + 小字；
+///   • 切换时选中胶囊弹性滑动，滑动中略拉伸形变，落定回弹；
+///   • 胶囊可拖动横扫切换，点按滑动到位。
 final class GlassTabBarView: UIView {
     struct Item {
         let tab: IOSTab
@@ -18,8 +16,8 @@ final class GlassTabBarView: UIView {
         let icon: String
     }
 
-    static let contentHeight: CGFloat = 56
-    static let innerInset: CGFloat = 4
+    static let contentHeight: CGFloat = 68
+    static let innerInset: CGFloat = 6
     static let horizontalMargin: CGFloat = 12
 
     var onSelect: ((IOSTab) -> Void)?
@@ -29,6 +27,8 @@ final class GlassTabBarView: UIView {
     private let items: [Item]
     private let surface = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
     private let pill = UIView()
+    /// 选中胶囊的紫粉渐变层（半透明，透出底下内容）。
+    private let pillGradient = CAGradientLayer()
     private var itemViews: [ItemView] = []
 
     /// Finger x (in surface content space) while the pill is being dragged.
@@ -40,21 +40,25 @@ final class GlassTabBarView: UIView {
         self.selection = selection
         super.init(frame: .zero)
 
-        surface.strokeColor = .dynamic(light: UIColor.white.withAlphaComponent(0.55),
-                                       dark: UIColor.white.withAlphaComponent(0.28))
+        surface.strokeColor = .dynamic(light: UIColor.white.withAlphaComponent(0.85),
+                                       dark: UIColor.white.withAlphaComponent(0.45))
+        surface.strokeWidth = 0.8
         surface.shadow = .init(color: .dynamic(light: UIColor.black.withAlphaComponent(0.10),
                                                dark: UIColor.black.withAlphaComponent(0.28)),
                                radius: 12, offset: CGSize(width: 0, height: 4))
         addPinnedSubview(surface, insets: UIEdgeInsets(top: 0, left: Self.horizontalMargin,
                                                        bottom: 0, right: Self.horizontalMargin))
 
-        // Selection pill as a brighter glass lens over the bar.
-        pill.backgroundColor = .dynamic(light: UIColor.white.withAlphaComponent(0.38),
-                                        dark: UIColor.white.withAlphaComponent(0.16))
-        pill.layer.borderWidth = 0.5
-        pill.layer.borderColor = UIColor.white.withAlphaComponent(0.5).cgColor
+        // 选中胶囊：紫粉/品牌红粉半透明渐变玻璃 + 亮描边，不要灰块。
+        pill.backgroundColor = .clear
+        pill.layer.borderWidth = 0.8
         pill.layer.cornerCurve = .continuous
+        pill.clipsToBounds = true
         pill.isUserInteractionEnabled = false
+        pillGradient.startPoint = CGPoint(x: 0, y: 0)
+        pillGradient.endPoint = CGPoint(x: 1, y: 1)
+        pill.layer.insertSublayer(pillGradient, at: 0)
+        applyPillColors()
         surface.contentView.addSubview(pill)
 
         for item in items {
@@ -112,16 +116,52 @@ final class GlassTabBarView: UIView {
 
     private func layoutPill() {
         let content = contentBounds
-        let size = CGSize(width: max(0, cellWidth - 8), height: Self.contentHeight)
+        // 选中胶囊比未选中格更宽更突出（向两侧各探出约 8pt），高度留呼吸边。
+        let width = min(content.width, cellWidth + 16)
+        let size = CGSize(width: max(0, width), height: Self.contentHeight - 8)
         pill.bounds = CGRect(origin: .zero, size: size)
         pill.center = CGPoint(x: pillCenterX(), y: content.midY)
         pill.layer.cornerRadius = size.height / 2
+        pillGradient.frame = pill.bounds
+        pillGradient.cornerRadius = size.height / 2
+        // 拖动中按偏离静止位的距离略拉伸（液态形变），松手回弹。
+        if let dragX {
+            let rest = content.minX + cellWidth * (CGFloat(selectedIndex) + 0.5)
+            let stretch = 1 + min(0.18, abs(dragX - rest) / 240)
+            pill.transform = CGAffineTransform(scaleX: stretch, y: 1 - (stretch - 1) * 0.4)
+        }
     }
 
     private func settle() {
-        let animator = UIViewPropertyAnimator(duration: 0, timingParameters: SpringTiming.parameters(response: 0.35, damping: 0.82))
-        animator.addAnimations { self.layoutPill() }
+        // 先给一个拉伸初态，弹簧落定时形变回正——弹性滑动感。
+        if dragX == nil {
+            pill.transform = CGAffineTransform(scaleX: 1.14, y: 0.94)
+        }
+        let animator = UIViewPropertyAnimator(duration: 0, timingParameters: SpringTiming.parameters(response: 0.42, damping: 0.72))
+        animator.addAnimations {
+            self.pill.transform = .identity
+            self.layoutPill()
+        }
         animator.startAnimation()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            applyPillColors()
+        }
+    }
+
+    private func applyPillColors() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let alpha: CGFloat = dark ? 0.52 : 0.42
+        pillGradient.colors = [
+            UIColor(red: 0.62, green: 0.45, blue: 0.98, alpha: alpha).cgColor,
+            UIColor(red: 0.93, green: 0.38, blue: 0.62, alpha: alpha).cgColor,
+            UIColor(red: 0.98, green: 0.50, blue: 0.55, alpha: alpha * 0.9).cgColor,
+        ]
+        pillGradient.locations = [0, 0.55, 1]
+        pill.layer.borderColor = UIColor.white.withAlphaComponent(dark ? 0.55 : 0.85).cgColor
     }
 
     private func updateItemStates() {
@@ -137,6 +177,10 @@ final class GlassTabBarView: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first else { return }
         touchStartX = touch.location(in: surface.contentView).x
+        // 按压缩放反馈（松手由 settle 弹性回正）。
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            self.pill.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -170,6 +214,10 @@ final class GlassTabBarView: UIView {
             }
             settle()
         } else if tab == selection {
+            UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.72,
+                           initialSpringVelocity: 0.4, options: [.beginFromCurrentState]) {
+                self.pill.transform = .identity
+            }
             onReselect?(tab)
         } else {
             selection = tab
@@ -181,10 +229,8 @@ final class GlassTabBarView: UIView {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         touchStartX = nil
-        if dragX != nil {
-            dragX = nil
-            settle()
-        }
+        dragX = nil
+        settle()
     }
 
     // MARK: Accessibility
@@ -208,6 +254,7 @@ final class GlassTabBarView: UIView {
         weak var owner: GlassTabBarView?
         private let iconView = UIImageView()
         private let label = UILabel()
+        private let stack = UIStackView()
 
         var isSelected = false {
             didSet {
@@ -215,6 +262,13 @@ final class GlassTabBarView: UIView {
                 iconView.tintColor = color
                 label.textColor = color
                 accessibilityTraits = isSelected ? [.button, .selected] : .button
+                // 选中项图标+文字整体放大，未选中略收——与放大胶囊呼应。
+                let scale: CGFloat = isSelected ? 1.10 : 0.96
+                UIView.animate(withDuration: 0.35, delay: 0,
+                               usingSpringWithDamping: 0.72, initialSpringVelocity: 0.4,
+                               options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    self.stack.transform = CGAffineTransform(scaleX: scale, y: scale)
+                }
             }
         }
 
@@ -222,17 +276,18 @@ final class GlassTabBarView: UIView {
             self.item = item
             super.init(frame: .zero)
             isUserInteractionEnabled = false
-            let configuration = UIImage.SymbolConfiguration(pointSize: 23, weight: .semibold)
+            let configuration = UIImage.SymbolConfiguration(pointSize: 25, weight: .semibold)
             iconView.image = UIImage(systemName: "\(item.icon).fill", withConfiguration: configuration)
                 ?? UIImage(systemName: item.icon, withConfiguration: configuration)
             iconView.contentMode = .center
             label.text = item.title
-            label.font = .systemFont(ofSize: 10, weight: .semibold)
+            label.font = .systemFont(ofSize: 11, weight: .semibold)
             label.textAlignment = .center
-            let stack = UIStackView(arrangedSubviews: [iconView, label])
+            stack.addArrangedSubview(iconView)
+            stack.addArrangedSubview(label)
             stack.axis = .vertical
             stack.alignment = .center
-            stack.spacing = 3
+            stack.spacing = 5
             stack.translatesAutoresizingMaskIntoConstraints = false
             addSubview(stack)
             NSLayoutConstraint.activate([
