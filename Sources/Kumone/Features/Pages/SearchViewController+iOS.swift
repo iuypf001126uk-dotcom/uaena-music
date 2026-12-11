@@ -79,7 +79,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         updateTitle()
         applySnapshot(animated: false)
         observe()
-        if !model.trimmedQuery.isEmpty { loadCurrentTab() }
+        if !model.trimmedQuery.isEmpty { loadCurrentTab(); loadPlatformSongs() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -221,7 +221,12 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
         if !query.isEmpty {
             loadCurrentTab()
-            if selectedPlatform != .netease { loadPlatformSongs() }
+            loadPlatformSongs()
+        } else {
+            platformTask?.cancel()
+            platformLoading = false
+            platformSongs = []
+            platformStatus = nil
         }
     }
 
@@ -231,9 +236,11 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         selectedPlatform = platform
         platformSongs = []
         platformStatus = nil
-        if platform != .netease, !model.trimmedQuery.isEmpty {
+        if !model.trimmedQuery.isEmpty {
             loadPlatformSongs()
         } else {
+            platformTask?.cancel()
+            platformLoading = false
             applySnapshot(animated: false)
         }
     }
@@ -244,50 +251,104 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
     /// results. Playback of any result already races the LX sources.
     private func loadPlatformSongs() {
         platformTask?.cancel()
-        platformLoading = true
-        applySnapshot(animated: false)
         let query = model.trimmedQuery
+        guard !query.isEmpty else { platformLoading = false; return }
+        platformLoading = true
+        platformStatus = nil
+        applySnapshot(animated: false)
         let selected = selectedPlatform
         let enabled = PlatformAccountStore.shared.enabledInOrder
         platformTask = Task { [weak self] in
-            func search(_ platform: MusicPlatform) async -> [PlatformSong] {
-                (try? await PlatformAdapters.adapter(for: platform)
-                    .searchSongs(query, limit: 30)) ?? []
+            // 单平台搜索：8 秒超时竞速、错误分型、运行日志记录
+            // 平台/耗时/结果数/错误（不记完整搜索词，只记词长）。
+            func search(_ platform: MusicPlatform) async -> (songs: [PlatformSong], error: String?) {
+                let started = Date()
+                do {
+                    let songs = try await withThrowingTaskGroup(of: [PlatformSong].self) { group in
+                        group.addTask {
+                            try await PlatformAdapters.adapter(for: platform)
+                                .searchSongs(query, limit: 30)
+                        }
+                        group.addTask {
+                            try await Task.sleep(for: .seconds(8))
+                            throw PlatformAdapterError.message(String(localized: "搜索超时"))
+                        }
+                        let first = try await group.next() ?? []
+                        group.cancelAll()
+                        return first
+                    }
+                    let ms = Int(Date().timeIntervalSince(started) * 1000)
+                    RunLog.info(.search, "\(platform.displayName) 搜索完成 词长\(query.count) 结果\(songs.count) 耗时\(ms)ms")
+                    return (songs, nil)
+                } catch {
+                    let ms = Int(Date().timeIntervalSince(started) * 1000)
+                    RunLog.warning(.search, "\(platform.displayName) 搜索失败 词长\(query.count) 耗时\(ms)ms 错误：\(error.localizedDescription)")
+                    return ([], error.localizedDescription)
+                }
             }
-            func aggregate(_ platforms: [MusicPlatform]) async -> [PlatformSong] {
-                await withTaskGroup(of: [PlatformSong].self) { group in
-                    for platform in platforms {
+            guard let self else { return }
+            func stillCurrent() -> Bool {
+                !Task.isCancelled && self.selectedPlatform == selected
+                    && self.model.trimmedQuery == query
+            }
+            func publish(_ songs: [PlatformSong], status: String?, loading: Bool) {
+                guard stillCurrent() else { return }
+                self.platformSongs = songs.sorted {
+                    (enabled.firstIndex(of: $0.platform) ?? 99)
+                        < (enabled.firstIndex(of: $1.platform) ?? 99)
+                }
+                self.platformStatus = status
+                self.platformLoading = loading
+                self.applySnapshot(animated: false)
+            }
+            if let selected, selected != .netease {
+                let first = await search(selected)
+                if !first.songs.isEmpty {
+                    publish(first.songs, status: nil, loading: false)
+                    return
+                }
+                // 所选平台无结果/失败：聚合其他平台兜底，状态写清原因。
+                var songs: [PlatformSong] = []
+                await withTaskGroup(of: (songs: [PlatformSong], error: String?).self) { group in
+                    for platform in enabled where platform != selected {
                         group.addTask { await search(platform) }
                     }
-                    var all: [PlatformSong] = []
-                    for await songs in group { all += songs }
-                    // Keep the user's platform priority order.
-                    return all.sorted {
-                        (enabled.firstIndex(of: $0.platform) ?? 99)
-                            < (enabled.firstIndex(of: $1.platform) ?? 99)
+                    for await result in group {
+                        songs += result.songs
+                        publish(songs, status: nil, loading: true)
                     }
                 }
-            }
-            var songs: [PlatformSong] = []
-            var status: String?
-            if let selected {
-                songs = await search(selected)
-                if songs.isEmpty {
-                    let others = enabled.filter { $0 != selected }
-                    songs = await aggregate(others)
-                    status = songs.isEmpty
-                        ? String(localized: "\(selected.displayName)没有返回结果，其他平台也没有找到")
-                        : String(localized: "\(selected.displayName)没有返回结果，已显示其他平台结果")
-                }
+                let reason = first.error.map {
+                    String(localized: "\(selected.displayName)搜索失败（\($0)）")
+                } ?? String(localized: "\(selected.displayName)没有返回结果")
+                publish(songs, status: songs.isEmpty
+                    ? String(localized: "\(reason)，其他平台也没有找到。点此重试")
+                    : String(localized: "\(reason)，已显示其他平台结果"),
+                    loading: false)
             } else {
-                songs = await aggregate(enabled.filter { $0 != .netease })
+                // 全部：网易云分区走 SearchViewModel，其余平台增量聚合，
+                // 哪个先回先显示，不等最慢者。
+                var songs: [PlatformSong] = []
+                var failures: [String] = []
+                await withTaskGroup(of: (platform: MusicPlatform, songs: [PlatformSong], error: String?).self) { group in
+                    for platform in enabled where platform != .netease {
+                        group.addTask {
+                            let result = await search(platform)
+                            return (platform, result.songs, result.error)
+                        }
+                    }
+                    for await result in group {
+                        songs += result.songs
+                        if let error = result.error {
+                            failures.append("\(result.platform.shortName)：\(error)")
+                        }
+                        publish(songs, status: nil, loading: true)
+                    }
+                }
+                publish(songs, status: songs.isEmpty && !failures.isEmpty
+                    ? String(localized: "其他平台搜索失败（\(failures.joined(separator: "；"))）。点此重试")
+                    : nil, loading: false)
             }
-            guard let self, !Task.isCancelled, self.selectedPlatform == selected,
-                  self.model.trimmedQuery == query else { return }
-            self.platformSongs = songs
-            self.platformStatus = status
-            self.platformLoading = false
-            self.applySnapshot(animated: false)
         }
     }
 
@@ -373,6 +434,8 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             snapshot.appendSections([.prompt])
             snapshot.appendItems([.prompt])
         } else {
+            snapshot.appendSections([.picker])
+            snapshot.appendItems([.picker])
             snapshot.appendSections([.platformPicker])
             snapshot.appendItems([.platformPicker])
             if let selectedPlatform, selectedPlatform != .netease {
@@ -392,12 +455,19 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                         ?? String(localized: "没有找到相关结果"))])
                 }
             } else {
-                snapshot.appendSections([.picker])
-                snapshot.appendItems([.picker])
                 appendResults(to: &snapshot)
-                if selectedPlatform == nil, !platformSongs.isEmpty {
-                    snapshot.appendSections([.platformSongs])
-                    snapshot.appendItems(platformSongs.map { .platformSong($0.id) })
+                if selectedPlatform == nil {
+                    if platformLoading && platformSongs.isEmpty {
+                        snapshot.appendSections([.status])
+                        snapshot.appendItems([.loading])
+                    } else if let platformStatus, platformSongs.isEmpty {
+                        snapshot.appendSections([.status])
+                        snapshot.appendItems([.platformStatus(platformStatus)])
+                    }
+                    if !platformSongs.isEmpty {
+                        snapshot.appendSections([.platformSongs])
+                        snapshot.appendItems(platformSongs.map { .platformSong($0.id) })
+                    }
                 }
             }
         }
@@ -678,9 +748,22 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             content.textProperties.numberOfLines = 1
             content.secondaryTextProperties.numberOfLines = 1
             content.imageProperties.maximumSize = CGSize(width: 44, height: 44)
+            content.imageProperties.cornerRadius = 8
             content.image = UIImage(systemName: "music.note")
             cell.contentConfiguration = content
             cell.accessories = [.disclosureIndicator()]
+            GlassStyle.applyCardBackground(to: cell)
+            if let coverURL = song.coverURL {
+                let songID = song.id
+                Task { @MainActor in
+                    guard let (data, _) = try? await URLSession.shared.data(from: coverURL),
+                          let image = UIImage(data: data),
+                          self?.platformSongs.contains(where: { $0.id == songID }) == true else { return }
+                    var updated = cell.contentConfiguration as? UIListContentConfiguration ?? content
+                    updated.image = image
+                    cell.contentConfiguration = updated
+                }
+            }
         }
         let platformStatusCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, item in
             guard case .platformStatus(let message) = item else { return }
@@ -689,7 +772,8 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             content.textProperties.alignment = .center
             content.textProperties.color = .secondaryLabel
             cell.contentConfiguration = content
-            cell.accessories = []
+            cell.accessories = [.disclosureIndicator()]
+            GlassStyle.applyCardBackground(to: cell)
         }
         let statusCell = UICollectionView.CellRegistration<SearchStatusCell, Item> { cell, _, item in
             cell.configure(loading: item == .loading)
@@ -766,7 +850,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .song, .artist, .album, .playlist, .radio, .history, .hot, .platformSong: return true
+        case .song, .artist, .album, .playlist, .radio, .history, .hot, .platformSong, .platformStatus: return true
         default: return false
         }
     }
@@ -785,6 +869,10 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         case .platformSong(let id):
             guard let song = platformSongs.first(where: { $0.id == id }) else { return }
             resolvePlatformSong(song)
+        case .platformStatus:
+            // 失败/无结果状态行点按重试。
+            loadPlatformSongs()
+            loadCurrentTab()
         default: break
         }
     }
@@ -839,6 +927,7 @@ private final class SearchTabPickerCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        GlassStyle.styleSegmented(control)
         control.accessibilityIdentifier = "searchTabPicker"
         // Six tabs (播客, #133): longer English titles keep their width.
         control.apportionsSegmentWidthsByContent = true
@@ -1155,13 +1244,14 @@ private final class PlatformPickerCell: UICollectionViewCell {
     private var onChange: ((MusicPlatform?) -> Void)?
 
     override init(frame: CGRect) {
-        control = UISegmentedControl(items: [String(localized: "综合"),
+        control = UISegmentedControl(items: [String(localized: "全部"),
                                             MusicPlatform.netease.shortName,
                                             MusicPlatform.qq.shortName,
                                             MusicPlatform.kugou.shortName,
                                             MusicPlatform.qishui.shortName,
                                             MusicPlatform.bodian.shortName])
         super.init(frame: frame)
+        GlassStyle.styleSegmented(control)
         control.accessibilityIdentifier = "platformPicker"
         control.addTarget(self, action: #selector(changed), for: .valueChanged)
         contentView.addPinnedSubview(control)

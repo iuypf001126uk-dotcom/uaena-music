@@ -432,7 +432,7 @@ final class SettingsToggleCell: UICollectionViewListCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        toggle.onTintColor = NativeTheme.accent
+        toggle.onTintColor = NativeTheme.accent.withAlphaComponent(0.78)
         toggle.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             action?(toggle.isOn)

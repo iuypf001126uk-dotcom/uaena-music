@@ -714,7 +714,7 @@ final class RunLogViewController: UIViewController,
         searchBar.searchTextField.backgroundColor = UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor.white.withAlphaComponent(0.14)
-                : UIColor.white.withAlphaComponent(0.55)
+                : UIColor.white.withAlphaComponent(0.20)
         }
         searchBar.searchTextField.textColor = .label
     }
@@ -758,17 +758,17 @@ final class RunLogViewController: UIViewController,
             [nil] + RunLogCategory.allCases.map { Optional($0) }
         for (button, category) in zip(capsuleButtons, categories) {
             let selected = category == selectedCategory
-            var config = UIButton.Configuration.filled()
+            var config = GlassStyle.buttonConfiguration(prominent: selected)
             config.title = category?.rawValue ?? "全部"
             config.cornerStyle = .capsule
             config.contentInsets = NSDirectionalEdgeInsets(
                 top: 7, leading: 14, bottom: 7, trailing: 14)
             config.baseBackgroundColor = selected
-                ? NativeTheme.accent
+                ? NativeTheme.accent.withAlphaComponent(0.5)
                 : UIColor { traits in
                     traits.userInterfaceStyle == .dark
                         ? UIColor.white.withAlphaComponent(0.16)
-                        : UIColor.white.withAlphaComponent(0.55)
+                        : UIColor.white.withAlphaComponent(0.20)
                 }
             config.baseForegroundColor = selected ? .white : .label
             button.configuration = config

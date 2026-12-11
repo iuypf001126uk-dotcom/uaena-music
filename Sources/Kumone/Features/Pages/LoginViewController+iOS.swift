@@ -191,9 +191,9 @@ final class LoginViewController: UIViewController, UITextFieldDelegate {
         overlayDetail.numberOfLines = 2
         overlayDetail.textAlignment = .center
         overlayTitle.textAlignment = .center
-        var refresh = UIButton.Configuration.filled()
+        var refresh = GlassStyle.buttonConfiguration(prominent: true)
         refresh.title = String(localized: "刷新")
-        refresh.baseBackgroundColor = NativeTheme.accent
+        refresh.baseBackgroundColor = NativeTheme.accent.withAlphaComponent(0.45)
         refresh.buttonSize = .small
         refreshButton.configuration = refresh
         refreshButton.addAction(UIAction { [weak self] _ in self?.model.refreshQR() }, for: .touchUpInside)
@@ -320,9 +320,9 @@ final class LoginViewController: UIViewController, UITextFieldDelegate {
         cookieMessage.textColor = NativeTheme.accent
         cookieMessage.numberOfLines = 0
         cookieMessage.textAlignment = .center
-        var configuration = UIButton.Configuration.filled()
+        var configuration = GlassStyle.buttonConfiguration(prominent: true)
         configuration.title = String(localized: "登录")
-        configuration.baseBackgroundColor = NativeTheme.accent
+        configuration.baseBackgroundColor = NativeTheme.accent.withAlphaComponent(0.45)
         cookieLoginButton.configuration = configuration
         cookieLoginButton.addAction(UIAction { [weak self] _ in self?.model.loginWithCookie() }, for: .touchUpInside)
         let buttonRow = UIStackView(arrangedSubviews: [cookieLoginButton])

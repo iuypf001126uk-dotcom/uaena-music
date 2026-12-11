@@ -101,7 +101,7 @@ private func extraMakeLabel(_ text: String, size: CGFloat, weight: UIFont.Weight
 
 private func extraMakeButton(_ title: String, symbol: String? = nil,
                              prominent: Bool = true) -> UIButton {
-    var config = UIButton.Configuration.filled()
+    var config = GlassStyle.buttonConfiguration(prominent: prominent)
     config.title = title
     if let symbol {
         config.image = UIImage(systemName: symbol)
@@ -110,8 +110,8 @@ private func extraMakeButton(_ title: String, symbol: String? = nil,
     config.cornerStyle = .capsule
     config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18)
     config.baseBackgroundColor = prominent
-        ? UIColor.systemPink.withAlphaComponent(0.85)
-        : UIColor.white.withAlphaComponent(0.35)
+        ? UIColor.systemPink.withAlphaComponent(0.42)
+        : UIColor.white.withAlphaComponent(0.20)
     config.baseForegroundColor = prominent ? .white : .label
     let button = UIButton(configuration: config)
     button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -121,15 +121,8 @@ private func extraMakeButton(_ title: String, symbol: String? = nil,
 /// 给页面铺渐变底，返回内容安全区锚点所在的视图（即 view 本身）。
 @MainActor
 private func extraInstallGradient(on viewController: UIViewController) {
-    let gradient = ExtraGradientView()
-    gradient.translatesAutoresizingMaskIntoConstraints = false
-    viewController.view.insertSubview(gradient, at: 0)
-    NSLayoutConstraint.activate([
-        gradient.topAnchor.constraint(equalTo: viewController.view.topAnchor),
-        gradient.bottomAnchor.constraint(equalTo: viewController.view.bottomAnchor),
-        gradient.leadingAnchor.constraint(equalTo: viewController.view.leadingAnchor),
-        gradient.trailingAnchor.constraint(equalTo: viewController.view.trailingAnchor),
-    ])
+    // 与全 App 一致的高透明彩色背板，不再用单独的淡渐变。
+    viewController.installGlassBackdrop()
 }
 
 /// 远程封面加载（带内存缓存），失败保持占位图。
@@ -670,6 +663,76 @@ final class ShazamRecognizeViewController: UIViewController, SHSessionDelegate {
 /// 诚实说明：这里没有多人实时房间（那需要服务器），「伴奏模式」只是
 /// 降低原唱音量方便跟唱，并非真人声消除；界面里已写清。
 @MainActor
+/// 音高线视图：实时画最近音高轨迹（自实现，算法思路参考开源音高检测
+/// 项目 Beethoven/Tuna 的自相关法，登记见 docs/OPEN-SOURCE.md）。
+private final class KaraokePitchView: UIView {
+    var samples: [Double] = [] { didSet { setNeedsDisplay() } }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        layer.cornerRadius = 14
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.7
+        layer.borderColor = UIColor.white.withAlphaComponent(0.4).cgColor
+        heightAnchor.constraint(equalToConstant: 84).isActive = true
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ rect: CGRect) {
+        guard samples.count > 1 else {
+            let text = "开始录音后这里显示实时音高线" as NSString
+            text.draw(at: CGPoint(x: 14, y: rect.midY - 8), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 13),
+                .foregroundColor: UIColor.secondaryLabel,
+            ])
+            return
+        }
+        // MIDI 45...76 映射到高度。
+        let path = UIBezierPath()
+        var started = false
+        for (index, midi) in samples.enumerated() {
+            guard midi > 0 else { started = false; continue }
+            let x = rect.width * CGFloat(index) / CGFloat(max(samples.count - 1, 1))
+            let normalized = min(max((midi - 45) / 31, 0), 1)
+            let y = rect.height - 8 - CGFloat(normalized) * (rect.height - 16)
+            if started { path.addLine(to: CGPoint(x: x, y: y)) }
+            else { path.move(to: CGPoint(x: x, y: y)); started = true }
+        }
+        UIColor.systemPink.setStroke()
+        path.lineWidth = 2.5
+        path.lineCapStyle = .round
+        path.stroke()
+    }
+}
+
+/// 自相关音高检测：返回 Hz，检测不到返回 0。
+private func karaokeDetectPitch(_ buffer: AVAudioPCMBuffer) -> Double {
+    guard let channel = buffer.floatChannelData?[0] else { return 0 }
+    let count = Int(buffer.frameLength)
+    guard count > 1024 else { return 0 }
+    let sampleRate = buffer.format.sampleRate
+    var rms: Float = 0
+    for i in 0..<count { rms += channel[i] * channel[i] }
+    rms = sqrt(rms / Float(count))
+    guard rms > 0.01 else { return 0 }
+    let minPeriod = Int(sampleRate / 600)
+    let maxPeriod = min(Int(sampleRate / 70), count / 2)
+    var bestPeriod = 0
+    var bestCorrelation: Float = 0
+    for period in minPeriod...maxPeriod {
+        var correlation: Float = 0
+        let limit = count - period
+        for i in 0..<limit { correlation += channel[i] * channel[i + period] }
+        correlation /= Float(limit)
+        if correlation > bestCorrelation {
+            bestCorrelation = correlation
+            bestPeriod = period
+        }
+    }
+    guard bestPeriod > 0, bestCorrelation > rms * rms * 0.35 else { return 0 }
+    return sampleRate / Double(bestPeriod)
+}
+
 final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AVAudioPlayerDelegate {
     private let songLabel = extraMakeLabel("暂无正在播放的歌曲", size: 20, weight: .bold,
                                            alignment: .center)
@@ -695,15 +758,37 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
 
     private var recorder: AVAudioRecorder?
     private var recordingPlayer: AVAudioPlayer?
+    private let pitchView = KaraokePitchView()
+    private let scoreLabel = extraMakeLabel("", size: 16, weight: .bold, alignment: .center)
+    private let presetControl = UISegmentedControl(items: ["原声", "KTV", "录音棚", "舞台"])
+    private let pitchSlider = UISlider()
+    private let speedSlider = UISlider()
+    private let vocalSlider = UISlider()
+    private let accompanimentSlider = UISlider()
+    private var pitchEngine: AVAudioEngine?
+    private var pitchSamples: [Double] = []
+    private var playbackEngine: AVAudioEngine?
+    private var playbackNode: AVAudioPlayerNode?
     private var recordingURL: URL?
     private var isRecording = false
     private var refreshTimer: Timer?
     private var volumeBeforeAccompaniment: Float?
 
+    @objc private func closeKaraoke() {
+        if navigationController?.presentingViewController != nil,
+           navigationController?.viewControllers.first === self {
+            dismiss(animated: true)
+        } else {
+            navigationController?.popViewController(animated: true)
+        }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "K 歌"
         extraInstallGradient(on: self)
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .close, target: self, action: #selector(closeKaraoke))
 
         let lyricCard = ExtraGlassCardView()
         let lyricStack = UIStackView(arrangedSubviews: [
@@ -745,19 +830,55 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
         buttonRow.spacing = 10
         buttonRow.distribution = .fillEqually
 
+        GlassStyle.styleSegmented(presetControl)
+        presetControl.selectedSegmentIndex = 1
+        func sliderRow(_ title: String, _ slider: UISlider,
+                       min: Float, max: Float, value: Float) -> UIStackView {
+            slider.minimumValue = min
+            slider.maximumValue = max
+            slider.value = value
+            let row = UIStackView(arrangedSubviews: [
+                extraMakeLabel(title, size: 14, weight: .semibold), slider,
+            ])
+            row.axis = .horizontal
+            row.spacing = 12
+            row.alignment = .center
+            return row
+        }
+        accompanimentSlider.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            PlayerService.shared.volume = self.accompanimentSlider.value
+        }, for: .valueChanged)
+        let shareButton = extraMakeButton("保存/分享录音", symbol: "square.and.arrow.up", prominent: false)
+        shareButton.addAction(UIAction { [weak self] _ in self?.shareRecording() }, for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [
-            songLabel, artistLabel, lyricCard, buttonRow, statusLabel,
+            songLabel, artistLabel, lyricCard, pitchView, scoreLabel, buttonRow, statusLabel,
+            presetControl,
+            sliderRow("升降调", pitchSlider, min: -6, max: 6, value: 0),
+            sliderRow("变速", speedSlider, min: 0.7, max: 1.3, value: 1),
+            sliderRow("人声", vocalSlider, min: 0, max: 1, value: 0.9),
+            sliderRow("伴奏", accompanimentSlider, min: 0, max: 1, value: PlayerService.shared.volume),
+            shareButton,
             switchRow, accompanimentNote, roomNote,
         ])
         stack.axis = .vertical
         stack.spacing = 16
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        let scrollView = UIScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.alwaysBounceVertical = true
+        view.addSubview(scrollView)
+        scrollView.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -32),
+            stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -20),
         ])
         refresh()
     }
@@ -862,6 +983,9 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
             recorder = newRecorder
             recordingURL = url
             isRecording = true
+            pitchSamples = []
+            scoreLabel.text = ""
+            startPitchDetection()
             recordButton.configuration?.title = "停止录音"
             statusLabel.text = "正在录音…跟着歌词唱吧"
         } catch {
@@ -869,7 +993,58 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
         }
     }
 
+    private func startPitchDetection() {
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
+            let hz = karaokeDetectPitch(buffer)
+            let midi = hz > 0 ? 69 + 12 * log2(hz / 440) : 0
+            Task { @MainActor [weak self] in
+                guard let self, self.isRecording else { return }
+                self.pitchSamples.append(midi)
+                if self.pitchSamples.count > 160 { self.pitchSamples.removeFirst() }
+                self.pitchView.samples = self.pitchSamples
+            }
+        }
+        engine.prepare()
+        try? engine.start()
+        pitchEngine = engine
+    }
+
+    private func stopPitchDetectionAndScore() {
+        pitchEngine?.inputNode.removeTap(onBus: 0)
+        pitchEngine?.stop()
+        pitchEngine = nil
+        let voiced = pitchSamples.filter { $0 > 0 }
+        guard pitchSamples.count > 20, !voiced.isEmpty else {
+            scoreLabel.text = "成绩单：录音太短或没检测到人声，再唱一段吧"
+            return
+        }
+        // 娱乐评分：有声比例 + 音高稳定性（无原唱参考旋律，不冒充专业评分）。
+        let voicedRatio = Double(voiced.count) / Double(pitchSamples.count)
+        let mean = voiced.reduce(0, +) / Double(voiced.count)
+        let variance = voiced.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(voiced.count)
+        let stability = max(0, 1 - sqrt(variance) / 6)
+        let score = Int(min(100, max(0, (voicedRatio * 55 + stability * 45))))
+        let grade = score >= 90 ? "S" : score >= 80 ? "A" : score >= 70 ? "B" : score >= 60 ? "C" : "D"
+        scoreLabel.text = "成绩单：\(score) 分 · 评级 \(grade)（娱乐评分）"
+        RunLog.info(.playback, "K歌完成 评分\(score) 评级\(grade)")
+    }
+
+    private func shareRecording() {
+        guard let recordingURL else {
+            statusLabel.text = "还没有录音，先录一段再保存/分享"
+            return
+        }
+        let controller = UIActivityViewController(
+            activityItems: [recordingURL], applicationActivities: nil)
+        controller.popoverPresentationController?.sourceView = view
+        present(controller, animated: true)
+    }
+
     private func stopRecording() {
+        stopPitchDetectionAndScore()
         recorder?.stop()
         recorder = nil
         isRecording = false
@@ -879,8 +1054,10 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
     }
 
     private func playbackTapped() {
-        if let player = recordingPlayer, player.isPlaying {
-            player.stop()
+        if let node = playbackNode, node.isPlaying {
+            node.stop()
+            playbackEngine?.stop()
+            playbackNode = nil
             playbackButton.configuration?.title = "回放录音"
             return
         }
@@ -891,13 +1068,39 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
-            let player = try AVAudioPlayer(contentsOf: recordingURL)
-            player.delegate = self
-            player.prepareToPlay()
-            player.play()
-            recordingPlayer = player
+            let file = try AVAudioFile(forReading: recordingURL)
+            let engine = AVAudioEngine()
+            let node = AVAudioPlayerNode()
+            let timePitch = AVAudioUnitTimePitch()
+            timePitch.pitch = pitchSlider.value * 100
+            timePitch.rate = speedSlider.value
+            let reverb = AVAudioUnitReverb()
+            switch presetControl.selectedSegmentIndex {
+            case 1: reverb.loadFactoryPreset(.mediumHall); reverb.wetDryMix = 35
+            case 2: reverb.loadFactoryPreset(.smallRoom); reverb.wetDryMix = 18
+            case 3: reverb.loadFactoryPreset(.largeHall); reverb.wetDryMix = 55
+            default: reverb.wetDryMix = 0
+            }
+            engine.attach(node)
+            engine.attach(timePitch)
+            engine.attach(reverb)
+            engine.connect(node, to: timePitch, format: file.processingFormat)
+            engine.connect(timePitch, to: reverb, format: file.processingFormat)
+            engine.connect(reverb, to: engine.mainMixerNode, format: file.processingFormat)
+            engine.mainMixerNode.outputVolume = vocalSlider.value
+            try engine.start()
+            node.scheduleFile(file, at: nil) { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.playbackButton.configuration?.title = "回放录音"
+                    self?.playbackNode = nil
+                    self?.playbackEngine?.stop()
+                }
+            }
+            node.play()
+            playbackEngine = engine
+            playbackNode = node
             playbackButton.configuration?.title = "停止回放"
-            statusLabel.text = "正在回放你的录音"
+            statusLabel.text = "正在回放（混响预设/升降调/变速作用于录音回放；原唱升降调播放引擎暂不支持）"
         } catch {
             statusLabel.text = "回放失败：\(error.localizedDescription)"
         }

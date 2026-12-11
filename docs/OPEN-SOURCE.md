@@ -67,3 +67,9 @@
 - 唯一风险：qishui 插件把含 Cookie 的完整请求头 POST 到第三方签名服务 http://103.236.75.83:8899/sign（明文 HTTP，SodaM 公开签名服务），涉及账号凭据外发。处置：0.5.2 宿主白名单曾强制拒绝该 IP；用户 2026-12-11 知情后明确决定放行，0.5.3 起精确放行（仅汽水插件 + 该 IP + 8899 端口 + http，其余插件/端口/IP 仍拦截），每次签名请求在运行日志记录去向（脱敏，不记 Cookie 原文）。
 - 插件声明来源：bodian-music-api(AGPL-3.0)、Beans-Music(MIT)、KuGouMusicApi(MIT)、qishui-api(MIT)、libresoda(AGPL-3.0)、api-enhanced(MIT)、MeloX(GPL-3.0) 等，见各 plugin.json 描述。私人使用不公开，App 内不写致谢。
 - CodaTweak（meizijiu-18/CodaTweak，1 star，无许可证，2026-12-11 更新）：给 Coda 本体注入的 Safari 风格底栏 dylib（hook CodaCore.PlayerService，只认 CodaIOS 可执行名）。二进制不能直接装进我们 App（无 CodaCore 类，加载无效/崩溃），不打包 dylib；效果原生复刻：Safari 式收缩底栏（左圆钮+中间迷你播放胶囊跑马灯+右圆钮）、胶囊左右滑切歌、点按进播放页、滚动收缩形变，适配我们自己的播放服务与导航，透明度比视频更透。
+
+## K 歌音高检测参考（2026-12-11 GitHub 检索）
+- vadymmarkov/Beethoven（882 stars，2021-09 后未更新，许可证 NOASSERTION）：Swift 音高检测库，已停维且许可证不清，不集成。
+- alladinian/Tuna（52 stars，MIT）：音高检测工具，可借鉴；为避免新增依赖与 CI 风险，本轮自实现自相关音高检测，算法思路参考此类开源实现。
+- irtemed88/PitchDetector（142 stars，MIT，2015）：RemoteIO 音高检测示例，太旧，只作思路参考。
+- karaoke 类 Swift 项目多为歌词渲染（melismakit AGPL 等），与本轮 K 歌录音/评分需求不匹配，不集成。

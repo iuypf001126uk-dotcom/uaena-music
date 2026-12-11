@@ -318,7 +318,7 @@ extension SourcePreferenceViewController {
     /// 高透明玻璃卡片：半透明底 + 细描边，透明度跟随全局玻璃设置。
     private func makeCard() -> (card: UIView, stack: UIStackView) {
         let card = UIView()
-        let alpha = 1 - settings.glassTransparency * 0.72
+        let alpha = 1 - settings.glassTransparency * 0.94
         card.backgroundColor = UIColor.systemBackground.withAlphaComponent(alpha)
         card.layer.cornerRadius = 20
         card.layer.cornerCurve = .continuous
@@ -679,7 +679,7 @@ extension SourcePreferenceViewController {
             bestButton.setTitle(String(localized: "没有可用音源"), for: .normal)
             bestButton.setTitleColor(.secondaryLabel, for: .disabled)
             bestButton.backgroundColor = UIColor.systemBackground.withAlphaComponent(
-                1 - settings.glassTransparency * 0.72)
+                1 - settings.glassTransparency * 0.94)
         }
     }
 

@@ -7,6 +7,28 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## 0.5.4 - 2026-12-11
+
+### Fixed
+
+- **Glass transparency**: backdrop is now saturated colour gradients, card fill drops to about 4% white at the default 92% slider, material alpha and highlights reduced; login buttons/fields and segmented controls are glass, no solid blue/white controls.
+- **Search**: KuGou search back to the verified http endpoint, QQ search moved to DoSearchForQQMusicLite, Qishui per-install device ids; per-platform 8s timeout, incremental aggregation, typed Chinese errors with tap-to-retry, run-log entries for every platform search; type tabs above platform tabs (全部/网易/QQ/酷狗/汽水/波点).
+
+### Added
+
+- **Karaoke from the player**: mic button in the now-playing secondary row opens full local karaoke without interrupting playback — big lyrics, live pitch line with autocorrelation detection, entertainment score card, reverb presets (KTV/studio/stage), pitch/speed/vocal/accompaniment sliders, recording playback and share.
+
+---
+
+### 修复
+
+- **玻璃透明度**：背板改为高饱和彩色渐变，默认 92% 时卡片填充约 4% 白，材质与高光同步减弱；登录按钮/输入框与分段控件玻璃化，无实心蓝/白控件。
+- **搜索**：酷狗改回已验证 http 端点，QQ 切 DoSearchForQQMusicLite，汽水设备标识每安装生成；逐平台 8 秒超时、增量聚合、中文错误分型点按重试、每次搜索记运行日志；类型标签在上、平台标签在下（全部/网易/QQ/酷狗/汽水/波点）。
+
+### 新增
+
+- **播放页 K 歌**：播放页底部麦克风按钮直达全面本地 K 歌不中断播放——大字歌词、实时音高线（自相关检测）、娱乐评分成绩单、混响预设（KTV/录音棚/舞台）、升降调/变速/人声/伴奏滑杆、录音回放与分享。
+
 ## 0.5.3 - 2026-12-11
 
 ### Improved

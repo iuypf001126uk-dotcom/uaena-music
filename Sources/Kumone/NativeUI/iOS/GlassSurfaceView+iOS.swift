@@ -225,15 +225,15 @@ final class GlassSurfaceView: UIView {
     private func applyTransparency() { applyTransparency(SettingsManager.shared.glassTransparency) }
 
     private func applyTransparency(_ t: Double) {
-        effectView.alpha = CGFloat(1 - 0.55 * t)
+        effectView.alpha = CGFloat(1 - 0.86 * t)
         let dark = traitCollection.userInterfaceStyle == .dark
-        let tintAlpha = CGFloat(0.02 + 0.40 * (1 - t))
+        let tintAlpha = CGFloat(0.008 + 0.34 * (1 - t))
         tintView.backgroundColor = dark
             ? UIColor(red: 0.78, green: 0.70, blue: 1.0, alpha: tintAlpha * 0.55)
             : UIColor.white.withAlphaComponent(tintAlpha)
         if #available(iOS 26.0, *), case .glass = material,
            let glass = effectView.effect as? UIGlassEffect {
-            glass.tintColor = UIColor.white.withAlphaComponent(CGFloat(0.22 * (1 - t)))
+            glass.tintColor = UIColor.white.withAlphaComponent(CGFloat(0.10 * (1 - t)))
             effectView.effect = glass
         }
         applyColors(transparency: t)
@@ -261,7 +261,7 @@ final class GlassSurfaceView: UIView {
         let dark = traits.userInterfaceStyle == .dark
         let boost = CGFloat(0.75 + 0.55 * t)
         highlightLayer.colors = [
-            UIColor.white.withAlphaComponent(min(0.85, (dark ? 0.32 : 0.5) * boost)).cgColor,
+            UIColor.white.withAlphaComponent(min(0.55, (dark ? 0.22 : 0.34) * boost)).cgColor,
             UIColor.white.withAlphaComponent((dark ? 0.04 : 0.10) * boost).cgColor,
             UIColor.clear.cgColor,
         ]
@@ -289,11 +289,16 @@ final class GlassSurfaceView: UIView {
 enum GlassStyle {
     @MainActor
     static func cardFill() -> UIColor {
-        let t = SettingsManager.shared.glassTransparency
-        return UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(CGFloat(0.20 - 0.10 * t))
-                : UIColor.white.withAlphaComponent(CGFloat(0.62 - 0.42 * t))
+        // 动态颜色闭包里现读持久化值：滑杆拖动后新解析的填充立即跟随，
+        // 不依赖调用方在拖动前捕获的旧 t。默认 0.92 时浅色约 4% 白、
+        // 深色约 5% 白，背板色彩与底下内容真正透出来。
+        UIColor { traits in
+            let t = SettingsManager.normalizedGlassTransparency(
+                UserDefaults.standard.object(forKey: "settings.glassTransparency") as? Double
+                    ?? SettingsManager.defaultGlassTransparency)
+            return traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(CGFloat(0.16 - 0.12 * t))
+                : UIColor.white.withAlphaComponent(CGFloat(0.36 - 0.35 * t))
         }
     }
 
@@ -302,6 +307,37 @@ enum GlassStyle {
             traits.userInterfaceStyle == .dark
                 ? UIColor.white.withAlphaComponent(0.38)
                 : UIColor.white.withAlphaComponent(0.80)
+        }
+    }
+
+    /// 玻璃按钮配置：iOS 26 系统 glass，旧系统半透明 tinted。
+    /// 全 App 按钮统一走这里，不要实心 filled 大按钮。
+    static func buttonConfiguration(prominent: Bool = false,
+                                    tint: UIColor? = nil) -> UIButton.Configuration {
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            config = prominent ? .prominentGlass() : .glass()
+        } else {
+            config = .tinted()
+            config.baseBackgroundColor = (tint ?? .systemBlue)
+                .withAlphaComponent(prominent ? 0.42 : 0.26)
+        }
+        if let tint { config.baseForegroundColor = tint }
+        config.cornerStyle = .capsule
+        return config
+    }
+
+    /// 分段控件玻璃化：轨道极淡、选中段半透明高光，不要系统实心灰。
+    static func styleSegmented(_ control: UISegmentedControl) {
+        control.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.10)
+                : UIColor.white.withAlphaComponent(0.22)
+        }
+        control.selectedSegmentTintColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.32)
+                : UIColor.white.withAlphaComponent(0.55)
         }
     }
 

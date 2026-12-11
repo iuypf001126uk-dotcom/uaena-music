@@ -32,7 +32,7 @@ final class PlatformLoginViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "\(platform.displayName)登录")
-        installGlassBackground()
+        installGlassBackdrop()
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(close))
 
@@ -65,6 +65,7 @@ final class PlatformLoginViewController: UIViewController {
             return
         }
 
+        GlassStyle.styleSegmented(segment)
         segment.selectedSegmentIndex = 0
         segment.addAction(UIAction { [weak self] _ in self?.segmentChanged() }, for: .valueChanged)
         stack.addArrangedSubview(segment)
@@ -108,11 +109,11 @@ final class PlatformLoginViewController: UIViewController {
         phoneField.placeholder = String(localized: "手机号")
         phoneField.keyboardType = .phonePad
         phoneField.textContentType = .telephoneNumber
-        phoneField.borderStyle = .roundedRect
+        styleGlassField(phoneField)
         codeField.placeholder = String(localized: "验证码")
         codeField.keyboardType = .numberPad
         codeField.textContentType = .oneTimeCode
-        codeField.borderStyle = .roundedRect
+        styleGlassField(codeField)
         phoneStack.addArrangedSubview(phoneField)
         let codeRow = UIStackView(arrangedSubviews: [codeField])
         codeRow.spacing = 12
@@ -128,38 +129,6 @@ final class PlatformLoginViewController: UIViewController {
         statusLabel.text = String(localized: "正在获取二维码…")
         stack.addArrangedSubview(statusLabel)
         startQR()
-    }
-
-    /// High-transparency glass backdrop: soft lilac gradient showing
-    /// through, never solid black in dark mode or solid white in light.
-    private func installGlassBackground() {
-        let gradient = CAGradientLayer()
-        gradient.startPoint = CGPoint(x: 0, y: 0)
-        gradient.endPoint = CGPoint(x: 1, y: 1)
-        let dark = traitCollection.userInterfaceStyle == .dark
-        gradient.colors = dark
-            ? [UIColor(red: 0.16, green: 0.12, blue: 0.26, alpha: 1).cgColor,
-               UIColor(red: 0.10, green: 0.10, blue: 0.20, alpha: 1).cgColor,
-               UIColor(red: 0.20, green: 0.10, blue: 0.22, alpha: 1).cgColor]
-            : [UIColor(red: 0.93, green: 0.90, blue: 1.0, alpha: 1).cgColor,
-               UIColor(red: 0.88, green: 0.94, blue: 1.0, alpha: 1).cgColor,
-               UIColor(red: 1.0, green: 0.92, blue: 0.95, alpha: 1).cgColor]
-        gradient.frame = view.bounds
-        view.layer.insertSublayer(gradient, at: 0)
-        view.backgroundColor = .clear
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        view.layer.sublayers?.first { $0 is CAGradientLayer }?.frame = view.bounds
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            view.layer.sublayers?.first { $0 is CAGradientLayer }?.removeFromSuperlayer()
-            installGlassBackground()
-        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -182,12 +151,40 @@ final class PlatformLoginViewController: UIViewController {
         }
     }
 
+    /// 玻璃输入框：极低不透明填充 + 细亮描边，背板色彩透得出来，
+    /// 不要实心白 roundedRect。
+    private func styleGlassField(_ field: UITextField) {
+        field.borderStyle = .none
+        field.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.10)
+                : UIColor.white.withAlphaComponent(0.22)
+        }
+        field.layer.cornerRadius = 14
+        field.layer.cornerCurve = .continuous
+        field.layer.borderWidth = 0.7
+        field.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
+        field.leftViewMode = .always
+        field.heightAnchor.constraint(equalToConstant: 48).isActive = true
+    }
+
     private func makeButton(_ title: String, destructive: Bool = false,
                             action: @escaping () -> Void) -> UIButton {
-        var config = UIButton.Configuration.filled()
+        // 玻璃按钮：iOS 26 用系统 glass configuration，旧系统半透明
+        // tinted，不要实心蓝大按钮。
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            config = destructive ? .prominentGlass() : .glass()
+        } else {
+            config = .tinted()
+            config.baseBackgroundColor = destructive
+                ? UIColor.systemRed.withAlphaComponent(0.35)
+                : UIColor.systemBlue.withAlphaComponent(0.28)
+        }
         config.title = title
         config.cornerStyle = .capsule
-        if destructive { config.baseBackgroundColor = .systemRed }
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
         let button = UIButton(configuration: config)
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button

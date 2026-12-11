@@ -89,9 +89,12 @@ enum PlatformAdapterError: LocalizedError {
     case notLoggedIn(MusicPlatform)
     case noPlayableURL(MusicPlatform)
     case badResponse(MusicPlatform)
+    case message(String)
 
     var errorDescription: String? {
         switch self {
+        case .message(let text):
+            return text
         case .notIntegrated(let platform):
             return String(localized: "\(platform.displayName)接口暂时不可用，请稍后重试或切换其他平台")
         case .notLoggedIn(let platform):
@@ -162,7 +165,7 @@ struct KugouPlatformAdapter: PlatformAdapter {
     let platform: MusicPlatform = .kugou
 
     func searchSongs(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
-        var components = URLComponents(string: "https://mobilecdn.kugou.com/api/v3/search/song")!
+        var components = URLComponents(string: "http://mobilecdn.kugou.com/api/v3/search/song")!
         components.queryItems = [
             URLQueryItem(name: "format", value: "json"),
             URLQueryItem(name: "keyword", value: keywords),
@@ -170,8 +173,8 @@ struct KugouPlatformAdapter: PlatformAdapter {
             URLQueryItem(name: "pagesize", value: String(max(1, min(limit, 50)))),
         ]
         guard let url = components.url else { throw PlatformAdapterError.badResponse(.kugou) }
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("UaenaMusic", forHTTPHeaderField: "User-Agent")
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.setValue("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -236,36 +239,49 @@ struct QQPlatformAdapter: PlatformAdapter {
     let platform: MusicPlatform = .qq
 
     func searchSongs(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
-        var components = URLComponents(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp")!
-        components.queryItems = [
-            URLQueryItem(name: "format", value: "json"),
-            URLQueryItem(name: "p", value: "1"),
-            URLQueryItem(name: "n", value: String(max(1, min(limit, 50)))),
-            URLQueryItem(name: "w", value: keywords),
+        // DoSearchForQQMusicLite 匿名搜索（与内置 QQ 插件同一接口，
+        // 实测「周杰伦」出 20 条发如雪/晴天/枫…）；老 client_search_cp
+        // 已返回 HTTP 500，不要再用。
+        let body: [String: Any] = [
+            "comm": ["ct": 11, "cv": "1003006", "v": "1003006",
+                     "tmeAppID": "qqmusiclight", "nettype": "NETWORK_WIFI",
+                     "udid": "0", "uid": "0"],
+            "req_0": ["module": "music.search.SearchCgiService",
+                      "method": "DoSearchForQQMusicLite",
+                      "param": ["search_id": String(Int64.random(in: 10_000_000_000_000_000...99_999_999_999_999_999)),
+                                "remoteplace": "search.android.keyboard",
+                                "query": keywords, "search_type": 7,
+                                "num_per_page": max(1, min(limit, 30)), "page_num": 1,
+                                "highlight": 0, "nqc_flag": 0, "page_id": 1, "grp": 1]],
         ]
-        guard let url = components.url else { throw PlatformAdapterError.badResponse(.qq) }
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        var request = URLRequest(url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!,
+                                 timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("okhttp/3.14.9", forHTTPHeaderField: "User-Agent")
+        request.setValue("tmeLoginType=-1", forHTTPHeaderField: "Cookie")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let song = (object["data"] as? [String: Any])?["song"] as? [String: Any],
-              let list = song["list"] as? [[String: Any]] else {
+              let block = object["req_0"] as? [String: Any],
+              let list = ((block["data"] as? [String: Any])?["body"] as? [String: Any])?["item_song"] as? [[String: Any]] else {
             throw PlatformAdapterError.badResponse(.qq)
         }
         var seen = Set<String>()
         return list.compactMap { item in
-            guard let mid = item["songmid"] as? String, !mid.isEmpty,
-                  seen.insert(mid).inserted,
-                  let title = item["songname"] as? String else { return nil }
-            let singers = (item["singer"] as? [[String: Any]] ?? [])
+            guard let mid = (item["songmid"] as? String) ?? (item["mid"] as? String),
+                  !mid.isEmpty, seen.insert(mid).inserted,
+                  let title = (item["songname"] as? String) ?? (item["name"] as? String) else { return nil }
+            let singers = ((item["singer"] as? [[String: Any]]) ?? (item["songer"] as? [[String: Any]]) ?? [])
                 .compactMap { $0["name"] as? String }.joined(separator: " / ")
-            let albumMid = item["albummid"] as? String ?? ""
+            let album = item["album"] as? [String: Any]
+            let albumMid = (album?["mid"] as? String) ?? (item["albummid"] as? String) ?? ""
             let cover = albumMid.isEmpty ? nil
                 : URL(string: "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(albumMid).jpg")
             return PlatformSong(platform: .qq, platformID: mid, title: title,
-                                artist: singers, album: item["albumname"] as? String ?? "",
+                                artist: singers,
+                                album: (album?["name"] as? String) ?? (item["albumname"] as? String) ?? "",
                                 durationSeconds: item["interval"] as? Int ?? 0, coverURL: cover)
         }
     }
@@ -386,6 +402,17 @@ struct BodianPlatformAdapter: PlatformAdapter {
 struct QishuiPlatformAdapter: PlatformAdapter {
     let platform: MusicPlatform = .qishui
 
+    /// 每安装生成并持久化的设备标识（此前全安装共用硬编码 ID，
+    /// 正是会被风控拒绝的模式）。
+    private static var deviceID: String { persistentID(key: "uaena.qishuiDeviceID") }
+    private static var installID: String { persistentID(key: "uaena.qishuiInstallID") }
+    private static func persistentID(key: String) -> String {
+        if let saved = UserDefaults.standard.string(forKey: key) { return saved }
+        let value = String(Int64.random(in: 2_000_000_000_000_000...2_999_999_999_999_999))
+        UserDefaults.standard.set(value, forKey: key)
+        return value
+    }
+
     func searchSongs(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
         var components = URLComponents(string: "https://api.qishui.com/luna/search/track")!
         components.queryItems = [
@@ -397,7 +424,7 @@ struct QishuiPlatformAdapter: PlatformAdapter {
             ("device_brand", "HUAWEI"), ("language", "zh"), ("os_api", "35"),
             ("os_version", "15"), ("ac", "wifi"), ("device_model", "ABR-AL80"),
             ("package", "com.luna.music"),
-            ("device_id", "2204957404565290"), ("iid", "2204957404569386"),
+            ("device_id", Self.deviceID), ("iid", Self.installID),
             ("q", keywords), ("cursor", "0"),
             ("count", String(max(1, min(limit, 20)))),
         ].map { URLQueryItem(name: $0.0, value: $0.1) }
@@ -407,8 +434,8 @@ struct QishuiPlatformAdapter: PlatformAdapter {
         // other platforms' search, never a placeholder page).
         var object: [String: Any]?
         for attempt in 0..<2 {
-            var request = URLRequest(url: url, timeoutInterval: 15)
-            request.setValue("LunaPC/3.4.0(388267242)", forHTTPHeaderField: "User-Agent")
+            var request = URLRequest(url: url, timeoutInterval: 8)
+            request.setValue("com.luna.music/19.8.0 (Linux; Android 15; ABR-AL80)", forHTTPHeaderField: "User-Agent")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             if attempt == 1 {
                 var retry = URLComponents(url: url, resolvingAgainstBaseURL: false)!

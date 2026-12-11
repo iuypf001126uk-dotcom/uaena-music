@@ -90,17 +90,23 @@ final class AmbientTintView: UIView {
 final class GlassBackdropView: UIView {
     private let gradient = CAGradientLayer()
     private let glow = CAGradientLayer()
+    private let glowPink = CAGradientLayer()
+    private let glowBlue = CAGradientLayer()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         gradient.startPoint = CGPoint(x: 0, y: 0)
         gradient.endPoint = CGPoint(x: 1, y: 1)
-        glow.type = .radial
-        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
-        glow.endPoint = CGPoint(x: 1, y: 1)
+        for layer in [glow, glowPink, glowBlue] {
+            layer.type = .radial
+            layer.startPoint = CGPoint(x: 0.5, y: 0.5)
+            layer.endPoint = CGPoint(x: 1, y: 1)
+        }
         layer.addSublayer(gradient)
         layer.addSublayer(glow)
+        layer.addSublayer(glowPink)
+        layer.addSublayer(glowBlue)
         apply()
     }
 
@@ -113,6 +119,8 @@ final class GlassBackdropView: UIView {
         CATransaction.setDisableActions(true)
         gradient.frame = bounds
         glow.frame = CGRect(x: bounds.maxX - 560, y: -560, width: 1120, height: 1120)
+        glowPink.frame = CGRect(x: -420, y: bounds.maxY - 620, width: 980, height: 980)
+        glowBlue.frame = CGRect(x: bounds.maxX - 480, y: bounds.maxY - 520, width: 900, height: 900)
         CATransaction.commit()
     }
 
@@ -128,22 +136,33 @@ final class GlassBackdropView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if dark {
-            // 深色：低饱和深紫灰，有色相、有光感，不是黑。
+            // 深色：有饱和度的深紫/深蓝/酒红光斑，透过玻璃看得见色彩，
+            // 不是黑、不是灰。
             gradient.colors = [
-                UIColor(red: 0.24, green: 0.20, blue: 0.36, alpha: 1).cgColor,
-                UIColor(red: 0.17, green: 0.15, blue: 0.27, alpha: 1).cgColor,
-                UIColor(red: 0.21, green: 0.16, blue: 0.29, alpha: 1).cgColor,
+                UIColor(red: 0.30, green: 0.20, blue: 0.52, alpha: 1).cgColor,
+                UIColor(red: 0.16, green: 0.20, blue: 0.42, alpha: 1).cgColor,
+                UIColor(red: 0.38, green: 0.18, blue: 0.40, alpha: 1).cgColor,
             ]
-            glow.colors = [UIColor(red: 0.78, green: 0.58, blue: 0.95, alpha: 0.32).cgColor,
-                           UIColor(red: 0.78, green: 0.58, blue: 0.95, alpha: 0).cgColor]
+            glow.colors = [UIColor(red: 0.72, green: 0.45, blue: 1.00, alpha: 0.55).cgColor,
+                           UIColor(red: 0.72, green: 0.45, blue: 1.00, alpha: 0).cgColor]
+            glowPink.colors = [UIColor(red: 1.00, green: 0.42, blue: 0.62, alpha: 0.42).cgColor,
+                               UIColor(red: 1.00, green: 0.42, blue: 0.62, alpha: 0).cgColor]
+            glowBlue.colors = [UIColor(red: 0.30, green: 0.62, blue: 1.00, alpha: 0.45).cgColor,
+                               UIColor(red: 0.30, green: 0.62, blue: 1.00, alpha: 0).cgColor]
         } else {
+            // 浅色：丁香紫/樱粉/天蓝的高饱和柔光——背板有色彩，玻璃的
+            // 透明才看得见；此前背板近乎纯白，卡片再透也像实心。
             gradient.colors = [
-                UIColor(red: 0.96, green: 0.92, blue: 1.00, alpha: 1).cgColor,
-                UIColor(red: 0.90, green: 0.86, blue: 1.00, alpha: 1).cgColor,
-                UIColor(red: 1.00, green: 0.90, blue: 0.96, alpha: 1).cgColor,
+                UIColor(red: 0.80, green: 0.70, blue: 1.00, alpha: 1).cgColor,
+                UIColor(red: 0.99, green: 0.78, blue: 0.90, alpha: 1).cgColor,
+                UIColor(red: 0.70, green: 0.84, blue: 1.00, alpha: 1).cgColor,
             ]
-            glow.colors = [UIColor(red: 0.80, green: 0.62, blue: 1.00, alpha: 0.35).cgColor,
-                           UIColor(red: 0.80, green: 0.62, blue: 1.00, alpha: 0).cgColor]
+            glow.colors = [UIColor(red: 0.62, green: 0.42, blue: 1.00, alpha: 0.50).cgColor,
+                           UIColor(red: 0.62, green: 0.42, blue: 1.00, alpha: 0).cgColor]
+            glowPink.colors = [UIColor(red: 1.00, green: 0.48, blue: 0.68, alpha: 0.45).cgColor,
+                               UIColor(red: 1.00, green: 0.48, blue: 0.68, alpha: 0).cgColor]
+            glowBlue.colors = [UIColor(red: 0.36, green: 0.68, blue: 1.00, alpha: 0.45).cgColor,
+                               UIColor(red: 0.36, green: 0.68, blue: 1.00, alpha: 0).cgColor]
         }
         gradient.locations = [0, 0.55, 1]
         CATransaction.commit()
