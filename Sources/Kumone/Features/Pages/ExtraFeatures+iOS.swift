@@ -1330,7 +1330,7 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
         // 列表占满整屏：说明与加载按钮进表尾，不再固定在半屏处把
         // 卡片裁成半截；顶部留白让首张卡片完整露出。
         tableView.contentInset.top = 8
-        tableView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        tableView.contentInset.bottom = 16
         tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
         loginButton.addAction(UIAction { [weak self] _ in self?.openLogin() },
                               for: .touchUpInside)
@@ -1624,7 +1624,7 @@ private final class XimalayaAlbumTracksViewController: UIViewController,
         tableView.rowHeight = 68
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.contentInset.top = 8
-        tableView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        tableView.contentInset.bottom = 16
         tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         loadMoreButton.translatesAutoresizingMaskIntoConstraints = false

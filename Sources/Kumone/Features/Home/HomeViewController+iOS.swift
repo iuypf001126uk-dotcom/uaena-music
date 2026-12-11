@@ -78,7 +78,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         // 底部留足播放胶囊+导航胶囊完整高度，末行不被底栏遮挡。
-        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        collectionView.contentInset.bottom = 16
         collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         collectionView.register(FeatureCardCell.self, forCellWithReuseIdentifier: FeatureCardCell.reuseIdentifier)
         collectionView.register(ModeTileCell.self, forCellWithReuseIdentifier: ModeTileCell.reuseIdentifier)

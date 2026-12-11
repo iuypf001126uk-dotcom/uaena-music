@@ -42,6 +42,8 @@ final class CoverCardView: UIView {
     }
 
     private(set) var model: CoverCardModel?
+    /// 探索页大图卡：标题叠加在封面底部渐隐层上（2026-12-12 优化）。
+    private(set) var overlayTitle = false
     private let artwork = ArtworkImageView()
     private let border = CAShapeLayer()
     private let captionShade = CAGradientLayer()
@@ -76,8 +78,16 @@ final class CoverCardView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(with model: CoverCardModel) {
+    func configure(with model: CoverCardModel, overlayTitle: Bool = false) {
         self.model = model
+        self.overlayTitle = overlayTitle
+        artwork.shape = .rounded(overlayTitle ? 20 : Theme.Radius.standard)
+        titleLabel.font = overlayTitle ? .systemFont(ofSize: 15, weight: .bold) : Self.titleFont
+        titleLabel.textColor = overlayTitle ? .white : .label
+        titleLabel.layer.shadowColor = UIColor.black.cgColor
+        titleLabel.layer.shadowOpacity = overlayTitle ? 0.45 : 0
+        titleLabel.layer.shadowRadius = 3
+        titleLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
         artwork.setURL(model.coverURL)
         titleLabel.text = model.title
         titleLabel.numberOfLines = model.titleLines
@@ -85,8 +95,8 @@ final class CoverCardView: UIView {
         subtitleLabel.isHidden = (model.subtitle ?? "").isEmpty
         badge.count = model.playCount
         badge.isHidden = model.playCount <= 0
-        captionShade.isHidden = model.caption == nil
-        captionLabel.isHidden = model.caption == nil
+        captionShade.isHidden = model.caption == nil && !overlayTitle
+        captionLabel.isHidden = model.caption == nil || overlayTitle
         captionLabel.text = model.caption
         accessibilityLabel = [model.title, model.subtitle].compactMap { $0 }.filter { !$0.isEmpty }
             .joined(separator: ", ")
@@ -102,19 +112,27 @@ final class CoverCardView: UIView {
         captionShade.frame = artwork.bounds
         border.frame = artwork.frame
         border.path = UIBezierPath(roundedRect: artwork.bounds.insetBy(dx: 0.25, dy: 0.25),
-                                   cornerRadius: Theme.Radius.standard).cgPath
+                                   cornerRadius: overlayTitle ? 20 : Theme.Radius.standard).cgPath
         CATransaction.commit()
         captionLabel.frame = CGRect(x: 8, y: side - 8 - 13, width: side - 16, height: 13)
         let badgeSize = badge.intrinsicContentSize
         badge.frame = CGRect(x: side - 6 - badgeSize.width, y: 6, width: badgeSize.width, height: badgeSize.height)
 
-        var y = side + Self.spacing
         let lines = model?.titleLines ?? 2
-        let fitted = titleLabel.sizeThatFits(CGSize(width: side, height: .greatestFiniteMagnitude)).height
+        let fitted = titleLabel.sizeThatFits(CGSize(width: side - (overlayTitle ? 24 : 0),
+                                                    height: .greatestFiniteMagnitude)).height
         let titleHeight = min(ceil(fitted), Self.titleLineHeight * CGFloat(lines))
-        titleLabel.frame = CGRect(x: 0, y: y, width: side, height: max(Self.titleLineHeight, titleHeight))
-        y += titleLabel.frame.height + Self.spacing
-        subtitleLabel.frame = CGRect(x: 0, y: y, width: side, height: Self.subtitleLineHeight)
+        if overlayTitle {
+            // 标题压在封面底部渐隐上，卡片总高=封面高。
+            titleLabel.frame = CGRect(x: 12, y: side - 12 - max(Self.titleLineHeight, titleHeight),
+                                      width: side - 24, height: max(Self.titleLineHeight, titleHeight))
+            subtitleLabel.frame = .zero
+        } else {
+            var y = side + Self.spacing
+            titleLabel.frame = CGRect(x: 0, y: y, width: side, height: max(Self.titleLineHeight, titleHeight))
+            y += titleLabel.frame.height + Self.spacing
+            subtitleLabel.frame = CGRect(x: 0, y: y, width: side, height: Self.subtitleLineHeight)
+        }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -249,8 +267,12 @@ final class ArtistCardView: UIView {
 class CardCell: UICollectionViewCell {
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                self.contentView.alpha = self.isHighlighted ? 0.8 : 1
+            UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.82,
+                           initialSpringVelocity: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.contentView.alpha = self.isHighlighted ? 0.88 : 1
+                self.contentView.transform = self.isHighlighted
+                    ? CGAffineTransform(scaleX: 0.97, y: 0.97) : .identity
             }
         }
     }
@@ -272,9 +294,9 @@ final class CoverCardCell: CardCell {
 
     var model: CoverCardModel? { card.model }
 
-    func configure(with model: CoverCardModel, cardWidth: CGFloat? = nil) {
+    func configure(with model: CoverCardModel, cardWidth: CGFloat? = nil, overlayTitle: Bool = false) {
         self.cardWidth = cardWidth
-        card.configure(with: model)
+        card.configure(with: model, overlayTitle: overlayTitle)
     }
 
     override func layoutSubviews() {

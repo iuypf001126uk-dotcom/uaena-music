@@ -131,7 +131,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         // shells inset the safe area for the chrome itself.
         // 列表底部留足双层底栏（播放胶囊+导航胶囊）完整高度，
         // 歌手等分区滚到底不被遮挡。
-        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance
+        collectionView.contentInset.bottom = 16
         view.addSubview(collectionView)
         adoptContentScrollView(collectionView)
     }

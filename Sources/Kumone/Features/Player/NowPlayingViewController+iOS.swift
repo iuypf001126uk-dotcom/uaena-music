@@ -47,6 +47,10 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
     private let cornerLyrics = NowPlayingCircleButton(
         symbol: "quote.bubble", pointSize: 14, weight: .semibold, diameter: 36, hitSize: 36,
         tint: UIColor.label.withAlphaComponent(0.85), circle: UIColor.white.withAlphaComponent(0.38))
+    /// 背景定制钮并入右上按钮组（此前悬浮偏移压住歌名，2026-12-12 截图）。
+    private let cornerCustomize = NowPlayingCircleButton(
+        symbol: "photo.on.rectangle.angled", pointSize: 14, weight: .semibold, diameter: 36, hitSize: 36,
+        tint: UIColor.label.withAlphaComponent(0.85), circle: UIColor.white.withAlphaComponent(0.38))
 
     private var volumePopover: NowPlayingVolumePopover?
     private var volumeCatcher: UIControl?
@@ -85,8 +89,8 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "nowPlayingPage"
         view.addPinnedSubview(GlassBackdropView())
-        // 自定义背景+透明度入口（右上角，避开右上功能按钮组）。
-        installGlassBackdrop(buttonTopOffset: 20, buttonTrailingOffset: -176)
+        // 背景定制入口在右上按钮组内（cornerCustomize），不再悬浮压标题。
+        installGlassBackdrop(customizeButton: false)
         view.addPinnedSubview(backdrop)
         view.addPinnedSubview(karaokeBackdrop)
         karaokeBackdrop.isHidden = true
@@ -119,7 +123,13 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
         }, for: .touchUpInside)
         cornerLyrics.accessibilityIdentifier = "nowPlayingLyricsToggle"
         cornerEffects.onOpenEqualizer = { [weak self] in self?.openSoundEffects() }
-        for button in [cornerEffects, cornerQueue, cornerLyrics] as [UIView] { cornerButtons.addArrangedSubview(button) }
+        cornerCustomize.accessibilityLabel = String(localized: "自定义背景")
+        cornerCustomize.accessibilityIdentifier = "background-customize"
+        cornerCustomize.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.presentBackgroundCustomize(key: String(describing: type(of: self)))
+        }, for: .touchUpInside)
+        for button in [cornerCustomize, cornerEffects, cornerQueue, cornerLyrics] as [UIView] { cornerButtons.addArrangedSubview(button) }
         cornerButtons.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(cornerButtons)
 
@@ -219,6 +229,17 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
         player.$isPlaying
             .sinkDistinctOnMain { [weak self] playing in self?.updateKaraokePause(playing: playing) }
             .store(in: &bag)
+        // 无歌词（相声等长音频）不留在歌词页：自动回大封面形态，
+        // 避免小封面+中部大面积空白（2026-12-12 截图）。
+        player.$lyrics
+            .sinkOnMain { [weak self] lyrics in
+                DispatchQueue.main.async {
+                    guard let self, self.showsLyrics, let lyrics,
+                          !lyrics.hasUsableLyrics else { return }
+                    self.setPage(lyrics: false, queue: false)
+                }
+            }
+            .store(in: &bag)
     }
 
     // MARK: Layout choice
@@ -282,11 +303,11 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
         let classicChrome = !compact || mode == .classic
         collapseButton.isHidden = !classicChrome
         let karaoke: Bool = { if case .regular(.immersive, _) = layoutKey { return true }; return false }()
-        cornerButtons.isHidden = karaoke || !(classicChrome)
+        cornerButtons.isHidden = karaoke
         cornerEffects.isHidden = !(compact && mode == .classic)
         cornerLyrics.isHidden = !(compact && mode == .classic)
         // The queue on the lyrics pages (#187): the classic page had none.
-        cornerQueue.isHidden = false
+        cornerQueue.isHidden = compact && mode != .classic
         karaokeBackdrop.isHidden = !karaoke
         backdrop.isHidden = karaoke
         updateKaraokePause(playing: player.isPlaying)

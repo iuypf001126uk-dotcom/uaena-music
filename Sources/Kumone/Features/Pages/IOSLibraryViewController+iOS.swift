@@ -54,7 +54,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         collectionView.delegate = self
         collectionView.backgroundColor = .clear
         // The last row keeps the breathing margin above the player chrome.
-        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        collectionView.contentInset.bottom = 16
         collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         view.addSubview(collectionView)
         adoptContentScrollView(collectionView)

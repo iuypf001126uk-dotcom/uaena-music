@@ -71,8 +71,10 @@ extension UINavigationController {
         // separator; the lilac backdrop and content show through.
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
-        appearance.backgroundEffect = nil // 全透明，让自定义背景图透出
-        appearance.backgroundColor = .clear
+        // 滚动后给导航栏一层高透明玻璃模糊：标题不再与滚到其下的
+        // 列表文字叠字（2026-12-12 录屏），背景图仍透出。
+        appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        appearance.backgroundColor = UIColor.white.withAlphaComponent(0.08)
         appearance.shadowColor = .clear
         navigation.navigationBar.standardAppearance = appearance
         navigation.navigationBar.compactAppearance = appearance
@@ -579,36 +581,9 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     /// 向下滚动累计超过阈值收缩；向上滚动累计超过阈值或回到顶部展开；
     /// 停滚 1.2 秒展开。只认手指拖动/惯性滚动，程序化跳变不触发收缩。
     private func handleScroll(offsetY: CGFloat, scrollView: UIScrollView) {
-        guard settings.bottomBarCollapseEnabled else {
-            lastScrollOffsetY = offsetY
-            return
-        }
-        let delta = offsetY - lastScrollOffsetY
+        // 0.5.14 起底栏固定形态：滚动收缩形变反复叠字遮挡（四次投诉），
+        // 停用形变，迷你条独立一条在底栏上方，滚动不形变。
         lastScrollOffsetY = offsetY
-        guard abs(delta) > 0.5 else { return }
-        let topOffset = -scrollView.adjustedContentInset.top
-        if offsetY <= topOffset + 4 {
-            accumulatedDown = 0
-            accumulatedUp = 0
-            setChromeCollapsed(false, animated: true)
-            return
-        }
-        guard scrollView.isDragging || scrollView.isDecelerating else { return }
-        if isChromeCollapsed, !scrollView.isDragging { scheduleChromeExpand() }
-        if delta > 0 {
-            accumulatedDown += delta
-            accumulatedUp = 0
-            if accumulatedDown > 90, offsetY > topOffset + 120 {
-                setChromeCollapsed(true, animated: true)
-                scheduleChromeExpand()
-            }
-        } else {
-            accumulatedUp += -delta
-            accumulatedDown = 0
-            if accumulatedUp > 70 {
-                setChromeCollapsed(false, animated: true)
-            }
-        }
     }
 
     // MARK: UINavigationControllerDelegate

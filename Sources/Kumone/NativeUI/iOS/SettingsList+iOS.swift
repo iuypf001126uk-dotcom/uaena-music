@@ -158,7 +158,7 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         }
         let layout = UICollectionViewCompositionalLayout.list(using: configuration)
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
-        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        collectionView.contentInset.bottom = 16
         collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.delegate = self

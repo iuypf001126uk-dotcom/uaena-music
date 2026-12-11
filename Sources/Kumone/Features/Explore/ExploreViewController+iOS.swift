@@ -48,7 +48,7 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
                     widthDimension: .estimated(60), heightDimension: .absolute(height)), subitems: [item])
                 let chips = NSCollectionLayoutSection(group: group)
                 chips.orthogonalScrollingBehavior = .continuous
-                chips.interGroupSpacing = 8
+                chips.interGroupSpacing = 10
                 chips.contentInsets = NSDirectionalEdgeInsets(top: 8 + 2, leading: Theme.Layout.contentInset,
                                                               bottom: 2, trailing: Theme.Layout.contentInset)
                 return chips
@@ -58,9 +58,10 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
                     grid = BrowseLayout.grid(environment: environment, minColumn: 300, maxColumn: 420,
                                              regularSpacing: (20, 20), forceAdaptive: true) { _, _ in ToplistCardView.height }
                 } else {
-                    grid = BrowseLayout.grid(environment: environment) { column, compact in
-                        CoverCardView.height(width: compact ? column : Theme.Layout.cardSize, titleLines: 2,
-                                             hasSubtitle: false)
+                    // 大图卡：封面即卡片，标题叠加底部渐隐（高度=列宽）。
+                    grid = BrowseLayout.grid(environment: environment,
+                                             compactSpacing: (14, 16), regularSpacing: (18, 20)) { column, compact in
+                        compact ? column : Theme.Layout.cardSize
                     }
                 }
                 grid.boundarySupplementaryItems = [BrowseLayout.footer(height: 56)]
@@ -71,7 +72,7 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
         collectionView = ShelfCollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        collectionView.contentInset.bottom = 16
         collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         collectionView.register(ChipCell.self, forCellWithReuseIdentifier: ChipCell.reuseIdentifier)
         collectionView.register(CoverCardCell.self, forCellWithReuseIdentifier: CoverCardCell.reuseIdentifier)
@@ -94,7 +95,8 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
                 let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CoverCardCell.reuseIdentifier,
                                                               for: indexPath) as! CoverCardCell
                 let compact = BrowseLayout.isCompact(collectionView.traitCollection)
-                cell.configure(with: card, cardWidth: compact ? nil : Theme.Layout.cardSize)
+                cell.configure(with: card, cardWidth: compact ? nil : Theme.Layout.cardSize,
+                               overlayTitle: true)
                 return cell
             case .toplist(let toplist):
                 let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ToplistCardCell.reuseIdentifier,

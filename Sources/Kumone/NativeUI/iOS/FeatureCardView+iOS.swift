@@ -141,9 +141,9 @@ final class ChipCell: UICollectionViewCell {
     private var isChosen = false
 
     static func size(for title: String) -> CGSize {
-        let font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        let font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
         let width = ceil((title as NSString).size(withAttributes: [.font: font]).width)
-        return CGSize(width: width + 24, height: ceil(font.lineHeight) + 12)
+        return CGSize(width: width + 30, height: ceil(font.lineHeight) + 16)
     }
 
     override init(frame: CGRect) {
@@ -161,7 +161,7 @@ final class ChipCell: UICollectionViewCell {
     func configure(title: String, selected: Bool) {
         isChosen = selected
         label.text = title
-        label.font = .systemFont(ofSize: 12, weight: selected ? .semibold : .medium)
+        label.font = .systemFont(ofSize: 13.5, weight: selected ? .semibold : .medium)
         label.textColor = selected ? .white : .label
         // 选中半透明品牌色玻璃 + 细亮边框，未选中半透明白。
         contentView.backgroundColor = selected

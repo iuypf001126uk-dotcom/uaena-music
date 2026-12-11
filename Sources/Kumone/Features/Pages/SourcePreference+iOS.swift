@@ -211,10 +211,16 @@ final class SourcePreferenceViewController: UIViewController {
         super.viewDidLoad()
         title = String(localized: "音源优选")
         navigationItem.largeTitleDisplayMode = .never
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
+        let done = UIBarButtonItem(
             title: String(localized: "完成"),
             primaryAction: UIAction { [weak self] _ in self?.finish() })
-        navigationItem.rightBarButtonItem?.tintColor = .label
+        done.tintColor = .systemRed
+        let queryAll = UIBarButtonItem(
+            image: UIImage(systemName: "magnifyingglass"),
+            primaryAction: UIAction { [weak self] _ in self?.queryAllEntries() })
+        queryAll.tintColor = .systemRed
+        queryAll.accessibilityLabel = String(localized: "查询全部音源")
+        navigationItem.rightBarButtonItems = [done, queryAll]
         if let sheet = sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
@@ -240,10 +246,9 @@ final class SourcePreferenceViewController: UIViewController {
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -32),
         ])
 
-        contentStack.addArrangedSubview(makeHeaderCard())
+        contentStack.spacing = 22
         contentStack.addArrangedSubview(makeModeCard())
         contentStack.addArrangedSubview(makeQualityCard())
-        contentStack.addArrangedSubview(makeAtmosCard())
         contentStack.addArrangedSubview(makeBestButton())
         groupsStack.axis = .vertical
         groupsStack.spacing = 16
@@ -319,8 +324,8 @@ extension SourcePreferenceViewController {
     private func makeCard() -> (card: UIView, stack: UIStackView) {
         let card = UIView()
         let alpha = 1 - settings.glassTransparency * 0.94
-        card.backgroundColor = UIColor.systemBackground.withAlphaComponent(alpha)
-        card.layer.cornerRadius = 20
+        card.backgroundColor = UIColor.systemBackground.withAlphaComponent(min(alpha + 0.25, 0.92))
+        card.layer.cornerRadius = 14
         card.layer.cornerCurve = .continuous
         card.layer.borderWidth = 0.5
         card.layer.borderColor = UIColor.white.withAlphaComponent(0.35).cgColor
@@ -330,10 +335,10 @@ extension SourcePreferenceViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
             stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
         ])
         return (card, stack)
     }
@@ -353,29 +358,31 @@ extension SourcePreferenceViewController {
         return label
     }
 
-    private func makeHeaderCard() -> UIView {
-        let (card, stack) = makeCard()
-        songLabel.font = .preferredFont(forTextStyle: .headline)
-        songLabel.numberOfLines = 0
-        artistLabel.font = .preferredFont(forTextStyle: .subheadline)
-        artistLabel.textColor = .secondaryLabel
-        artistLabel.numberOfLines = 0
-        currentSourceLabel.font = .preferredFont(forTextStyle: .footnote)
-        currentSourceLabel.textColor = .secondaryLabel
-        currentSourceLabel.numberOfLines = 0
-        stack.addArrangedSubview(makeLabel(
-            String(localized: "当前歌曲"), style: .footnote,
-            color: .secondaryLabel, weight: .semibold))
-        stack.addArrangedSubview(songLabel)
-        stack.addArrangedSubview(artistLabel)
-        stack.addArrangedSubview(currentSourceLabel)
-        return card
+    /// 视频结构：小节标题在卡片外（灰字），卡片内只放控件。
+    private func makeSection(title: String, card: UIView) -> UIView {
+        let header = makeLabel(title, style: .footnote, color: .secondaryLabel)
+        let column = UIStackView(arrangedSubviews: [header, card])
+        column.axis = .vertical
+        column.spacing = 6
+        return column
     }
 
     private func makeModeCard() -> UIView {
         let (card, stack) = makeCard()
-        stack.addArrangedSubview(makeLabel(
-            String(localized: "音源模式"), style: .headline))
+        // 当前歌曲一行小字，不再单独大卡堆文字。
+        songLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        songLabel.numberOfLines = 1
+        songLabel.lineBreakMode = .byTruncatingTail
+        artistLabel.font = .preferredFont(forTextStyle: .footnote)
+        artistLabel.textColor = .secondaryLabel
+        artistLabel.numberOfLines = 1
+        currentSourceLabel.font = .preferredFont(forTextStyle: .footnote)
+        currentSourceLabel.textColor = .secondaryLabel
+        currentSourceLabel.numberOfLines = 1
+        currentSourceLabel.lineBreakMode = .byTruncatingTail
+        stack.addArrangedSubview(songLabel)
+        stack.addArrangedSubview(artistLabel)
+        stack.addArrangedSubview(currentSourceLabel)
         modePicker.selectedSegmentIndex = SourceMode.allCases
             .firstIndex(of: settings.sourceMode) ?? 0
         modePicker.accessibilityIdentifier = "sourceModePicker"
@@ -392,41 +399,56 @@ extension SourcePreferenceViewController {
         modeDescriptionLabel.textColor = .secondaryLabel
         modeDescriptionLabel.numberOfLines = 0
         stack.addArrangedSubview(modeDescriptionLabel)
-        return card
+        return makeSection(title: String(localized: "音源"), card: card)
     }
 
     private func makeQualityCard() -> UIView {
         let (card, stack) = makeCard()
-        let titleRow = UIStackView(arrangedSubviews: [
-            makeLabel(String(localized: "期望音质"), style: .headline),
-            networkLabel,
-        ])
-        titleRow.spacing = 8
-        titleRow.alignment = .center
-        networkLabel.font = .preferredFont(forTextStyle: .footnote)
-        networkLabel.textColor = .secondaryLabel
-        networkLabel.textAlignment = .right
-        stack.addArrangedSubview(titleRow)
+        stack.spacing = 14
         stack.addArrangedSubview(makeSliderRow(
             title: wifiTitleLabel, slider: wifiSlider, value: wifiValueLabel,
             isWiFi: true))
         stack.addArrangedSubview(makeSliderRow(
             title: cellularTitleLabel, slider: cellularSlider,
             value: cellularValueLabel, isWiFi: false))
-        stack.addArrangedSubview(makeLabel(
-            String(localized: "滑杆档位依次为标准、较高、极高、无损、Hi-Res、母带、最高；母带与最高在现有取流链路中按 Hi-Res 请求，自定义源按其最高可用档位竞速。当前网络的期望即播放链路实际使用的音质。"),
-            style: .footnote, color: .secondaryLabel))
-        return card
+        // 优先全景声与期望音质同卡（视频结构），红色开关。
+        let atmosIcon = UIImageView(image: UIImage(systemName: "headphones"))
+        atmosIcon.tintColor = .systemRed
+        atmosIcon.setContentHuggingPriority(.required, for: .horizontal)
+        let atmosTitle = makeLabel(String(localized: "优先全景声"), style: .subheadline, weight: .semibold)
+        atmosSwitch.isOn = settings.preferAtmos
+        atmosSwitch.onTintColor = .systemRed
+        atmosSwitch.accessibilityIdentifier = "preferAtmosSwitch"
+        atmosSwitch.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.settings.preferAtmos = self.atmosSwitch.isOn
+            self.refreshGroups()
+        }, for: .valueChanged)
+        let atmosRow = UIStackView(arrangedSubviews: [atmosIcon, atmosTitle, atmosSwitch])
+        atmosRow.spacing = 10
+        atmosRow.alignment = .center
+        stack.addArrangedSubview(atmosRow)
+        networkLabel.font = .preferredFont(forTextStyle: .footnote)
+        networkLabel.textColor = .secondaryLabel
+        stack.addArrangedSubview(networkLabel)
+        return makeSection(title: String(localized: "期望音质"), card: card)
     }
 
     private func makeSliderRow(title: UILabel, slider: UISlider,
                                value: UILabel, isWiFi: Bool) -> UIView {
-        title.font = .preferredFont(forTextStyle: .subheadline)
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
         value.font = .preferredFont(forTextStyle: .subheadline)
+        value.textColor = .secondaryLabel
+        slider.minimumTrackTintColor = .systemRed
+        slider.maximumTrackTintColor = UIColor.label.withAlphaComponent(0.18)
         value.textAlignment = .right
         value.setContentHuggingPriority(.required, for: .horizontal)
-        let header = UIStackView(arrangedSubviews: [title, value])
+        let icon = UIImageView(image: UIImage(systemName: isWiFi ? "wifi" : "antenna.radiowaves.left.and.right"))
+        icon.tintColor = .systemRed
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        let header = UIStackView(arrangedSubviews: [icon, title, value])
         header.spacing = 8
+        header.alignment = .center
         slider.minimumValue = 0
         slider.maximumValue = Float(SourceQualityPreference.allCases.count - 1)
         slider.isContinuous = true
@@ -463,26 +485,6 @@ extension SourcePreferenceViewController {
         return column
     }
 
-    private func makeAtmosCard() -> UIView {
-        let (card, stack) = makeCard()
-        let title = makeLabel(String(localized: "优先全景声"), style: .headline)
-        atmosSwitch.isOn = settings.preferAtmos
-        atmosSwitch.accessibilityIdentifier = "preferAtmosSwitch"
-        atmosSwitch.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.settings.preferAtmos = self.atmosSwitch.isOn
-            self.refreshGroups()
-        }, for: .valueChanged)
-        let row = UIStackView(arrangedSubviews: [title, atmosSwitch])
-        row.spacing = 12
-        row.alignment = .center
-        stack.addArrangedSubview(row)
-        stack.addArrangedSubview(makeLabel(
-            String(localized: "开启后，下一首歌取流时优先查询全景声档位（平台或音源支持时）；当前歌曲不中断，下一首生效。"),
-            style: .footnote, color: .secondaryLabel))
-        return card
-    }
-
     private func makeBestButton() -> UIView {
         bestButton.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         bestButton.titleLabel?.numberOfLines = 0
@@ -501,7 +503,7 @@ extension SourcePreferenceViewController {
 
     private func makeFootnote() -> UIView {
         makeLabel(
-            String(localized: "说明：点选已查到的条目会重新取流切换（非无缝），尽量从原进度继续，只影响当前歌曲、不改上面的期望设置；现有播放链路无法指定单个音源的地址，实际走的源以顶部「当前来源」为准。「自定义」模式下仍先试官方地址，官方无地址或仅试听时由已启用自定义源竞速；「官方」模式下自定义源不参与。"),
+            String(localized: "点按已查到的条目切换音源（非无缝，只影响当前歌曲）；实际来源以顶部为准。"),
             style: .footnote, color: .secondaryLabel)
     }
 }
@@ -563,13 +565,13 @@ extension SourcePreferenceViewController {
         switch settings.sourceMode {
         case .auto:
             modeDescriptionLabel.text = String(localized:
-                "自动：同时查询已启用官方平台与自定义源，最先返回且满足期望音质者播放；本地下载与缓存优先。")
+                "同时查询官方平台与自定义音源，最先返回且满足期望音质者播放。")
         case .official:
             modeDescriptionLabel.text = String(localized:
-                "官方：只查询已启用官方平台，最先返回且满足期望音质者播放；本地下载与缓存优先，自定义源不参与。")
+                "只查询已启用官方平台，最先返回且满足期望音质者播放。")
         case .custom:
             modeDescriptionLabel.text = String(localized:
-                "自定义：优先已启用自定义源竞速，最先返回且满足期望音质者播放；本地下载与缓存优先。")
+                "优先自定义音源竞速，最先返回且满足期望音质者播放。")
         }
         if settings.sourceMode != .official, !settings.enableUnblock,
            CustomSourceStore.shared.hasEnabledSources {
@@ -585,10 +587,9 @@ extension SourcePreferenceViewController {
 
     private func refreshSliderLabels() {
         let wifiCurrent = !networkKind.isCellular && networkKind != .offline
-        wifiTitleLabel.text = String(localized: "Wi-Fi 期望音质")
-            + (wifiCurrent ? String(localized: " · 当前") : "")
-        cellularTitleLabel.text = String(localized: "蜂窝期望音质")
-            + (networkKind.isCellular ? String(localized: " · 当前") : "")
+        wifiTitleLabel.text = "Wi-Fi" + (wifiCurrent ? String(localized: " · 当前网络") : "")
+        cellularTitleLabel.text = String(localized: "蜂窝网络")
+            + (networkKind.isCellular ? String(localized: " · 当前网络") : "")
         wifiValueLabel.text = settings.wifiQuality.displayName
         cellularValueLabel.text = settings.cellularQuality.displayName
     }
@@ -689,19 +690,13 @@ extension SourcePreferenceViewController {
         hasTrack: Bool
     ) -> UIView {
         let (card, stack) = makeCard()
-        let header = UIStackView(arrangedSubviews: [
-            makeLabel(group.title, style: .headline),
-            makeLabel(group.note, style: .footnote, color: .secondaryLabel),
-        ])
-        header.spacing = 8
-        header.alignment = .center
-        stack.addArrangedSubview(header)
+        stack.spacing = 0
         for tier in EntryTier.allCases {
             let state = states[stateKey(group: group, tier: tier)] ?? .notQueried
             let isBest = best?.group.id == group.id && best?.tier == tier
             let row = EntryRowView()
             row.configure(
-                tierName: tier.displayName,
+                tierName: "\(group.title) · \(tier.displayName)",
                 detail: detailText(state: state, group: group, hasTrack: hasTrack),
                 isBest: isBest,
                 isQuerying: { if case .querying = state { return true }; return false }(),
@@ -710,8 +705,15 @@ extension SourcePreferenceViewController {
                 self?.tapEntry(group: group, tier: tier)
             }, for: .touchUpInside)
             stack.addArrangedSubview(row)
+            if tier != EntryTier.allCases.last {
+                let hairline = UIView()
+                hairline.backgroundColor = UIColor.label.withAlphaComponent(0.08)
+                hairline.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+                stack.addArrangedSubview(hairline)
+            }
         }
-        return card
+        return makeSection(title: group.note == String(localized: "官方平台") || group.note.hasPrefix(String(localized: "官方平台"))
+            ? group.title : "\(group.title) · \(group.note)", card: card)
     }
 
     private func detailText(state: EntryState, group: SourceGroup, hasTrack: Bool) -> String {
@@ -742,11 +744,16 @@ private final class EntryRowView: UIControl {
     private let detailLabel = UILabel()
     private let bestBadge = UILabel()
     private let checkView = UIImageView()
+    private let chevron = UIImageView(image: UIImage(
+        systemName: "chevron.right",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
     private let spinner = UIActivityIndicatorView(style: .medium)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        tierLabel.font = .preferredFont(forTextStyle: .body)
+        tierLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        chevron.tintColor = .tertiaryLabel
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
         tierLabel.setContentHuggingPriority(.required, for: .horizontal)
         detailLabel.font = .preferredFont(forTextStyle: .footnote)
         detailLabel.textColor = .secondaryLabel
@@ -767,17 +774,17 @@ private final class EntryRowView: UIControl {
         let labels = UIStackView(arrangedSubviews: [tierLabel, detailLabel])
         labels.axis = .vertical
         labels.spacing = 2
-        let row = UIStackView(arrangedSubviews: [labels, bestBadge, checkView, spinner])
+        let row = UIStackView(arrangedSubviews: [labels, bestBadge, checkView, spinner, chevron])
         row.spacing = 8
         row.alignment = .center
         row.isUserInteractionEnabled = false
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 9),
             row.leadingAnchor.constraint(equalTo: leadingAnchor),
             row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
             bestBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
             bestBadge.heightAnchor.constraint(equalToConstant: 20),
         ])
@@ -806,6 +813,19 @@ private final class EntryRowView: UIControl {
 // MARK: - 查询与切换
 
 extension SourcePreferenceViewController {
+
+    /// 导航栏放大镜：一键查询全部可用条目（视频同位置按钮）。
+    private func queryAllEntries() {
+        guard player.currentTrack != nil, !isSwitching else { return }
+        for group in groups where group.isEnabled {
+            for tier in EntryTier.allCases {
+                switch states[stateKey(group: group, tier: tier)] ?? .notQueried {
+                case .notQueried, .failed: query(group: group, tier: tier)
+                case .querying, .available, .unsupported: break
+                }
+            }
+        }
+    }
 
     private func tapEntry(group: SourceGroup, tier: EntryTier) {
         guard group.isEnabled, player.currentTrack != nil, !isSwitching else { return }

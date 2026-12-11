@@ -310,7 +310,8 @@ extension UIViewController {
     /// 添加其它子视图之前调用；重复调用只铺一次。
     func installGlassBackdrop(inNavigationBar: Bool = false,
                               buttonTopOffset: CGFloat = 8,
-                              buttonTrailingOffset: CGFloat = -14) {
+                              buttonTrailingOffset: CGFloat = -14,
+                              customizeButton: Bool = true) {
         view.backgroundColor = .clear
         // 背景图全面屏：延伸到状态栏、导航栏、搜索栏与底栏之下。
         edgesForExtendedLayout = .all
@@ -349,6 +350,7 @@ extension UIViewController {
             clear(self.view)
             self.refreshGlassBackdrop()
         }
+        guard customizeButton else { return }
         if inNavigationBar {
             installBackgroundCustomizeBarButton(key: key)
         } else {
@@ -384,7 +386,7 @@ extension UIViewController {
         view.subviews.compactMap { $0 as? GlassBackdropView }.forEach { $0.refreshBackground() }
     }
 
-    private func presentBackgroundCustomize(key: String) {
+    func presentBackgroundCustomize(key: String) {
         let panel = BackgroundCustomizeViewController(key: key)
         panel.onChange = { [weak self] in self?.refreshGlassBackdrop() }
         panel.modalPresentationStyle = .pageSheet
