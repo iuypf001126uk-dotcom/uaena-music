@@ -32,6 +32,32 @@ final class SourceSubscriptionStore: ObservableObject {
     private static let intervalKey = "sourceSubscriptions.intervalHours"
     static let presetRepo = "pdone/lx-music-source"
 
+    /// 预置 19 个音源清单（用户 2026-12-12 W 音乐源汇总核对）：
+    /// 目录 → 显示名。ikun/六音在仓库 archive/ 下，其余在根目录。
+    /// 拉取走 jsDelivr 镜像（国内 raw.githubusercontent 不稳），
+    /// 失败回退 raw；综合搜索固定音源列表含全部 19 个。
+    static let presetSources: [(folder: String, path: String, name: String)] = [
+        ("changqing", "changqing/latest.js", "长青SVIP"),
+        ("feichangdao", "feichangdao/latest.js", "非常刀"),
+        ("fish", "fish/latest.js", "fish_music"),
+        ("flower", "flower/latest.js", "野花"),
+        ("grass", "grass/latest.js", "野草"),
+        ("helloworld", "helloworld/latest.js", "Hello World"),
+        ("huanyin", "huanyin/latest.js", "幻音"),
+        ("huibq", "huibq/latest.js", "Huibq"),
+        ("hyw", "hyw/latest.js", "HYW公益版"),
+        ("ikun", "archive/ikun/latest.js", "ikun"),
+        ("jiexiang", "jiexiang/latest.js", "杰翔聚合"),
+        ("juhe", "juhe/latest.js", "聚合API(CF)"),
+        ("qdy", "qdy/latest.js", "全豆要"),
+        ("qingliang", "qingliang/latest.js", "轻量"),
+        ("sixyin", "archive/sixyin/latest.js", "六音"),
+        ("suyin", "suyin/latest.js", "溯音"),
+        ("xinghai", "xinghai/latest.js", "星海"),
+        ("xinglan", "xinglan/latest.js", "星澜"),
+        ("yuningxi", "yuningxi/latest.js", "lx-玉宁熙-Pro"),
+    ]
+
     private init() {
         load()
         if !UserDefaults.standard.bool(forKey: Self.seededKey) {
@@ -86,11 +112,11 @@ final class SourceSubscriptionStore: ObservableObject {
         isUpdating = true
         defer { isUpdating = false }
         do {
-            let sha = try await latestCommitSHA(repo: repo)
-            let files = try await scriptFiles(repo: repo)
+            let sha = try? await latestCommitSHA(repo: repo)
+            let files = repo == Self.presetRepo ? Self.presetFiles() : try await scriptFiles(repo: repo)
             var changed = 0
             for file in files {
-                let text = try await download(file.downloadURL)
+                guard let text = try? await downloadWithFallback(file) else { continue }
                 if CustomSourceStore.shared.upsertScript(text, originURL: file.downloadURL,
                                                          fallbackName: file.name) {
                     changed += 1
@@ -110,7 +136,25 @@ final class SourceSubscriptionStore: ObservableObject {
 
     // MARK: - GitHub API
 
-    private struct RepoFile { let name: String; let downloadURL: URL }
+    private struct RepoFile { let name: String; let downloadURL: URL; var fallbackURL: URL? }
+
+    /// 预置清单 → jsDelivr 镜像为主、raw 兜底。
+    private static func presetFiles() -> [RepoFile] {
+        presetSources.compactMap { source in
+            guard let mirror = URL(string: "https://cdn.jsdelivr.net/gh/\(presetRepo)@main/\(source.path)"),
+                  let raw = URL(string: "https://raw.githubusercontent.com/\(presetRepo)/main/\(source.path)")
+            else { return nil }
+            return RepoFile(name: source.name, downloadURL: mirror, fallbackURL: raw)
+        }
+    }
+
+    private func downloadWithFallback(_ file: RepoFile) async throws -> String {
+        do { return try await download(file.downloadURL) }
+        catch {
+            guard let fallback = file.fallbackURL else { throw error }
+            return try await download(fallback)
+        }
+    }
 
     private func latestCommitSHA(repo: String) async throws -> String? {
         let url = URL(string: "https://api.github.com/repos/\(repo)/commits?per_page=1")!
