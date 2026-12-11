@@ -230,7 +230,7 @@ final class CustomSourceLogController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底（深色不纯黑）
         textView.isEditable = false
         textView.backgroundColor = .clear
         textView.font = .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .regular)
@@ -296,7 +296,7 @@ final class CustomSourceScriptEditorController: UIViewController, UITextViewDele
         super.viewDidLoad()
         title = String(localized: "粘贴脚本")
         navigationItem.largeTitleDisplayMode = .never
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底（深色不纯黑）
         textView.font = .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .regular)
         textView.adjustsFontForContentSizeCategory = true
         textView.autocapitalizationType = .none

@@ -27,7 +27,7 @@ final class DownloadedMusicViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         // 自带渐变背板：高透明但不透出上一页列表。
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底（深色不纯黑）
         navigationItem.title = model.title
         navigationItem.largeTitleDisplayMode = model.collectionID == nil ? .always : .never
         let select = UIBarButtonItem(title: String(localized: "选择"), primaryAction: UIAction { [weak self] _ in

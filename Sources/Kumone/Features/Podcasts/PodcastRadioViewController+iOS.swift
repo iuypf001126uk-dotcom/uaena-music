@@ -46,7 +46,7 @@ final class PodcastRadioViewController: UIViewController {
         super.viewDidLoad()
         navigationItem.title = String(localized: "播客")
         navigationItem.largeTitleDisplayMode = .never
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底（深色不纯黑）
         addChild(list)
         list.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(list.view)
@@ -482,7 +482,7 @@ private final class PodcastDescriptionViewController: UIViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底（深色不纯黑）
         let textView = UITextView()
         textView.text = text
         textView.font = .preferredFont(forTextStyle: .body)

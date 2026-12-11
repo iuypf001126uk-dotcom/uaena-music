@@ -32,7 +32,7 @@ final class AlbumDetailViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底（深色不纯黑）
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.title = ""
         list.source = .album(model.albumID)

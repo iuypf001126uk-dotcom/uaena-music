@@ -34,7 +34,7 @@ final class PlatformLoginViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "\(platform.displayName)登录")
-        installGlassBackdrop()
+        installGlassBackdrop(inNavigationBar: true)
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(close))
 

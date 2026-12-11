@@ -219,7 +219,7 @@ final class SourcePreferenceViewController: UIViewController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
         }
-        installGlassBackdrop() // 柔和渐变底，卡片半透明玻璃
+        installGlassBackdrop(inNavigationBar: true) // 柔和渐变底，卡片半透明玻璃
         view.tintColor = .label
         view.accessibilityIdentifier = "sourcePreferencePage"
 

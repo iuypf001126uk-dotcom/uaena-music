@@ -39,7 +39,7 @@ final class CommentShareViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底（深色不纯黑）
         view.tintColor = NativeTheme.accent
         view.accessibilityIdentifier = "commentShareSheet"
 

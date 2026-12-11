@@ -47,7 +47,7 @@ final class FMViewController: UIViewController {
         navigationItem.standardAppearance = appearance
         navigationItem.scrollEdgeAppearance = appearance
         navigationItem.compactAppearance = appearance
-        installGlassBackdrop() // 高透明丁香渐变底，封面晕染叠其上
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底，封面晕染叠其上
 
         backdrop.contentMode = .scaleAspectFill
         backdrop.clipsToBounds = true

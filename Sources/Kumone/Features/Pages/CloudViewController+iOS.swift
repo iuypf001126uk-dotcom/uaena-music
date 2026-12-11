@@ -28,7 +28,7 @@ final class CloudViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底（深色不纯黑）
         navigationItem.largeTitleDisplayMode = .automatic
         // SwiftUI padded these library lists `contentInset - 10` on phones too.
         list.rowInsetOverride = Theme.Layout.contentInset - 10

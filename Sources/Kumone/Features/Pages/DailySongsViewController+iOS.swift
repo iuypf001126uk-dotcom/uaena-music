@@ -13,7 +13,7 @@ final class DailySongsViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 高透明丁香渐变底（深色不纯黑）
         // The header below already reads 每日推荐 in large type; a large
         // navigation title on top of it showed the name twice.
         navigationItem.largeTitleDisplayMode = .never

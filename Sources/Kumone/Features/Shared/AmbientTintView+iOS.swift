@@ -313,15 +313,20 @@ extension UIViewController {
 
     /// 导航栏右上角定制按钮：与已有搜索/齿轮并排，不重叠、不遮内容。
     private func installBackgroundCustomizeBarButton(key: String) {
-        var items = navigationItem.rightBarButtonItems ?? []
+        // 延后一拍：不少页面在 install 之后才赋值 rightBarButtonItem，
+        // 立即追加会被覆盖（已下载页「选择」即如此）。
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            var items = self.navigationItem.rightBarButtonItems ?? []
         guard !items.contains(where: { $0.accessibilityIdentifier == "background-customize" }) else { return }
         let item = UIBarButtonItem(
             image: UIImage(systemName: "photo.on.rectangle.angled"),
             primaryAction: UIAction { [weak self] _ in self?.presentBackgroundCustomize(key: key) })
         item.accessibilityLabel = String(localized: "自定义背景")
         item.accessibilityIdentifier = "background-customize"
-        items.append(item)
-        navigationItem.rightBarButtonItems = items
+            items.append(item)
+            self.navigationItem.rightBarButtonItems = items
+        }
     }
 
     private func presentBackgroundCustomize(key: String) {

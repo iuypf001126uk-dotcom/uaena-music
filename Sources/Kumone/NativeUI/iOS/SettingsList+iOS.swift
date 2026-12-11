@@ -122,7 +122,7 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         super.viewDidLoad()
         // 高透明底：丁香渐变背板（深色低饱和深紫灰，不纯黑），
         // 列表行半透明玻璃卡，底下渐变透得出来。
-        installGlassBackdrop()
+        installGlassBackdrop(inNavigationBar: true)
         var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         configuration.headerMode = .supplementary
         configuration.footerMode = .supplementary

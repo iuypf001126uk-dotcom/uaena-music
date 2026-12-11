@@ -366,9 +366,9 @@ struct BodianPlatformAdapter: PlatformAdapter {
                                 artist: item["artist"] as? String ?? "",
                                 album: item["album"] as? String ?? "",
                                 durationSeconds: (item["duration"] as? NSNumber)?.intValue ?? 0,
-                                coverURL: (item["albumPic"] as? String)?
-                                    .replacingOccurrences(of: "http://", with: "https://")
-                                    .flatMap(URL.init(string:)))
+                                coverURL: ((item["albumPic"] as? String)?
+                                    .replacingOccurrences(of: "http://", with: "https://"))
+                                    .flatMap { URL(string: $0) })
         }
     }
 
