@@ -255,11 +255,10 @@ final class GlassBackdropView: UIView {
         guard show else { return }
         imageView.alpha = CGFloat(min(max(ownParams?["opacity"] ?? settings.customBackgroundOpacity, 0), 1))
         // 本页玻璃透明度（逐页持久化）：越透，模糊与遮罩越弱，背景图越清晰。
-        let glass = min(max(ownParams?["glass"] ?? settings.glassTransparency, 0), 1)
-        blurView.alpha = CGFloat(min(max(ownParams?["blur"] ?? settings.customBackgroundBlur, 0), 1) * (1.15 - 0.55 * glass))
+        blurView.alpha = CGFloat(min(max(ownParams?["blur"] ?? settings.customBackgroundBlur, 0), 1))
         let dark = traitCollection.userInterfaceStyle == .dark
         // 暗化滑杆 + 0.04 保底遮罩：浅色压白、深色压黑。
-        let dim = (min(max(ownParams?["dim"] ?? settings.customBackgroundDim, 0), 1) * 0.7 + 0.04) * (1.1 - 0.5 * glass)
+        let dim = min(max(ownParams?["dim"] ?? settings.customBackgroundDim, 0), 1) * 0.88
         dimView.backgroundColor = (dark ? UIColor.black : UIColor.white).withAlphaComponent(CGFloat(dim))
     }
 
@@ -391,6 +390,7 @@ extension UIViewController {
         if let sheet = panel.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
+            sheet.largestUndimmedDetentIdentifier = .medium
         }
         present(panel, animated: true)
     }
@@ -524,7 +524,7 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
             slider(String(localized: "背景暗化"), value: params["dim"] ?? 0.18) { [weak self] in
                 self?.update("dim", $0)
             },
-            slider(String(localized: "玻璃透明度（本页）"),
+            slider(String(localized: "玻璃透明度"),
                    value: params["glass"] ?? SettingsManager.shared.glassTransparency) { [weak self] in
                 self?.update("glass", $0)
             },
@@ -560,6 +560,7 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
 
     private func update(_ name: String, _ value: Double) {
         params[name] = value
+        if name == "glass" { SettingsManager.shared.glassTransparency = value }
         CustomBackgroundStore.setParams(params, for: key)
         onChange?()
     }
@@ -585,7 +586,7 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
                 CustomBackgroundStore.save(image, for: key)
                 CustomBackgroundStore.setParams(
                     CustomBackgroundStore.params(for: key)
-                        ?? ["opacity": 0.85, "blur": 0.35, "dim": 0.18,
+                        ?? ["opacity": 1.0, "blur": 0.12, "dim": 0.06,
                             "glass": SettingsManager.shared.glassTransparency],
                     for: key)
                 onChange?()

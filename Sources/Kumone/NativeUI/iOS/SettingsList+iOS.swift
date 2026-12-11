@@ -239,14 +239,28 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
             guard existingSections.contains(section.id), let before = sectionsBefore[section.id] else { return false }
             return before.header != section.header || before.footer != section.footer
         }.map(\.id)
-        var reload = changedSections
-        if collapsed != lastCollapsed {
-            reload = Array(Set(reload + newSections.map(\.id).filter { existingSections.contains($0) }))
-        }
+        let reload = changedSections
+        let collapseChanged = collapsed != lastCollapsed
         lastCollapsed = collapsed
         if !reload.isEmpty { snapshot.reloadSections(reload) }
         sectionsBefore = Dictionary(uniqueKeysWithValues: newSections.map { ($0.id, $0) })
-        dataSource.apply(snapshot, animatingDifferences: animated)
+        dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in
+            guard collapseChanged, let self else { return }
+            // 只刷新可见分组头箭头，不整段 reload 免动画重叠闪烁。
+            for (index, section) in self.sections.enumerated() {
+                let path = IndexPath(item: 0, section: index)
+                guard let header = self.collectionView.supplementaryView(
+                    forElementKind: UICollectionView.elementKindSectionHeader, at: path)
+                    as? UICollectionViewListCell else { continue }
+                let isCollapsed = self.collapsedSections.contains(section.id)
+                if case .customView(let config) = header.accessories.first,
+                   let button = config.customView as? UIButton {
+                    button.setImage(UIImage(systemName: isCollapsed ? "chevron.right" : "chevron.down",
+                                            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
+                                    for: .normal)
+                }
+            }
+        }
     }
 
     private var sectionsBefore: [String: SettingsSection] = [:]
