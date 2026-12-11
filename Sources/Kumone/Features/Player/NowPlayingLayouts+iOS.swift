@@ -153,9 +153,10 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         addPinnedSubview(column, insets: UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20))
 
         // 底部七钮收进一条高透明玻璃胶囊（跟随全局透明度滑杆）。
-        secondaryCapsule.contentView.addPinnedSubview(secondary, insets: UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10))
+        secondaryCapsule.contentView.addPinnedSubview(secondary, insets: UIEdgeInsets(top: 5, left: 14, bottom: 5, right: 14))
         secondaryCapsule.shadow = .init(color: UIColor.black.withAlphaComponent(0.18), radius: 18, offset: CGSize(width: 0, height: 6))
-        secondaryCapsule.heightAnchor.constraint(equalToConstant: 66).isActive = true
+        secondaryCapsule.heightAnchor.constraint(equalToConstant: 68).isActive = true
+        volumeRow.isHidden = true
         let controls = UIStackView(arrangedSubviews: [scrubber, transport, volumeRow, secondaryCapsule])
         controls.axis = .vertical
         controls.spacing = 10
@@ -198,7 +199,8 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
             artworkPlaceholder.heightAnchor.constraint(equalTo: artworkPlaceholder.widthAnchor, multiplier: isVinyl ? 1.2584 : 1),
             artworkPlaceholder.centerXAnchor.constraint(equalTo: expanded.centerXAnchor),
             artworkPlaceholder.topAnchor.constraint(greaterThanOrEqualTo: expanded.topAnchor, constant: isVinyl ? 4 : 6),
-            expandedMeta.topAnchor.constraint(equalTo: artworkPlaceholder.bottomAnchor, constant: 20),
+            expandedMeta.topAnchor.constraint(equalTo: artworkPlaceholder.bottomAnchor, constant: 18),
+            expandedMeta.heightAnchor.constraint(greaterThanOrEqualToConstant: 64),
             expandedMeta.leadingAnchor.constraint(equalTo: expanded.leadingAnchor, constant: 4),
             expandedMeta.trailingAnchor.constraint(lessThanOrEqualTo: expandedLike.leadingAnchor, constant: -6),
             expandedLike.centerYAnchor.constraint(equalTo: expandedMeta.centerYAnchor),
@@ -239,9 +241,14 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
             guard let host = self?.host else { return }
             host.setPage(lyrics: host.showsLyrics, queue: !host.showsQueue)
         }, for: .touchUpInside)
+        // 音量只用横向条展开/收起，不再弹竖向浮层压下一首与进度条。
         secondary.volume.addAction(UIAction { [weak self] _ in
             guard let self else { return }
-            self.host?.toggleVolume(from: self.secondary.volume)
+            UIView.animate(withDuration: 0.25) {
+                self.volumeRow.isHidden.toggle()
+                self.secondary.volume.isActive = !self.volumeRow.isHidden
+                self.layoutIfNeeded()
+            }
         }, for: .touchUpInside)
         secondary.soundEffects.onOpenEqualizer = { [weak self] in self?.host?.openSoundEffects() }
 
@@ -337,7 +344,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         let width = bounds.width, height = bounds.height
         var dimension = isVinyl
             ? max(min(width - 64, height * 0.42, 320), 80)
-            : max(min(width - 40, height * 0.46, 384), 60)
+            : max(min(width - 56, height * 0.42, 360), 60)
         // Never more than the space between the header and the controls
         // can hold together with the three lyric lines below: on a phone the
         // turntable (1.26 × as tall as wide) plus the lines used not to fit,
@@ -347,7 +354,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         if miniLyricsHeight.constant != linesHeight { miniLyricsHeight.constant = linesHeight }
         let available = expanded.bounds.height
         if available > 0 {
-            let reserved = (isVinyl ? 4 + 14 : 6 + 20) + 72 + 14 + miniLyricsHeight.constant
+            let reserved = (isVinyl ? 4 + 14 : 6 + 20) + 88 + 14 + miniLyricsHeight.constant
             let fit = isVinyl ? (available - reserved) / 1.2584 - 48 : available - reserved
             dimension = max(min(dimension, fit.rounded(.down)), isVinyl ? 80 : 60)
         }

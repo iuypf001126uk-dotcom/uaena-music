@@ -59,8 +59,32 @@ struct BuiltInSongLookup: CustomSourceSongLookup {
 /// (`toOldMusicInfo` in lx-music-desktop), built from a NetEase track.
 enum LXMusicInfo {
     /// For `wy`: the NetEase track itself, `songmid` its id.
-    static func netease(_ track: Track) -> [String: Any] {
-        base(track, source: "wy", songmid: track.id, albumID: track.album.id)
+    static func netease(_ track: Track, id: String? = nil) -> [String: Any] {
+        base(track, source: "wy", songmid: id ?? track.id, albumID: track.album.id)
+    }
+
+    /// For `tx`: QQ song mid as both `songmid` and `strMediaMid`
+    /// (LX tx scripts read either; missing strMediaMid was a root cause
+    /// of QQ comprehensive-search tracks never resolving).
+    static func qq(_ track: Track, mid: String) -> [String: Any] {
+        var info = base(track, source: "tx", songmid: mid, albumID: "")
+        info["strMediaMid"] = mid
+        if var meta = info["meta"] as? [String: Any] {
+            meta["strMediaMid"] = mid
+            info["meta"] = meta
+        }
+        return info
+    }
+
+    /// For `kg` when the track already carries Kugou's hash.
+    static func kugouHash(_ track: Track, hash: String) -> [String: Any] {
+        var info = base(track, source: "kg", songmid: hash, albumID: "")
+        info["hash"] = hash
+        if var meta = info["meta"] as? [String: Any] {
+            meta["hash"] = hash
+            info["meta"] = meta
+        }
+        return info
     }
 
     /// For `kw`: Kuwo's rid as `songmid`.
@@ -146,7 +170,7 @@ enum LXMusicInfo {
 /// The NetEase song goes to the script as LX's `wy` source, by its own id,
 /// when the script serves `wy`; otherwise (or if that fails) the song is
 /// looked up on Kuwo or Kugou and passed as `kw`/`kg`. `tx` and `mg` need
-/// ids Kumone cannot find, so scripts serving only those never match.
+/// mid from the platform registry; `mg` needs ids we cannot find.
 struct CustomAudioSourceProvider: AudioSourceProvider {
     let record: CustomSourceRecord
     let preferredQuality: AudioQuality
@@ -168,20 +192,38 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
     var id: AudioSourceID { record.sourceID }
     var displayName: String { record.metadata.name }
 
-    /// LX sources tried, in order.
-    static let lxSources = ["wy", "kw", "kg"]
-
+    /// LX sources tried, origin platform first. `tx` (QQ mid) and a
+    /// direct `kg` hash come from the platform registry; `wy` only when
+    /// a real NetEase id exists — never the negative synthetic track id
+    /// (that was fed as songmid before, so every wy call failed).
     func resolve(track: Track) async throws -> ResolvedAudioSource? {
         let capabilities = try await runtime.capabilities(for: record)
-        let candidates = Self.lxSources.filter(capabilities.supportsMusicURL)
-        guard !candidates.isEmpty else { throw CustomSourceError.unsupportedSource }
+        #if os(iOS)
+        let platformSong = await MainActor.run { PlatformTrackRegistry.song(forTrackID: track.id) }
+        #else
+        let platformSong: PlatformSong? = nil
+        #endif
+        var ordered: [String] = []
+        func add(_ source: String) {
+            if capabilities.supportsMusicURL(source), !ordered.contains(source) { ordered.append(source) }
+        }
+        switch platformSong?.platform {
+        case .qq: add("tx")
+        case .kugou: add("kg")
+        case .netease: add("wy")
+        default: break
+        }
+        if track.id > 0 { add("wy") }
+        add("kw"); add("kg")
+        if platformSong?.platform == .qq { add("tx") }
+        guard !ordered.isEmpty else { throw CustomSourceError.unsupportedSource }
 
         var lastError: Error?
-        for source in candidates {
+        for source in ordered {
             try Task.checkCancellation()
             let info: [String: Any]?
             do {
-                info = try await musicInfo(for: track, source: source)
+                info = try await musicInfo(for: track, source: source, platformSong: platformSong)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -201,16 +243,22 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
                     quality: quality,
                     musicInfoJSON: LXMusicInfo.json(info)
                 )
-                SourceStats.record(sourceID: record.id, success: true,
-                                   latencyMS: Int(Date().timeIntervalSince(started) * 1000))
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                SourceStats.record(sourceID: record.id, success: true, latencyMS: ms)
+                #if os(iOS)
+                RunLog.info(.source, "音源取链成功 \(displayName) [\(source)/\(quality)] 《\(track.name)》 \(ms)ms host=\(url.host ?? "?")")
+                #endif
                 return ResolvedAudioSource(id: id, displayName: displayName, url: url)
             } catch is CancellationError {
                 throw CancellationError()
             } catch CustomSourceError.scriptUnresponsive {
                 throw CustomSourceError.scriptUnresponsive
             } catch {
-                SourceStats.record(sourceID: record.id, success: false,
-                                   latencyMS: Int(Date().timeIntervalSince(started) * 1000))
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                SourceStats.record(sourceID: record.id, success: false, latencyMS: ms)
+                #if os(iOS)
+                RunLog.warning(.source, "音源取链失败 \(displayName) [\(source)/\(quality)] 《\(track.name)》 \(ms)ms：\(error.localizedDescription)")
+                #endif
                 lastError = error
             }
         }
@@ -218,13 +266,24 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
         return nil
     }
 
-    private func musicInfo(for track: Track, source: String) async throws -> [String: Any]? {
+    private func musicInfo(for track: Track, source: String,
+                           platformSong: PlatformSong?) async throws -> [String: Any]? {
         switch source {
+        case "tx":
+            guard let platformSong, platformSong.platform == .qq else { return nil }
+            return LXMusicInfo.qq(track, mid: platformSong.platformID)
         case "wy":
+            if let platformSong, platformSong.platform == .netease {
+                return LXMusicInfo.netease(track, id: platformSong.platformID)
+            }
+            guard track.id > 0 else { return nil }
             return LXMusicInfo.netease(track)
         case "kw":
             return try await songLookup.kuwo(for: track).map { LXMusicInfo.kuwo(track, song: $0) }
         case "kg":
+            if let platformSong, platformSong.platform == .kugou {
+                return LXMusicInfo.kugouHash(track, hash: platformSong.platformID)
+            }
             return try await songLookup.kugou(for: track).map { LXMusicInfo.kugou(track, song: $0) }
         default:
             return nil

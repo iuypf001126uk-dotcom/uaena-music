@@ -756,6 +756,9 @@ final class NowPlayingTrackMetaView: UIView {
         titleLabel.shadowOffset = CGSize(width: 0, height: 1)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.numberOfLines = 1
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        titleLabel.setContentHuggingPriority(.required, for: .vertical)
         links.linkFont = linksFont
         links.linkColor = linksColor
         // Text-style fonts (headers) keep following Dynamic Type.

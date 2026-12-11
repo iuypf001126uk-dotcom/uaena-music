@@ -17,7 +17,7 @@ enum UnblockService {
     }
 
     /// 多源竞速：所有已启用音源并行请求，首个成功即用、其余取消；
-    /// 单源 8 秒超时，失败自动由其他源顶上。启动顺序按成功率/延迟
+    /// 单源 15 秒超时（洛雪协议预算 20 秒），失败自动由其他源顶上。启动顺序按成功率/延迟
     /// 统计排序（快且稳的先发车，竞速本身保证不等慢源）。
     static func resolve(
         _ track: Track,
@@ -40,7 +40,7 @@ enum UnblockService {
             for provider in candidates {
                 group.addTask {
                     do {
-                        return try await withTimeout(seconds: 8) {
+                        return try await withTimeout(seconds: 15) {
                             try await provider.resolve(track: track)
                         }
                     } catch {
@@ -51,15 +51,19 @@ enum UnblockService {
                     }
                 }
             }
+            var unverified: ResolvedAudioSource?
             for await result in group {
-                // 取到地址不等于能播：先验活（Range 探活），坏地址跳过
-                // 继续等下一个源，不把坏源交给播放器反复切源转圈。
-                if let result, await verifyPlayable(result.url) {
+                guard let result else { continue }
+                // 取到地址先验活（Range 探活）；验活失败不直接丢弃——
+                // 部分 CDN 拒 Range/无 Referer 探活但播放器能播，留作
+                // 兜底，没有验活通过的源时仍交给播放器试。
+                if await verifyPlayable(result.url) {
                     group.cancelAll()
                     return result
                 }
+                if unverified == nil { unverified = result }
             }
-            return nil
+            return unverified
         }
         // 只记真正用上的源：此前把全部候选记为已尝试，赢家播放失败后
         // 其余源全被排除，只能跳歌并在下一首重复切源（用户反馈根因）。
@@ -93,7 +97,16 @@ enum UnblockService {
     private static func score(_ provider: any AudioSourceProvider) -> Double {
         let key = provider.id.rawValue.hasPrefix("custom:")
             ? String(provider.id.rawValue.dropFirst("custom:".count)) : provider.id.rawValue
-        guard let entry = SourceStats.entry(sourceID: key), entry.attempts > 0 else { return 0.5 }
+        guard let entry = SourceStats.entry(sourceID: key), entry.attempts > 0 else {
+            // 2026-12-12 本地沙盒实测 19 源：长青SVIP/幻音/全豆要
+            // wy+tx 均返回取链 URL，其余境外超时/失败。无真机数据时
+            // 这三源优先发车，真机统计积累后以实测为准。
+            let name = provider.displayName
+            if name.contains("长青") { return 0.9 }
+            if name.contains("幻音") { return 0.85 }
+            if name.contains("全豆要") { return 0.8 }
+            return 0.5
+        }
         let latencyPenalty = entry.averageLatencyMS > 0
             ? min(0.4, Double(entry.averageLatencyMS) / 20000) : 0.1
         return entry.successRate - latencyPenalty
