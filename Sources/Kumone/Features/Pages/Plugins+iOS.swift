@@ -698,6 +698,10 @@ private func pluginMakeLabel(_ style: UIFont.TextStyle, color: UIColor = .label,
     label.adjustsFontForContentSizeCategory = true
     label.textColor = color
     label.numberOfLines = lines
+    // 文字可压缩换行/截断，不许把右侧开关挤出屏幕（装机截图）。
+    label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    label.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
     return label
 }
 
@@ -750,6 +754,8 @@ private final class PluginInstalledCell: PluginCardCell {
         deleteButton.tintColor = .systemRed
         deleteButton.accessibilityLabel = "删除插件"
         deleteButton.addAction(UIAction { [weak self] _ in self?.onDelete?() }, for: .touchUpInside)
+        toggle.setContentHuggingPriority(.required, for: .horizontal)
+        toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         toggle.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.onToggle?(self.toggle.isOn)
@@ -797,7 +803,7 @@ private final class PluginInstalledCell: PluginCardCell {
 private final class PluginPlatformCell: PluginCardCell {
     private let nameLabel = pluginMakeLabel(.headline, weight: .semibold, lines: 1)
     private let metaLabel = pluginMakeLabel(.subheadline, color: .secondaryLabel, lines: 1)
-    private let descriptionLabel = pluginMakeLabel(.subheadline, color: .secondaryLabel, lines: 3)
+    private let descriptionLabel = pluginMakeLabel(.subheadline, color: .secondaryLabel, lines: 0)
     private let statusLabel = pluginMakeLabel(.caption1, color: .tertiaryLabel, lines: 2)
     private let toggle = UISwitch()
     var onToggle: ((Bool) -> Void)?
@@ -810,6 +816,8 @@ private final class PluginPlatformCell: PluginCardCell {
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        toggle.setContentHuggingPriority(.required, for: .horizontal)
+        toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         toggle.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.onToggle?(self.toggle.isOn)
@@ -838,7 +846,7 @@ private final class PluginPlatformCell: PluginCardCell {
         nameLabel.text = manifest.name
         metaLabel.text = "版本 \(manifest.version) · \(manifest.author) · \(manifest.declaredCapabilities.count) 项能力"
         if manifest.id == "qishui" {
-            descriptionLabel.text = "第三方签名服务已被拦截，凭据不会外发。需要签名的接口不可用，其余官方接口不受影响。"
+            descriptionLabel.text = "第三方签名服务已按你的决定放行（仅汽水插件、仅该地址端口），签名请求含 Cookie 请求头明文发往该服务，运行日志记录去向。"
         } else {
             descriptionLabel.text = manifest.description.isEmpty ? "内置平台插件，点按运行自检。" : manifest.description
         }
@@ -1403,7 +1411,7 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
         case .about, nil:
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: "info", for: indexPath) as! PluginInfoCell
-            cell.configure(text: "上方「平台插件」为随 App 内置的 .codaplugin，在 JavaScriptCore 沙箱中运行，只能通过宿主 coda 接口访问各平台官方域名（白名单强制校验，重定向逐跳校验）；汽水音乐的第三方签名服务已被拦截，含 Cookie 的请求头不会外发。其存储与凭据按插件隔离（UserDefaults / Keychain）。下方自行安装的插件同样在沙箱中运行，宿主只提供 uaena.log、uaena.version、uaena.onSearch、uaena.onPlay，无法访问账号凭据、钥匙串、本地文件，也不能自行联网；下载插件与拉取订阅清单都由宿主在你操作后完成。禁用或删除插件会立即丢弃其脚本上下文与钩子。")
+            cell.configure(text: "上方「平台插件」为随 App 内置的 .codaplugin，在 JavaScriptCore 沙箱中运行，只能通过宿主 coda 接口访问各平台官方域名（白名单强制校验，重定向逐跳校验）；汽水音乐的第三方签名服务已按你的决定精确放行（仅汽水插件、仅该地址端口），含 Cookie 的请求头会明文发往该服务，运行日志记录去向。其存储与凭据按插件隔离（UserDefaults / Keychain）。下方自行安装的插件同样在沙箱中运行，宿主只提供 uaena.log、uaena.version、uaena.onSearch、uaena.onPlay，无法访问账号凭据、钥匙串、本地文件，也不能自行联网；下载插件与拉取订阅清单都由宿主在你操作后完成。禁用或删除插件会立即丢弃其脚本上下文与钩子。")
             return cell
         }
     }
@@ -1717,6 +1725,8 @@ private final class PluginDetailViewController: UIViewController {
         let toggle = UISwitch()
         toggle.isOn = plugin.isEnabled
         toggle.accessibilityLabel = "启用 \(plugin.name)"
+        toggle.setContentHuggingPriority(.required, for: .horizontal)
+        toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         toggle.addAction(UIAction { [weak self] _ in
             self?.store.setEnabled(toggle.isOn, id: pluginID)
         }, for: .valueChanged)
