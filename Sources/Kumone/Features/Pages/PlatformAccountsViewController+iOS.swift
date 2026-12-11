@@ -30,6 +30,7 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
         navigationItem.rightBarButtonItem = editButtonItem
+        installGlassBackdrop(inNavigationBar: true)
         tableView.register(PlatformCardCell.self, forCellReuseIdentifier: PlatformCardCell.reuseIdentifier)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
         tableView.rowHeight = UITableView.automaticDimension
@@ -40,7 +41,7 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.estimatedSectionFooterHeight = 56
         // 悬浮播放条 + 标签栏会盖住列表底部（截图反馈）：按新尺寸
         // （播放条 68 + 间距 10 + 底栏 80）留足安全间距，滚到底最后一行完整露出。
-        let clearance = Theme.Layout.FloatingChrome.fullChromeClearance + 12
+        let clearance = Theme.Layout.FloatingChrome.fullChromeClearance + 28
         tableView.contentInset.bottom = clearance
         tableView.verticalScrollIndicatorInsets.bottom = clearance
         coalescedChanges(of: store, account) { [weak self] in self?.tableView.reloadData() }
@@ -287,8 +288,9 @@ private final class PlatformCardCell: UITableViewCell {
         stateLabel.font = .preferredFont(forTextStyle: .subheadline)
         stateLabel.textColor = .secondaryLabel
         // 副标题完整显示：允许换行，绝不截断成「免登录搜索·账…」。
-        stateLabel.numberOfLines = 0
-        stateLabel.lineBreakMode = .byWordWrapping
+        stateLabel.numberOfLines = 2
+        stateLabel.lineBreakMode = .byTruncatingTail
+        stateLabel.font = .preferredFont(forTextStyle: .footnote)
         stateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let labels = UIStackView(arrangedSubviews: [nameLabel, stateLabel])
         labels.axis = .vertical
@@ -313,7 +315,7 @@ private final class PlatformCardCell: UITableViewCell {
         let stack = UIStackView(arrangedSubviews: [tile, labels, enableStack])
         stack.axis = .horizontal
         stack.alignment = .center
-        stack.spacing = 12
+        stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
         tile.addSubview(tileLabel)
@@ -340,16 +342,15 @@ private final class PlatformCardCell: UITableViewCell {
     func configure(platform: MusicPlatform, stateText: String, isLoggedIn: Bool,
                    isEnabled: Bool, onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
-        // 半透明玻璃卡：填充跟随全局透明度，细亮边框。
+        // 无生硬白框：极淡玻璃填充、无描边，行间靠留白分隔。
         backgroundColor = GlassStyle.cardFill()
-        layer.borderWidth = 0.7
-        layer.borderColor = GlassStyle.cardStroke().resolvedColor(with: traitCollection).cgColor
+        layer.borderWidth = 0
         layer.cornerRadius = 12
         layer.cornerCurve = .continuous
         clipsToBounds = true
         tile.backgroundColor = Self.brandColor(platform).withAlphaComponent(isEnabled ? 0.38 : 0.16)
         tile.layer.borderWidth = 0.5
-        tile.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        tile.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
         tileLabel.text = String(platform.shortName.prefix(1))
         nameLabel.text = platform.displayName
         nameLabel.textColor = isEnabled ? .label : .secondaryLabel

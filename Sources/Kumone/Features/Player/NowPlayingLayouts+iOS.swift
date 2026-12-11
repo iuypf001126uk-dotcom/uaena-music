@@ -123,7 +123,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
     private let miniLyrics = NowPlayingMiniLyricsView()
     /// 歌名/歌手在封面下方居中（大封面页），歌词页才用顶部小标题行。
     private let expandedMeta = NowPlayingTrackMetaView(
-        titleFont: .systemFont(ofSize: 22, weight: .bold),
+        titleFont: .systemFont(ofSize: 24, weight: .bold),
         linksFont: .systemFont(ofSize: 15), alignment: .center, spacing: 5,
         linksColor: UIColor.label.withAlphaComponent(0.65))
     private let queue = NowPlayingCompactQueueView()
@@ -147,7 +147,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
 
         let controls = UIStackView(arrangedSubviews: [scrubber, transport, secondary])
         controls.axis = .vertical
-        controls.spacing = 17
+        controls.spacing = 12
         controls.accessibilityIdentifier = "immersiveControls"
         for view in [header, middle, controls] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false

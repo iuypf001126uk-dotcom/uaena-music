@@ -169,16 +169,20 @@ extension PlayerService {
 final class NowPlayingCompactTransportRow: UIStackView {
     private let player = PlayerService.shared
     private var bag = CancellableBag()
-    private let previous = NowPlayingGlyphButton(symbol: "backward.fill", pointSize: 25, weight: .semibold)
-    private let play: NowPlayingGlyphButton
-    private let nextButton = NowPlayingGlyphButton(symbol: "forward.fill", pointSize: 25, weight: .semibold)
+    private let previous = NowPlayingCircleButton(symbol: "backward.fill", pointSize: 20, weight: .semibold,
+                                                  diameter: 54, tint: .label,
+                                                  circle: UIColor.white.withAlphaComponent(0.16))
+    private let play: NowPlayingPlayButton
+    private let nextButton = NowPlayingCircleButton(symbol: "forward.fill", pointSize: 20, weight: .semibold,
+                                                    diameter: 54, tint: .label,
+                                                    circle: UIColor.white.withAlphaComponent(0.16))
     /// `.minimal`: the queue (leading) and order (trailing) buttons flank it.
     private let queue = NowPlayingGlyphButton(symbol: "list.bullet", pointSize: 20, weight: .semibold)
     private let order = NowPlayingGlyphButton(symbol: "repeat", pointSize: 19, weight: .semibold)
     var onQueue: (() -> Void)?
 
     init(minimal: Bool) {
-        play = NowPlayingGlyphButton(symbol: "play.fill", pointSize: minimal ? 38 : 36, weight: .bold)
+        play = NowPlayingPlayButton(diameter: minimal ? 74 : 70, glyphSize: 27)
         super.init(frame: .zero)
         axis = .horizontal
         distribution = .fillEqually
@@ -190,15 +194,15 @@ final class NowPlayingCompactTransportRow: UIStackView {
             queue.addAction(UIAction { [weak self] _ in self?.onQueue?() }, for: .touchUpInside)
             addArrangedSubview(queue)
         }
-        addArrangedSubview(previous)
-        addArrangedSubview(play)
-        addArrangedSubview(nextButton)
+        addArrangedSubview(slot(previous))
+        addArrangedSubview(slot(play))
+        addArrangedSubview(slot(nextButton))
         if minimal {
             order.contentAlignment = .trailing
             order.addAction(UIAction { [weak self] _ in self?.player.cyclePlaybackMode() }, for: .touchUpInside)
             addArrangedSubview(order)
         }
-        heightAnchor.constraint(equalToConstant: 64).isActive = true
+        heightAnchor.constraint(equalToConstant: 80).isActive = true
         nextButton.accessibilityLabel = String(localized: "下一首")
         previous.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -209,8 +213,7 @@ final class NowPlayingCompactTransportRow: UIStackView {
         nextButton.addAction(UIAction { [weak self] _ in NowPlayingFeedback.tap(); self?.player.next() }, for: .touchUpInside)
 
         player.$isPlaying.sinkDistinctOnMain { [weak self] playing in
-            self?.play.setSymbol(playing ? "pause.fill" : "play.fill", animated: true)
-            self?.play.accessibilityLabel = playing ? String(localized: "暂停") : String(localized: "播放")
+            self?.play.isPlaying = playing
         }.store(in: &bag)
         player.$isFMMode.sinkDistinctOnMain { [weak self] fm in
             self?.previous.setSymbol(fm ? "trash" : "backward.fill")
@@ -261,7 +264,7 @@ final class NowPlayingSecondaryControlsRow: UIStackView {
     let queue = NowPlayingCircleButton(symbol: "list.bullet", pointSize: 17, diameter: 44,
                                        tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
     /// 音质选择入口：点开「音源优选」半屏页。
-    let quality = NowPlayingCircleButton(symbol: "hifispeaker.2", pointSize: 17, diameter: 44,
+    let quality = NowPlayingCircleButton(symbol: "dot.radiowaves.left.and.right", pointSize: 17, diameter: 44,
                                          tint: UIColor.white.withAlphaComponent(0.72), circle: UIColor.white.withAlphaComponent(0.08))
     /// K 歌直达：听歌时点一下进 K 歌模式，当前歌曲不中断。
     let karaoke = NowPlayingCircleButton(symbol: "mic.fill", pointSize: 17, diameter: 44,
@@ -272,7 +275,13 @@ final class NowPlayingSecondaryControlsRow: UIStackView {
         axis = .horizontal
         distribution = .fillEqually
         alignment = .center
-        for view in [lyrics, route, soundEffects, quality, karaoke, volume, queue] as [UIView] { addArrangedSubview(slot(view)) }
+        // 每钮图标下中文小字标签，一眼知道功能，不让人猜。
+        for (view, title) in [(lyrics, "歌词"), (route, "隔空"), (soundEffects, "音效"),
+                              (quality, "音源"), (karaoke, "K歌"), (volume, "音量"),
+                              (queue, "列表")] as [(UIView, String)] {
+            addArrangedSubview(Self.labeledSlot(view, title: title))
+        }
+        route.accessibilityLabel = String(localized: "隔空播放")
         queue.accessibilityIdentifier = "nowPlayingQueueButton"
         quality.accessibilityLabel = String(localized: "音质选择")
         quality.accessibilityIdentifier = "nowPlayingQualityButton"
@@ -302,7 +311,7 @@ final class NowPlayingSecondaryControlsRow: UIStackView {
             }
             top.present(sheet, animated: true)
         }, for: .touchUpInside)
-        heightAnchor.constraint(equalToConstant: 44).isActive = true
+        heightAnchor.constraint(equalToConstant: 62).isActive = true
         player.$volume.map(Self.volumeSymbol).removeDuplicates()
             .sinkOnMain { [weak self] symbol in self?.volume.setSymbol(symbol) }
             .store(in: &bag)
@@ -316,6 +325,19 @@ final class NowPlayingSecondaryControlsRow: UIStackView {
         if volume == 0 { return "speaker.slash" }
         if volume < 0.5 { return "speaker.wave.1" }
         return "speaker.wave.2"
+    }
+
+    private static func labeledSlot(_ view: UIView, title: String) -> UIView {
+        let label = UILabel()
+        label.text = String(localized: String.LocalizationValue(title))
+        label.font = .systemFont(ofSize: 10, weight: .medium)
+        label.textColor = UIColor.label.withAlphaComponent(0.72)
+        label.textAlignment = .center
+        let stack = UIStackView(arrangedSubviews: [view, label])
+        stack.axis = .vertical
+        stack.spacing = 3
+        stack.alignment = .center
+        return slot(stack)
     }
 
     func apply(showsLyrics: Bool, showsQueue: Bool, showsVolume: Bool) {

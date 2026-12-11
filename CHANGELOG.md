@@ -16,6 +16,9 @@
 - **Now playing transparency**: artwork wash alpha cut from 0.80 to 0.30 so the custom background shows through.
 - **Bottom clearance**: home/explore/library lists clear both floating bars.
 - **Karaoke controls**: button titles no longer truncate, slider thumbs are normal size.
+- **Search (周杰伦 benchmark)**: platform × type combinations all work (single-platform artists/albums derive from that platform, playlists honestly fall back to NetEase), derived and NetEase artists/albums merge without truncation, exact-artist albums rank first, KuGou http covers upgrade to https, durations decode tolerantly, subtitles wrap instead of truncating.
+- **Account list borders**: hard white frames removed for faint glass cards, subtitle no longer overlaps the enable switch, bottom clearance increased.
+- **Now playing redesign**: large clear-glass play disc with symmetric glass skip buttons, bigger artwork radius, clearer title/time, and Chinese labels under every bottom-row button (歌词/隔空/音效/音源/K歌/音量/列表).
 
 ### Added
 
@@ -32,6 +35,9 @@
 - **播放页透明度**：封面取色罩层不透明度从 0.80 降到 0.30，自定义背景图清晰透出。
 - **底栏遮挡**：推荐/探索/音乐库列表底部留足双层底栏高度。
 - **K 歌控件**：三按钮文字完整显示，滑杆圆钮改正常尺寸。
+- **搜索（周杰伦基准）**：平台×类型逐组合走通（单平台歌手/专辑由该平台派生、歌单如实标注网易云结果），派生与网易云歌手/专辑合并去重不截断，歌手精确匹配专辑排前，酷狗 http 封面升级 https，时长容错解码，副标题换行不截断。
+- **账号列表边框**：取消生硬白框改极淡玻璃卡，副标题不再压「启用」开关，底部安全间距补足。
+- **播放页重做**：中央大圆形清玻璃播放钮+对称玻璃切歌钮、封面圆角加大、标题与时间更清晰，底部功能排每钮带中文标签（歌词/隔空/音效/音源/K歌/音量/列表）。
 
 ### 新增
 

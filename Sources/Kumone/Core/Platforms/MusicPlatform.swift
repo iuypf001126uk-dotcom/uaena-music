@@ -188,13 +188,15 @@ struct KugouPlatformAdapter: PlatformAdapter {
             guard let hash = item["hash"] as? String, !hash.isEmpty,
                   seen.insert(hash).inserted,
                   let title = item["songname"] as? String else { return nil }
+            // 酷狗封面是 http，ATS 会拦：升级 https（周杰伦基准复现）。
             let cover = ((item["trans_param"] as? [String: Any])?["union_cover"] as? String)?
                 .replacingOccurrences(of: "{size}", with: "240")
+                .replacingOccurrences(of: "http://", with: "https://")
             return PlatformSong(
                 platform: .kugou, platformID: hash, title: title,
                 artist: item["singername"] as? String ?? "",
                 album: item["album_name"] as? String ?? "",
-                durationSeconds: item["duration"] as? Int ?? 0,
+                durationSeconds: (item["duration"] as? NSNumber)?.intValue ?? 0,
                 coverURL: cover.flatMap(URL.init(string:)))
         }
     }
@@ -283,7 +285,7 @@ struct QQPlatformAdapter: PlatformAdapter {
             return PlatformSong(platform: .qq, platformID: mid, title: title,
                                 artist: singers,
                                 album: (album?["name"] as? String) ?? (item["albumname"] as? String) ?? "",
-                                durationSeconds: item["interval"] as? Int ?? 0, coverURL: cover)
+                                durationSeconds: (item["interval"] as? NSNumber)?.intValue ?? 0, coverURL: cover)
         }
     }
 
@@ -363,8 +365,10 @@ struct BodianPlatformAdapter: PlatformAdapter {
             return PlatformSong(platform: .bodian, platformID: rawID, title: title,
                                 artist: item["artist"] as? String ?? "",
                                 album: item["album"] as? String ?? "",
-                                durationSeconds: item["duration"] as? Int ?? 0,
-                                coverURL: (item["albumPic"] as? String).flatMap(URL.init(string:)))
+                                durationSeconds: (item["duration"] as? NSNumber)?.intValue ?? 0,
+                                coverURL: (item["albumPic"] as? String)?
+                                    .replacingOccurrences(of: "http://", with: "https://")
+                                    .flatMap(URL.init(string:)))
         }
     }
 

@@ -58,6 +58,14 @@ final class NowPlayingCircleButton: UIControl {
         circle.backgroundColor = color
         circle.isUserInteractionEnabled = false
         circle.layer.cornerRadius = diameter / 2
+        circle.layer.cornerCurve = .continuous
+        // 清玻璃：细高光描边 + 柔和阴影，不要实心灰圆。
+        circle.layer.borderWidth = 0.7
+        circle.layer.borderColor = UIColor.white.withAlphaComponent(0.42).cgColor
+        circle.layer.shadowColor = UIColor.black.cgColor
+        circle.layer.shadowOpacity = 0.16
+        circle.layer.shadowRadius = 8
+        circle.layer.shadowOffset = CGSize(width: 0, height: 3)
         symbolView.contentMode = .center
         symbolView.isUserInteractionEnabled = false
         addSubview(circle)
@@ -198,12 +206,16 @@ final class NowPlayingPlayButton: UIControl {
         self.diameter = diameter
         self.glyphSize = glyphSize
         super.init(frame: .zero)
-        disc.backgroundColor = .white
+        // 中央大圆形清玻璃：半透明白盘 + 高光描边 + 柔和大阴影。
+        disc.backgroundColor = UIColor.white.withAlphaComponent(0.92)
         disc.layer.cornerRadius = diameter / 2
+        disc.layer.cornerCurve = .continuous
+        disc.layer.borderWidth = 0.8
+        disc.layer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
         disc.layer.shadowColor = UIColor.black.cgColor
-        disc.layer.shadowOpacity = 0.3
-        disc.layer.shadowRadius = 6
-        disc.layer.shadowOffset = CGSize(width: 0, height: 4)
+        disc.layer.shadowOpacity = 0.22
+        disc.layer.shadowRadius = 16
+        disc.layer.shadowOffset = CGSize(width: 0, height: 6)
         disc.isUserInteractionEnabled = false
         glyph.tintColor = UIColor.black.withAlphaComponent(0.85)
         glyph.contentMode = .center
@@ -308,8 +320,8 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
         thumb.shadowOffset = CGSize(width: 0, height: 1)
         thumb.opacity = 1
         for label in [elapsedLabel, durationLabel] {
-            label.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-            label.textColor = UIColor.label.withAlphaComponent(0.55)
+            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            label.textColor = UIColor.label.withAlphaComponent(0.72)
             label.text = Formatters.duration(0)
             addSubview(label)
         }
@@ -757,6 +769,8 @@ final class NowPlayingTrackMetaView: UIView {
         titleLabel.font = titleFont
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
+        titleLabel.shadowColor = UIColor.black.withAlphaComponent(0.18)
+        titleLabel.shadowOffset = CGSize(width: 0, height: 1)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         links.linkFont = linksFont
@@ -805,7 +819,7 @@ final class NowPlayingArtworkView: UIControl {
     private let clip = UIView()
     private let placeholder = UIImageView()
     private let imageView = UIImageView()
-    var cornerRadius: CGFloat = 18 { didSet { setNeedsLayout() } }
+    var cornerRadius: CGFloat = 24 { didSet { setNeedsLayout() } }
     var shadowRadius: CGFloat = 36 { didSet { applyShadow() } }
     var shadowOpacity: Float = 0.45 { didSet { applyShadow() } }
     /// Shrinks to 0.95 while paused (`AppAnimation.bouncy`).

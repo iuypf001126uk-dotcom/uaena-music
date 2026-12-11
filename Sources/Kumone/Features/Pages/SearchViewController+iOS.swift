@@ -319,8 +319,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                 } else {
                     self.platformSongs = uniqueSongs
                     self.alternateSources = [:]
-                    self.derivedArtists = []
-                    self.derivedAlbums = []
+                    // 单平台的歌手/专辑页由该平台单曲派生，不再切类型还显示单曲。
+                    self.derivedArtists = Self.deriveArtists(from: uniqueSongs, query: query)
+                    self.derivedAlbums = Self.deriveAlbums(from: uniqueSongs, query: query)
                 }
                 self.platformStatus = status
                 self.platformLoading = loading
@@ -496,6 +497,41 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         return albums
     }
 
+    /// 歌手合并：聚合派生（精确匹配在前）+ 网易云歌手去重补齐，
+    /// 不再派生 12 个就截断整页。周杰伦基准：首位必须是周杰伦本人。
+    private static func mergedArtists(derived: [ArtistSummary], model: [ArtistSummary],
+                                      query: String) -> [ArtistSummary] {
+        var seen = Set<String>()
+        var merged: [ArtistSummary] = []
+        for artist in derived + model where seen.insert(artist.name).inserted {
+            merged.append(artist)
+        }
+        return merged.sorted {
+            let a = ($0.name == query ? 2 : $0.name.contains(query) ? 1 : 0)
+            let b = ($1.name == query ? 2 : $1.name.contains(query) ? 1 : 0)
+            return a > b
+        }
+    }
+
+    /// 专辑合并：派生专辑（十一月的萧邦等）+ 网易云专辑，歌手精确
+    /// 匹配的专辑排前（网易云原始排序首条常是合辑，周杰伦基准已复现）。
+    private static func mergedAlbums(derived: [AlbumSummary], model: [AlbumSummary],
+                                     query: String) -> [AlbumSummary] {
+        var seen = Set<String>()
+        var merged: [AlbumSummary] = []
+        for album in derived + model where seen.insert(album.name + "|" + album.artistName).inserted {
+            merged.append(album)
+        }
+        return merged.sorted {
+            func rank(_ album: AlbumSummary) -> Int {
+                if album.artistName == query { return 2 }
+                if album.artistName.contains(query) || album.name.contains(query) { return 1 }
+                return 0
+            }
+            return rank($0) > rank($1)
+        }
+    }
+
     /// Tapping a platform result plays it: the queue is the result list,
     /// resolution tries the platform's official URL first and falls back
     /// to the enabled LX sources automatically.
@@ -601,16 +637,30 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             appendUnique(.picker, [.picker], to: &snapshot)
             appendUnique(.platformPicker, [.platformPicker], to: &snapshot)
             if let selectedPlatform, selectedPlatform != .netease {
-                if platformLoading {
-                    appendUnique(.status, [.loading], to: &snapshot)
-                } else if !platformSongs.isEmpty {
-                    if let platformStatus {
-                        appendUnique(.status, [.platformStatus(platformStatus)], to: &snapshot)
+                switch model.tab {
+                case .all, .songs:
+                    if platformLoading {
+                        appendUnique(.status, [.loading], to: &snapshot)
+                    } else if !platformSongs.isEmpty {
+                        if let platformStatus {
+                            appendUnique(.status, [.platformStatus(platformStatus)], to: &snapshot)
+                        }
+                        appendUnique(.platformSongs, platformSongs.map { .platformSong($0.id) }, to: &snapshot)
+                    } else {
+                        appendUnique(.status, [.platformStatus(platformStatus
+                            ?? String(localized: "没有找到相关结果"))], to: &snapshot)
                     }
-                    appendUnique(.platformSongs, platformSongs.map { .platformSong($0.id) }, to: &snapshot)
-                } else {
-                    appendUnique(.status, [.platformStatus(platformStatus
-                        ?? String(localized: "没有找到相关结果"))], to: &snapshot)
+                case .artists, .albums:
+                    // 歌手/专辑：由所选平台单曲派生（点按搜该歌手/专辑名）。
+                    if platformLoading, derivedArtists.isEmpty, derivedAlbums.isEmpty {
+                        appendUnique(.status, [.loading], to: &snapshot)
+                    } else {
+                        appendResults(to: &snapshot)
+                    }
+                case .playlists, .radios:
+                    // 其他平台无歌单/播客搜索接口：如实标注并显示网易云结果。
+                    appendUnique(.status, [.platformStatus(String(localized: "\(selectedPlatform.shortName)暂无歌单搜索，以下为网易云结果"))], to: &snapshot)
+                    appendResults(to: &snapshot)
                 }
             } else if selectedPlatform == nil, model.tab == .all || model.tab == .songs {
                 // 综合/单曲（全部平台）：五平台合并排序的统一单曲列表
@@ -661,12 +711,12 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                     appendUnique(.songs, songs.map(Item.song), to: &snapshot)
                 }
             }
-            let artistSource = derivedArtists.isEmpty ? model.artists : derivedArtists
+            let artistSource = Self.mergedArtists(derived: derivedArtists, model: model.artists, query: model.trimmedQuery)
             let artists = unique(Array(artistSource.prefix(8)), id: \.id)
             if !artists.isEmpty {
                 appendUnique(.artists, artists.map(Item.artist), to: &snapshot)
             }
-            let albumSource = derivedAlbums.isEmpty ? model.albums : derivedAlbums
+            let albumSource = Self.mergedAlbums(derived: derivedAlbums, model: model.albums, query: model.trimmedQuery)
             let albums = unique(Array(albumSource.prefix(8)), id: \.id)
             if !albums.isEmpty {
                 appendUnique(.albums, albums.map(Item.album), to: &snapshot)
@@ -682,10 +732,10 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         case .songs:
             appendSection(.songs, unique(model.songs, id: \.id).map(Item.song), to: &snapshot)
         case .artists:
-            let source = derivedArtists.isEmpty ? model.artists : derivedArtists
+            let source = Self.mergedArtists(derived: derivedArtists, model: model.artists, query: model.trimmedQuery)
             appendSection(.artists, unique(source, id: \.id).map(Item.artist), to: &snapshot)
         case .albums:
-            let source = derivedAlbums.isEmpty ? model.albums : derivedAlbums
+            let source = Self.mergedAlbums(derived: derivedAlbums, model: model.albums, query: model.trimmedQuery)
             appendSection(.albums, unique(source, id: \.id).map(Item.album), to: &snapshot)
         case .playlists:
             appendSection(.playlists, unique(model.playlists, id: \.id).map(Item.playlist), to: &snapshot)
@@ -918,7 +968,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             }
             content.secondaryText = secondary
             content.textProperties.numberOfLines = 1
-            content.secondaryTextProperties.numberOfLines = 1
+            content.secondaryTextProperties.numberOfLines = 2
             content.imageProperties.maximumSize = CGSize(width: 44, height: 44)
             content.imageProperties.cornerRadius = 8
             content.image = UIImage(systemName: "music.note")
@@ -1290,7 +1340,7 @@ private final class ClipboardLinkCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.backgroundColor = GlassStyle.cardFill()
-        contentView.layer.borderWidth = 0.7
+        contentView.layer.borderWidth = 0.5
         contentView.layer.borderColor = GlassStyle.cardStroke().cgColor
         contentView.layer.cornerRadius = Theme.Radius.large
         contentView.layer.cornerCurve = .continuous

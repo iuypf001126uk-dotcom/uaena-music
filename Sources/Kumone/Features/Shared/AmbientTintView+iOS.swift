@@ -284,7 +284,11 @@ extension UIViewController {
         edgesForExtendedLayout = .all
         extendedLayoutIncludesOpaqueBars = true
         let key = String(describing: type(of: self))
-        if let existing = view.subviews.first(where: { $0 is GlassBackdropView }) as? GlassBackdropView {
+        // 表格页背板在 tableView.backgroundView（不随滚动）：只换 key。
+        if let table = (self as? UITableViewController)?.tableView,
+           let existing = table.backgroundView as? GlassBackdropView {
+            existing.backgroundKey = key
+        } else if let existing = view.subviews.first(where: { $0 is GlassBackdropView }) as? GlassBackdropView {
             existing.backgroundKey = key
             view.sendSubviewToBack(existing)
         } else {
