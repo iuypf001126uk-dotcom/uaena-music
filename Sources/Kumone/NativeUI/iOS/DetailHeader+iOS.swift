@@ -45,6 +45,7 @@ struct DetailHeaderContent: Hashable {
 
 final class DetailHeaderView: UIView {
     var onPlay: (() -> Void)?
+    var onShuffle: (() -> Void)?
     var onSecondary: (() -> Void)?
 
     private let content: DetailHeaderContent
@@ -106,23 +107,39 @@ final class DetailHeaderView: UIView {
         }
         info.addArrangedSubview(meta)
 
-        let play = CapsuleButton(title: content.compactPlayTitle, symbol: "play.fill", kind: .secondary,
-                                 fontSize: 15, horizontalPadding: 34, verticalPadding: 11)
+        // 参考视频播放按钮组：左圆形随机钮、中间大白色胶囊「播放」、
+        // 右圆形收藏/心动钮（无次要动作时右钮为下载）。
+        let shuffle = CircleIconButton(symbol: "shuffle", pointSize: 15, tint: .white, side: 44)
+        shuffle.backgroundColor = UIColor.white.withAlphaComponent(0.16)
+        shuffle.accessibilityLabel = String(localized: "随机播放")
+        shuffle.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            if let onShuffle { onShuffle() }
+            else {
+                PlayerService.shared.setQueueOrder(.shuffled)
+                onPlay?()
+            }
+        }, for: .touchUpInside)
+        let play = CapsuleButton(title: String(localized: "播放"), symbol: "play.fill", kind: .white,
+                                 fontSize: 16, horizontalPadding: 44, verticalPadding: 12)
         play.isEnabled = content.playEnabled
         play.addAction(UIAction { [weak self] _ in self?.onPlay?() }, for: .touchUpInside)
-        let actions = UIStackView(arrangedSubviews: [download, play])
+        let actions = UIStackView(arrangedSubviews: [shuffle, play])
         actions.spacing = 16
         actions.alignment = .center
         switch content.secondary {
-        case .none: break
+        case .none:
+            actions.addArrangedSubview(download)
         case .heartbeat:
-            let heart = CircleIconButton(symbol: "heart.circle.fill", pointSize: 18, weight: .regular, tint: .white)
+            let heart = CircleIconButton(symbol: "heart.circle.fill", pointSize: 18, weight: .regular, tint: .white, side: 44)
+            heart.backgroundColor = UIColor.white.withAlphaComponent(0.16)
             heart.accessibilityLabel = String(localized: "心动模式")
             heart.addAction(UIAction { [weak self] _ in self?.onSecondary?() }, for: .touchUpInside)
             actions.addArrangedSubview(heart)
         case .subscribe(let subscribed):
-            let button = CircleIconButton(symbol: subscribed ? "star.fill" : "star", pointSize: 15,
-                                          tint: subscribed ? NativeTheme.accent : .white)
+            let button = CircleIconButton(symbol: subscribed ? "star.fill" : "star", pointSize: 16,
+                                          tint: subscribed ? NativeTheme.accent : .white, side: 44)
+            button.backgroundColor = UIColor.white.withAlphaComponent(0.16)
             button.accessibilityLabel = subscribed ? String(localized: "已收藏") : String(localized: "收藏")
             button.addAction(UIAction { [weak self] _ in self?.onSecondary?() }, for: .touchUpInside)
             actions.addArrangedSubview(button)

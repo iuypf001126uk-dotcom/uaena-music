@@ -157,6 +157,16 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         }
         let profileRow = UICollectionView.CellRegistration<ProfileRowCell, Item> { [weak self] cell, _, _ in
             cell.show(self?.account.profile)
+            cell.onAction = { [weak self] action in
+                guard let self else { return }
+                switch action {
+                case .recents: navigationController?.pushDestination(.recents)
+                case .downloads: navigationController?.pushDestination(.downloaded)
+                case .collections: navigationController?.pushDestination(.collections)
+                case .more:
+                    navigationController?.pushViewController(PlatformAccountsViewController(), animated: true)
+                }
+            }
             GlassStyle.applyCardBackground(to: cell)
         }
         let loginRow = UICollectionView.CellRegistration<LoginRowCell, Item> { cell, _, _ in
@@ -301,7 +311,7 @@ private final class PlaylistRowCell: UICollectionViewListCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        cover.shape = .rounded(6)
+        cover.shape = .rounded(10)
         cover.placeholderSymbolPointSize = 12
         cover.animatesReveal = false
         nameLabel.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 14))
@@ -320,8 +330,8 @@ private final class PlaylistRowCell: UICollectionViewListCell {
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
         NSLayoutConstraint.activate([
-            cover.widthAnchor.constraint(equalToConstant: 32),
-            cover.heightAnchor.constraint(equalToConstant: 32),
+            cover.widthAnchor.constraint(equalToConstant: 56),
+            cover.heightAnchor.constraint(equalToConstant: 56),
             row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             row.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
@@ -343,7 +353,10 @@ private final class PlaylistRowCell: UICollectionViewListCell {
 
 /// Signed-in header: 52pt avatar, nickname (+ VIP), signature.
 private final class ProfileRowCell: UICollectionViewListCell {
+    enum Action { case recents, downloads, collections, more }
+    var onAction: ((Action) -> Void)?
     private let avatar = ArtworkImageView()
+    private let platformLabel = UILabel()
     private let nameLabel = UILabel()
     private let vipBadge = VIPBadgeView()
     private let signatureLabel = UILabel()
@@ -356,25 +369,46 @@ private final class ProfileRowCell: UICollectionViewListCell {
         signatureLabel.font = .preferredFont(forTextStyle: .caption1)
         signatureLabel.adjustsFontForContentSizeCategory = true
         signatureLabel.textColor = .secondaryLabel
+        platformLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        platformLabel.textColor = .secondaryLabel
         let nameRow = UIStackView(arrangedSubviews: [nameLabel, vipBadge])
         nameRow.spacing = 6
         nameRow.alignment = .center
-        let labels = UIStackView(arrangedSubviews: [nameRow, signatureLabel])
+        let labels = UIStackView(arrangedSubviews: [platformLabel, nameRow, signatureLabel])
         labels.axis = .vertical
         labels.alignment = .leading
         labels.spacing = 3
-        let row = UIStackView(arrangedSubviews: [avatar, labels])
+        // 参考视频右侧四圆形钮：最近播放时钟、下载、收藏星标、…。
+        func circle(_ symbol: String, _ label: String, _ action: Action) -> CircleIconButton {
+            let button = CircleIconButton(symbol: symbol, pointSize: 16, tint: .label, side: 42)
+            button.accessibilityLabel = label
+            button.addAction(UIAction { [weak self] _ in self?.onAction?(action) }, for: .touchUpInside)
+            return button
+        }
+        let buttons = UIStackView(arrangedSubviews: [
+            circle("clock", String(localized: "最近播放"), .recents),
+            circle("arrow.down", String(localized: "已下载"), .downloads),
+            circle("star", String(localized: "我的收藏"), .collections),
+            circle("ellipsis", String(localized: "账号管理"), .more),
+        ])
+        buttons.spacing = 10
+        buttons.alignment = .center
+        let top = UIStackView(arrangedSubviews: [avatar, labels])
+        top.spacing = 14
+        top.alignment = .center
+        let row = UIStackView(arrangedSubviews: [top, buttons])
+        row.axis = .vertical
+        row.alignment = .leading
         row.spacing = 14
-        row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
         NSLayoutConstraint.activate([
-            avatar.widthAnchor.constraint(equalToConstant: 52),
-            avatar.heightAnchor.constraint(equalToConstant: 52),
+            avatar.widthAnchor.constraint(equalToConstant: 72),
+            avatar.heightAnchor.constraint(equalToConstant: 72),
             row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             row.trailingAnchor.constraint(lessThanOrEqualTo: contentView.layoutMarginsGuide.trailingAnchor),
-            row.topAnchor.constraint(equalTo: contentView.layoutMarginsGuide.topAnchor, constant: 4),
-            row.bottomAnchor.constraint(equalTo: contentView.layoutMarginsGuide.bottomAnchor, constant: -4),
+            row.topAnchor.constraint(equalTo: contentView.layoutMarginsGuide.topAnchor, constant: 8),
+            row.bottomAnchor.constraint(equalTo: contentView.layoutMarginsGuide.bottomAnchor, constant: -8),
         ])
         isAccessibilityElement = true
     }
@@ -383,7 +417,9 @@ private final class ProfileRowCell: UICollectionViewListCell {
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ profile: UserProfile?) {
+        platformLabel.text = MusicPlatform.netease.displayName
         nameLabel.text = profile?.nickname
+        nameLabel.font = .systemFont(ofSize: 20, weight: .bold)
         vipBadge.isHidden = (profile?.vipType ?? 0) <= 0
         let signature = profile?.signature ?? ""
         signatureLabel.text = signature

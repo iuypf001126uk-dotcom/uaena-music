@@ -711,6 +711,16 @@ final class PlatformAccountStore: ObservableObject {
         UserDefaults.standard.set(enabled.map(\.rawValue).sorted(), forKey: Self.enabledKey)
     }
 
+    /// 点选推荐页平台大卡：把该平台移到第一位并启用，
+    /// 推荐随即跟随它（与账号管理排序同一规则）。
+    func moveToFront(_ platform: MusicPlatform) {
+        order.removeAll { $0 == platform }
+        order.insert(platform, at: 0)
+        enabled.insert(platform)
+        UserDefaults.standard.set(order.map(\.rawValue), forKey: Self.orderKey)
+        UserDefaults.standard.set(enabled.map(\.rawValue).sorted(), forKey: Self.enabledKey)
+    }
+
     func move(fromOffsets: IndexSet, toOffset: Int) {
         order.move(fromOffsets: fromOffsets, toOffset: toOffset)
         UserDefaults.standard.set(order.map(\.rawValue), forKey: Self.orderKey)

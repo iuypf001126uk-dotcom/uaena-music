@@ -97,6 +97,10 @@ struct FeatureCardModel: Hashable {
 
     var kind: Kind
     var coverURL: URL?
+    /// 参考视频顶部大渐变卡：左上平台名、中间大字、底部专属推荐+歌手名单。
+    var platform: MusicPlatform?
+    var bigTitle: String?
+    var artistsLine: String?
 
     var title: String {
         switch kind {
@@ -124,6 +128,15 @@ struct FeatureCardModel: Hashable {
 
     /// Top-leading → bottom-trailing sRGB stops when there is no cover.
     var gradient: [(r: CGFloat, g: CGFloat, b: CGFloat)] {
+        if let platform {
+            switch platform {
+            case .qq: return [(0.10, 0.78, 0.30), (0.85, 0.95, 0.20)]
+            case .netease: return [(0.92, 0.16, 0.22), (1.00, 0.45, 0.42)]
+            case .qishui: return [(0.05, 0.75, 0.72), (0.35, 0.95, 0.55)]
+            case .kugou: return [(0.10, 0.45, 0.95), (0.35, 0.80, 1.00)]
+            case .bodian: return [(0.55, 0.30, 0.95), (0.95, 0.45, 0.85)]
+            }
+        }
         switch kind {
         case .daily: return [(0.75, 0.16, 0.22), (0.95, 0.35, 0.28)]
         case .fm: return [(0.16, 0.20, 0.42), (0.36, 0.24, 0.62)]
@@ -134,7 +147,7 @@ struct FeatureCardModel: Hashable {
     /// 每日推荐 draws today's date inside its calendar glyph.
     var showsDate: Bool { kind == .daily }
 
-    static let size = CGSize(width: 262, height: 172)
+    static let size = CGSize(width: 272, height: 196)
 }
 
 /// What the cards do when used; one implementation for both platforms.

@@ -599,9 +599,40 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     /// 向下滚动累计超过阈值收缩；向上滚动累计超过阈值或回到顶部展开；
     /// 停滚 1.2 秒展开。只认手指拖动/惯性滚动，程序化跳变不触发收缩。
     private func handleScroll(offsetY: CGFloat, scrollView: UIScrollView) {
-        // 0.5.14 起底栏固定形态：滚动收缩形变反复叠字遮挡（四次投诉），
-        // 停用形变，迷你条独立一条在底栏上方，滚动不形变。
+        // 0.5.17 恢复滚动收缩动态（用户 2026-12-12「播放和导航栏的
+        // 动态效果没了」）：此前 0.5.14 因形变叠字停用；0.5.16 起
+        // 内容区底边已物理裁到悬浮条上方，收缩只改裁切高度，
+        // 内容永远钻不到条下，不再叠字遮挡。
+        guard settings.bottomBarCollapseEnabled else {
+            lastScrollOffsetY = offsetY
+            return
+        }
+        let delta = offsetY - lastScrollOffsetY
         lastScrollOffsetY = offsetY
+        guard abs(delta) > 0.5 else { return }
+        let topOffset = -scrollView.adjustedContentInset.top
+        if offsetY <= topOffset + 4 {
+            accumulatedDown = 0
+            accumulatedUp = 0
+            setChromeCollapsed(false, animated: true)
+            return
+        }
+        guard scrollView.isDragging || scrollView.isDecelerating else { return }
+        if isChromeCollapsed, !scrollView.isDragging { scheduleChromeExpand() }
+        if delta > 0 {
+            accumulatedDown += delta
+            accumulatedUp = 0
+            if accumulatedDown > 90, offsetY > topOffset + 120 {
+                setChromeCollapsed(true, animated: true)
+                scheduleChromeExpand()
+            }
+        } else {
+            accumulatedUp += -delta
+            accumulatedDown = 0
+            if accumulatedUp > 70 {
+                setChromeCollapsed(false, animated: true)
+            }
+        }
     }
 
     // MARK: UINavigationControllerDelegate

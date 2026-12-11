@@ -299,15 +299,24 @@ final class PlaylistDetailViewController: UIViewController {
             retry: content.errorMessage != nil && DownloadManager.shared.network.connected && detail != nil,
             share: detail != nil && model.shareURL != nil,
             search: detail != nil && !showSearch && !model.isOwnLikedSongs,
-            more: detail != nil && !showSearch && model.isOwnLikedSongs,
+            more: detail != nil && !showSearch,
             sort: content.sortOrder, searching: showSearch)
         guard AnyHashable(state) != navSignature else { return }
         navSignature = AnyHashable(state)
         navigationItem.title = state.searching ? String(localized: "搜索歌单内歌曲") : ""
         var items: [UIBarButtonItem] = []
         if state.more {
-            let find = UIAction(title: String(localized: "在歌单内查找"), image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+            // 参考视频歌单 … 菜单：在推荐中搜索、排序方式、下载全部、
+            // 移除歌单下载（红色危险项）。系统菜单即高透明玻璃浮层。
+            let find = UIAction(title: String(localized: "在推荐中搜索"), image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
                 self?.setSearch(true)
+            }
+            let downloadTitle = download.model.title
+            let downloadAction = UIAction(
+                title: downloadTitle,
+                image: UIImage(systemName: download.model.isComplete ? "trash" : "arrow.down.circle"),
+                attributes: download.model.isComplete ? .destructive : []) { [weak self] _ in
+                self?.download.model.activate()
             }
             let sorts = PlaylistTrackSort.allCases.map { order in
                 UIAction(title: String(localized: String.LocalizationValue(order.rawValue)),
@@ -317,16 +326,11 @@ final class PlaylistDetailViewController: UIViewController {
             }
             let sortMenu = UIMenu(title: String(localized: "排序方式"), image: UIImage(systemName: "arrow.up.arrow.down"),
                                   options: .singleSelection, children: sorts)
-            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [find, sortMenu]))
+            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"),
+                                       menu: UIMenu(children: [find, sortMenu, downloadAction]))
             more.accessibilityLabel = String(localized: "更多")
             more.accessibilityIdentifier = "likedSongsMenu"
             items.append(more)
-        } else if state.search {
-            let search = UIBarButtonItem(image: UIImage(systemName: "magnifyingglass"),
-                                         primaryAction: UIAction { [weak self] _ in self?.setSearch(true) })
-            search.accessibilityLabel = String(localized: "在歌单内查找")
-            search.accessibilityIdentifier = "playlistSearchButton"
-            items.append(search)
         }
         if state.share {
             let share = UIBarButtonItem.shareButton(identifier: "playlistShareButton") { [weak self] in self?.model.shareURL }

@@ -86,6 +86,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         collectionView.register(ModeTileCell.self, forCellWithReuseIdentifier: ModeTileCell.reuseIdentifier)
         collectionView.register(CoverCardCell.self, forCellWithReuseIdentifier: CoverCardCell.reuseIdentifier)
         collectionView.register(ArtistCardCell.self, forCellWithReuseIdentifier: ArtistCardCell.reuseIdentifier)
+        collectionView.register(HomeSongRowCell.self, forCellWithReuseIdentifier: HomeSongRowCell.reuseIdentifier)
         collectionView.register(SectionHeaderView.self, forSupplementaryViewOfKind: BrowseLayout.headerKind,
                                 withReuseIdentifier: SectionHeaderView.reuseIdentifier)
         let refresh = UIRefreshControl()
@@ -172,11 +173,25 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                 grid.boundarySupplementaryItems = [BrowseLayout.header()]
                 shelf = grid
                 shelf.contentInsets.top += 8
-            case .playlists, .radar, .toplists, .platformShelf:
+            case .radar, .toplists:
                 shelf = BrowseLayout.shelf(itemWidth: Theme.Layout.cardSize,
                                            height: CoverCardView.rowHeight(for: covers)
                                                ?? CoverCardView.height(titleLines: lines, hasSubtitle: true))
-            case .albums:
+            case .platformShelf:
+                // 参考视频分区货架：歌曲行（封面+歌名+歌手+时长）纵列。
+                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1), heightDimension: .fractionalHeight(1)))
+                let group = NSCollectionLayoutGroup.vertical(
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
+                                                       heightDimension: .absolute(58)),
+                    subitems: [item])
+                let list = NSCollectionLayoutSection(group: group)
+                list.contentInsets = NSDirectionalEdgeInsets(
+                    top: Theme.Layout.sectionHeaderSpacing, leading: Theme.Layout.contentInset,
+                    bottom: 0, trailing: Theme.Layout.contentInset)
+                list.boundarySupplementaryItems = [BrowseLayout.header()]
+                shelf = list
+            case .playlists, .albums:
                 // 新碟上架大封面双列网格（参考截图格局）。
                 let inset = Theme.Layout.contentInset
                 let width = environment.container.effectiveContentSize.width
@@ -235,30 +250,30 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                 cell.configure(with: artist, metrics: .standard)
                 return cell
             case .platformSong(let song):
-                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CoverCardCell.reuseIdentifier,
-                                                              for: indexPath) as! CoverCardCell
-                cell.configure(with: CoverCardModel(
-                    id: "home-\(song.id)", coverURL: song.coverURL,
-                    title: song.title, subtitle: song.artist, titleLines: 2))
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: HomeSongRowCell.reuseIdentifier,
+                                                              for: indexPath) as! HomeSongRowCell
+                cell.configure(song: song)
                 return cell
             }
         }
         dataSource.supplementaryViewProvider = { [weak self] collectionView, kind, indexPath in
             let header = collectionView.dequeueReusableSupplementaryView(
                 ofKind: kind, withReuseIdentifier: SectionHeaderView.reuseIdentifier, for: indexPath) as! SectionHeaderView
+            let platformSymbol = "music.note"
             switch self?.dataSource.sectionIdentifier(for: indexPath.section) {
-            case .features: header.configure(title: String(localized: "专属精选"))
+            case .features: header.configure(title: String(localized: "专属推荐"), platformSymbol: platformSymbol)
             case .modes: header.configure(title: String(localized: "听歌模式"))
-            case .playlists: header.configure(title: String(localized: "推荐歌单"))
-            case .radar: header.configure(title: String(localized: "雷达歌单"))
-            case .toplists: header.configure(title: String(localized: "排行榜"))
-            case .albums: header.configure(title: String(localized: "新碟上架"))
-            case .artists: header.configure(title: String(localized: "推荐歌手"))
+            case .playlists: header.configure(title: String(localized: "推荐歌单"), platformSymbol: platformSymbol, showsChevron: true)
+            case .radar: header.configure(title: String(localized: "根据你喜爱的歌曲推荐"), platformSymbol: platformSymbol, showsChevron: true)
+            case .toplists: header.configure(title: String(localized: "近期热播"), platformSymbol: platformSymbol, showsChevron: true)
+            case .albums: header.configure(title: String(localized: "新碟上架"), platformSymbol: platformSymbol, showsChevron: true)
+            case .artists: header.configure(title: String(localized: "推荐歌手"), platformSymbol: platformSymbol, showsChevron: true)
             case .platformShelf(let index):
                 let shelf = self?.model.platformShelves[safe: index]
-                header.configure(title: shelf.map {
-                    "\(self?.model.sourcePlatform.shortName ?? "") · \($0.title)"
-                } ?? "")
+                let names = [String(localized: "根据你喜爱的歌曲推荐"), String(localized: "新歌速递"),
+                             String(localized: "近期热播"), String(localized: "分地区热门")]
+                header.configure(title: names[safe: index] ?? shelf?.title ?? "",
+                                 platformSymbol: platformSymbol, showsChevron: true)
             default: header.configure(title: "")
             }
             return header
@@ -313,21 +328,33 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             lastShownSourceNote = note
             ToastCenter.shared.show(note)
         }
-        if model.sourcePlatform == .netease {
-            add(.features, [
-                .feature(FeatureCardModel(kind: .daily, coverURL: model.dailyFirstCover?.resizedImageURL(512))),
-                .feature(FeatureCardModel(kind: .fm)),
-                .feature(FeatureCardModel(kind: .heartbeat)),
-            ])
+        // 参考视频顶部横滑大渐变卡：每个启用平台一张「每日 30 首」，
+        // 左上平台名、底部专属推荐加歌手名单；点选即切换推荐来源
+        // （移到账号管理第一位，推荐仍跟随第一位启用账号）。
+        let artistsLine: String = {
+            let names = model.platformShelves.first?.songs.prefix(4).map(\.artist)
+                ?? model.topArtists.prefix(4).map(\.name)
+            let unique = Array(NSOrderedSet(array: names)) as? [String] ?? names
+            return unique.isEmpty ? "" : unique.joined(separator: "、") + String(localized: " 以及其他")
+        }()
+        var featureItems: [Item] = PlatformAccountStore.shared.enabledInOrder.map { platform in
+            .feature(FeatureCardModel(kind: .daily, platform: platform,
+                                      bigTitle: String(localized: "每日 30 首"),
+                                      artistsLine: platform == model.sourcePlatform ? artistsLine : nil))
         }
+        if model.sourcePlatform == .netease {
+            featureItems += [.feature(FeatureCardModel(kind: .fm)),
+                             .feature(FeatureCardModel(kind: .heartbeat))]
+        }
+        add(.features, featureItems)
         for (index, shelf) in model.platformShelves.enumerated() {
-            add(.platformShelf(index), shelf.songs.map(Item.platformSong))
+            add(.platformShelf(index), shelf.songs.prefix(6).map(Item.platformSong))
         }
         let settings = SettingsManager.shared
         add(.modes, Mode.allCases.filter {
             ($0 != .shazam || settings.showHomeShazam) && ($0 != .stats || settings.showHomeStats)
         }.map(Item.mode))
-        add(.playlists, model.recommendPlaylists.prefix(12).map {
+        add(.playlists, model.recommendPlaylists.prefix(8).map {
             .cover(.playlist($0, subtitle: $0.copywriter, titleLines: lines, idPrefix: "home-rec"))
         })
         add(.radar, model.radarPlaylists.map { radar in
@@ -348,7 +375,23 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .feature(let feature): CardActions.open(feature.kind)
+        case .feature(let feature):
+            if let platform = feature.platform {
+                if platform == model.sourcePlatform {
+                    if platform == .netease { CardActions.open(.daily) }
+                    else if let first = model.platformShelves.first?.songs.first {
+                        let queue = model.platformShelves.flatMap(\.songs)
+                        PlatformTrackRegistry.register(queue)
+                        PlayerService.shared.play(tracks: queue.map(\.asTrack),
+                                                  source: .none, startAt: first.asTrack)
+                    }
+                } else {
+                    PlatformAccountStore.shared.moveToFront(platform)
+                    ToastCenter.shared.show(String(localized: "推荐已切换到\(platform.displayName)"))
+                }
+            } else {
+                CardActions.open(feature.kind)
+            }
         case .mode(let mode):
             switch mode {
             case .shazam:
@@ -475,4 +518,60 @@ private final class ModeTileCell: UICollectionViewCell {
     }
 }
 
+/// 参考视频推荐货架歌曲行：封面 + 歌名 + 歌手 + 时长，当前播放歌名变红。
+private final class HomeSongRowCell: UICollectionViewCell {
+    static let reuseIdentifier = "HomeSongRowCell"
+    private let cover = ArtworkImageView()
+    private let titleLabel = UILabel()
+    private let artistLabel = UILabel()
+    private let durationLabel = UILabel()
+    private var songID: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        cover.shape = .rounded(8)
+        cover.placeholderSymbolPointSize = 14
+        titleLabel.font = .systemFont(ofSize: 16, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        artistLabel.font = .systemFont(ofSize: 13)
+        artistLabel.textColor = .secondaryLabel
+        artistLabel.lineBreakMode = .byTruncatingTail
+        durationLabel.font = .systemFont(ofSize: 13)
+        durationLabel.textColor = .tertiaryLabel
+        let labels = UIStackView(arrangedSubviews: [titleLabel, artistLabel])
+        labels.axis = .vertical
+        labels.spacing = 2
+        let row = UIStackView(arrangedSubviews: [cover, labels, durationLabel])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            cover.widthAnchor.constraint(equalToConstant: 46),
+            cover.heightAnchor.constraint(equalToConstant: 46),
+            row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(song: PlatformSong) {
+        songID = song.id
+        cover.setURL(song.coverURL)
+        titleLabel.text = song.title
+        let isCurrent = PlayerService.shared.currentTrack?.id == song.trackID
+        titleLabel.textColor = isCurrent ? .systemRed : .label
+        artistLabel.text = song.artist
+        durationLabel.text = song.durationSeconds > 0
+            ? String(format: "%d:%02d", song.durationSeconds / 60, song.durationSeconds % 60) : ""
+        accessibilityLabel = "\(song.title)，\(song.artist)"
+    }
+}
 #endif

@@ -21,6 +21,9 @@ final class FeatureCardView: UIView {
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let border = CAShapeLayer()
+    private let platformLabel = UILabel()
+    private let bigLabel = UILabel()
+    private let artistsLabel = UILabel()
     private(set) var model: FeatureCardModel?
 
     override init(frame: CGRect) {
@@ -48,7 +51,14 @@ final class FeatureCardView: UIView {
         titleLabel.textColor = .white
         subtitleLabel.font = .systemFont(ofSize: 12.5)
         subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.75)
-        for view in [icon, dateLabel, titleLabel, subtitleLabel] {
+        platformLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        platformLabel.textColor = .white
+        bigLabel.font = .systemFont(ofSize: 34, weight: .heavy)
+        bigLabel.textColor = .white
+        artistsLabel.font = .systemFont(ofSize: 12)
+        artistsLabel.textColor = UIColor.white.withAlphaComponent(0.88)
+        artistsLabel.numberOfLines = 2
+        for view in [icon, dateLabel, titleLabel, subtitleLabel, platformLabel, bigLabel, artistsLabel] {
             view.layer.shadowColor = UIColor.black.cgColor
             view.layer.shadowOpacity = 0.4
             view.layer.shadowRadius = 2
@@ -80,6 +90,19 @@ final class FeatureCardView: UIView {
         dateLabel.text = String(Calendar.current.component(.day, from: Date()))
         titleLabel.text = model.title
         subtitleLabel.text = model.subtitle
+        let isPlatformCard = model.platform != nil
+        platformLabel.isHidden = !isPlatformCard
+        bigLabel.isHidden = !isPlatformCard
+        artistsLabel.isHidden = !isPlatformCard
+        icon.isHidden = isPlatformCard
+        dateLabel.isHidden = isPlatformCard || !model.showsDate
+        titleLabel.isHidden = isPlatformCard
+        platformLabel.text = model.platform?.displayName
+        bigLabel.text = model.bigTitle ?? model.title
+        artistsLabel.text = model.artistsLine
+        subtitleLabel.text = isPlatformCard ? String(localized: "专属推荐") : model.subtitle
+        subtitleLabel.font = isPlatformCard ? .systemFont(ofSize: 13, weight: .semibold)
+                                            : .systemFont(ofSize: 12.5)
         accessibilityLabel = model.title + ", " + model.subtitle
         setNeedsLayout()
     }
@@ -96,7 +119,20 @@ final class FeatureCardView: UIView {
         border.frame = bounds
         border.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.35, dy: 0.35), cornerRadius: 16).cgPath
         CATransaction.commit()
-        let padding: CGFloat = 14
+        let padding: CGFloat = 16
+        if model?.platform != nil {
+            platformLabel.frame = CGRect(x: padding, y: padding, width: bounds.width - 2 * padding, height: 18)
+            let bigHeight = ceil(bigLabel.font.lineHeight)
+            bigLabel.frame = CGRect(x: padding, y: bounds.height / 2 - bigHeight / 2 - 8,
+                                    width: bounds.width - 2 * padding, height: bigHeight)
+            let artistsHeight: CGFloat = (artistsLabel.text?.isEmpty ?? true) ? 0 : 32
+            artistsLabel.frame = CGRect(x: padding, y: bounds.height - padding - artistsHeight,
+                                        width: bounds.width - 2 * padding, height: artistsHeight)
+            let subHeight = ceil(subtitleLabel.font.lineHeight)
+            subtitleLabel.frame = CGRect(x: padding, y: artistsLabel.frame.minY - 4 - subHeight,
+                                         width: bounds.width - 2 * padding, height: subHeight)
+            return
+        }
         let iconSize = icon.image?.size ?? .zero
         icon.frame = CGRect(x: padding, y: padding, width: iconSize.width, height: iconSize.height)
         dateLabel.frame = CGRect(x: icon.frame.minX, y: icon.frame.midY - 7 + 3, width: icon.frame.width, height: 14)

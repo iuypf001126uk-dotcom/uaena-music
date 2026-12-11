@@ -153,7 +153,7 @@ final class SkeletonBlockView: UIView {
 // MARK: - Buttons
 
 final class CapsuleButton: UIControl {
-    enum Kind { case accent, secondary }
+    enum Kind { case accent, secondary, white }
 
     private let kind: Kind
     private let label = UILabel()
@@ -170,14 +170,14 @@ final class CapsuleButton: UIControl {
         let weight: UIFont.Weight = kind == .accent ? .semibold : .medium
         label.text = title
         label.font = .systemFont(ofSize: fontSize, weight: weight)
-        label.textColor = kind == .accent ? .white : .label
+        label.textColor = kind == .accent ? .white : (kind == .white ? .black : .label)
         label.lineBreakMode = .byTruncatingTail
         // A capsule keeps its title whole; neighbours give way first.
         label.setContentCompressionResistancePriority(fillsWidth ? .defaultHigh : .required, for: .horizontal)
         if let symbol {
             let symbolWeight: UIImage.SymbolWeight = kind == .accent ? .semibold : .medium
             icon.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: fontSize, weight: symbolWeight))
-            icon.tintColor = kind == .accent ? .white : .label
+            icon.tintColor = kind == .accent ? .white : (kind == .white ? .black : .label)
             icon.setContentHuggingPriority(.required, for: .horizontal)
             icon.setContentCompressionResistancePriority(.required, for: .horizontal)
             stack.addArrangedSubview(icon)
@@ -196,6 +196,12 @@ final class CapsuleButton: UIControl {
             layer.shadowOpacity = 0.3
             layer.shadowRadius = 3
             layer.shadowOffset = CGSize(width: 0, height: 2)
+        } else if kind == .white {
+            backgroundColor = .white // 参考视频大白色播放胶囊
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = 0.18
+            layer.shadowRadius = 8
+            layer.shadowOffset = CGSize(width: 0, height: 3)
         } else {
             backgroundColor = .primary(0.06)
         }
@@ -237,7 +243,7 @@ final class CapsuleButton: UIControl {
         gradient.frame = bounds
         gradient.cornerRadius = bounds.height / 2
         CATransaction.commit()
-        if kind == .accent {
+        if kind == .accent || kind == .white {
             layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: bounds.height / 2).cgPath
         }
     }

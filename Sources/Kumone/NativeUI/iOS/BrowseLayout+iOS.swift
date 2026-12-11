@@ -160,6 +160,7 @@ final class SectionHeaderView: UICollectionReusableView {
             for: .systemFont(ofSize: base.pointSize, weight: .semibold))
     }
 
+    private let platformIcon = UIImageView()
     private let titleButton = UIButton(type: .system)
     private let titleLabel = UILabel()
     private let chevron = UIImageView()
@@ -176,7 +177,11 @@ final class SectionHeaderView: UICollectionReusableView {
         titleLabel.textColor = .label
         chevron.image = UIImage(systemName: "chevron.right",
                                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
-        chevron.tintColor = .tertiaryLabel
+        chevron.tintColor = .systemRed
+        platformIcon.tintColor = .secondaryLabel
+        platformIcon.contentMode = .center
+        platformIcon.isHidden = true
+        addSubview(platformIcon)
         addSubview(titleLabel)
         addSubview(chevron)
         titleButton.addAction(UIAction { [weak self] _ in self?.action?() }, for: .primaryActionTriggered)
@@ -196,12 +201,17 @@ final class SectionHeaderView: UICollectionReusableView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(title: String, action: (() -> Void)? = nil,
+    func configure(title: String, action: (() -> Void)? = nil, platformSymbol: String? = nil,
+                   showsChevron: Bool = false,
                    accessory: (title: String, identifier: String?, action: () -> Void)? = nil) {
+        platformIcon.isHidden = platformSymbol == nil
+        platformIcon.image = platformSymbol.flatMap {
+            UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+        }
         titleLabel.text = title
         titleLabel.font = Self.titleFont
         self.action = action
-        chevron.isHidden = action == nil
+        chevron.isHidden = action == nil && !showsChevron
         titleButton.isHidden = action == nil
         titleButton.accessibilityLabel = title
         titleLabel.accessibilityTraits = .header
@@ -231,8 +241,10 @@ final class SectionHeaderView: UICollectionReusableView {
         let accessorySize = accessoryButton.isHidden ? .zero : accessoryButton.intrinsicContentSize
         let maxTitle = bounds.width - 2 * horizontalInset - (accessoryButton.isHidden ? 0 : accessorySize.width + 12)
             - (chevron.isHidden ? 0 : 20)
-        let titleSize = titleLabel.sizeThatFits(CGSize(width: maxTitle, height: bounds.height))
-        titleLabel.frame = CGRect(x: horizontalInset, y: (bounds.height - titleSize.height) / 2,
+        let iconWidth: CGFloat = platformIcon.isHidden ? 0 : 24
+        platformIcon.frame = CGRect(x: horizontalInset, y: (bounds.height - 20) / 2, width: 20, height: 20)
+        let titleSize = titleLabel.sizeThatFits(CGSize(width: maxTitle - iconWidth, height: bounds.height))
+        titleLabel.frame = CGRect(x: horizontalInset + iconWidth, y: (bounds.height - titleSize.height) / 2,
                                   width: min(titleSize.width, maxTitle), height: titleSize.height)
         let chevronSize = chevron.intrinsicContentSize
         chevron.frame = CGRect(x: titleLabel.frame.maxX + 4, y: titleLabel.frame.midY - chevronSize.height / 2 + 1,

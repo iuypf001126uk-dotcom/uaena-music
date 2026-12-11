@@ -309,16 +309,36 @@ final class NowPlayingSecondaryControlsRow: UIStackView {
         quality.accessibilityLabel = String(localized: "音质选择")
         quality.accessibilityIdentifier = "nowPlayingQualityButton"
         quality.addAction(UIAction { [weak self] _ in
-            guard let presenter = self?.window?.rootViewController else { return }
+            guard let self, let presenter = window?.rootViewController else { return }
             var top = presenter
             while let presented = top.presentedViewController { top = presented }
-            let sheet = UINavigationController(rootViewController: SourcePreferenceViewController())
-            sheet.modalPresentationStyle = .pageSheet
-            if let detent = sheet.sheetPresentationController {
-                detent.detents = [.medium(), .large()]
-                detent.prefersGrabberVisible = true
+            // 参考视频音质弹窗：各档勾选 + 切换音源入口，最高层呈现。
+            let settings = SettingsManager.shared
+            let alert = UIAlertController(title: String(localized: "播放音质"),
+                                          message: String(localized: "实际音质以音源返回为准"),
+                                          preferredStyle: .actionSheet)
+            for qualityOption in AudioQuality.allCases {
+                let mark = settings.audioQuality == qualityOption ? "✓ " : ""
+                alert.addAction(UIAlertAction(title: mark + qualityOption.displayName, style: .default) { _ in
+                    settings.audioQuality = qualityOption
+                    ToastCenter.shared.show(String(localized: "音质已切换为\(qualityOption.displayName)"))
+                })
             }
-            top.present(sheet, animated: true)
+            alert.addAction(UIAlertAction(title: String(localized: "切换音源…"), style: .default) { _ in
+                let sheet = UINavigationController(rootViewController: SourcePreferenceViewController())
+                sheet.modalPresentationStyle = .pageSheet
+                if let detent = sheet.sheetPresentationController {
+                    detent.detents = [.medium(), .large()]
+                    detent.prefersGrabberVisible = true
+                }
+                top.present(sheet, animated: true)
+            })
+            alert.addAction(UIAlertAction(title: String(localized: "取消"), style: .cancel))
+            if let popover = alert.popoverPresentationController {
+                popover.sourceView = quality
+                popover.sourceRect = quality.bounds
+            }
+            top.present(alert, animated: true)
         }, for: .touchUpInside)
         karaoke.accessibilityLabel = String(localized: "K歌")
         karaoke.accessibilityIdentifier = "nowPlayingKaraokeButton"

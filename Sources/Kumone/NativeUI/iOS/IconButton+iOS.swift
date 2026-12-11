@@ -36,9 +36,21 @@ final class IconButton: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    private var currentSymbol: String?
+
     func setSymbol(_ name: String) {
         let configuration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-        symbolView.image = UIImage(systemName: name, withConfiguration: configuration)
+        let image = UIImage(systemName: name, withConfiguration: configuration)
+        // 播放/暂停切换带形变过渡（参考视频按钮动效），其余直接换。
+        if let currentSymbol, currentSymbol != name,
+           ["play.fill", "pause.fill"].contains(currentSymbol),
+           ["play.fill", "pause.fill"].contains(name),
+           window != nil, !UIAccessibility.isReduceMotionEnabled, #available(iOS 17.0, *) {
+            symbolView.setSymbolImage(image ?? UIImage(), contentTransition: .replace)
+        } else {
+            symbolView.image = image
+        }
+        currentSymbol = name
     }
 
     override var intrinsicContentSize: CGSize { CGSize(width: hitSize, height: hitSize) }

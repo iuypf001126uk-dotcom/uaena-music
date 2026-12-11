@@ -32,7 +32,9 @@ enum NowPlayingTrackMenu {
 
     static func elements(for track: Track, from anchor: UIView?, onAirPlay: (() -> Void)?) -> [UIMenuElement] {
         let player = PlayerService.shared
-        var first: [UIMenuElement] = downloadActions(for: track)
+        var first: [UIMenuElement] = [UIMenu(title: String(localized: "下载…"),
+                                             image: UIImage(systemName: "arrow.down.circle"),
+                                             children: downloadActions(for: track))]
         if let blacklist = blacklistMenu(for: track) { first.append(blacklist) }
         if track.hasPublicComments {
             first.append(UIAction(title: String(localized: "查看评论"), image: UIImage(systemName: "text.bubble")) { [weak anchor] _ in
@@ -48,9 +50,20 @@ enum NowPlayingTrackMenu {
                                image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward")) { _ in
             player.addToPlayNext(track)
         })
-        second.append(UIAction(title: String(localized: "加入歌单…"), image: UIImage(systemName: "music.note.list")) { [weak anchor] _ in
+        second.append(UIAction(title: String(localized: "添加到歌单"), image: UIImage(systemName: "music.note.list")) { [weak anchor] _ in
             presentAddToPlaylist(track, from: anchor)
         })
+        if track.album.id > 0 {
+            second.append(UIAction(title: String(localized: "查看专辑"), image: UIImage(systemName: "square.stack")) { _ in
+                AppRouter.shared.open(.album(track.album.id))
+            })
+        }
+        for artist in track.artists.filter({ $0.id > 0 && !$0.name.isEmpty }).prefix(2) {
+            second.append(UIAction(title: String(localized: "查看歌手：\(artist.name)"),
+                                   image: UIImage(systemName: "person")) { _ in
+                AppRouter.shared.open(.artist(artist.id))
+            })
+        }
 
         let copy = UIAction(title: String(localized: "复制链接"), image: UIImage(systemName: "link")) { _ in
             Platform.copyToPasteboard(string: Upstream.songPageURL(id: track.id)?.absoluteString ?? "")
@@ -59,7 +72,7 @@ enum NowPlayingTrackMenu {
         return [
             UIMenu(options: .displayInline, children: first),
             UIMenu(options: .displayInline, children: second),
-            UIMenu(options: .displayInline, children: [sleepTimerMenu(), playbackRateMenu()]),
+            UIMenu(options: .displayInline, children: [lyricsOffsetMenu(), sleepTimerMenu(), playbackRateMenu()]),
             UIMenu(options: .displayInline, children: [copy]),
         ]
     }
@@ -132,6 +145,31 @@ enum NowPlayingTrackMenu {
                 }
             }
         }
+    }
+
+    /// 参考视频歌词偏移：-0.2s / 还原 / +0.2s。
+    static func lyricsOffsetMenu() -> UIMenu {
+        let settings = SettingsManager.shared
+        let current = settings.lyricsOffsetSeconds
+        let items: [UIMenuElement] = [
+            UIAction(title: "-0.2s", image: UIImage(systemName: "arrow.left")) { _ in
+                settings.lyricsOffsetSeconds = max(-2, current - 0.2)
+                ToastCenter.shared.show(String(format: String(localized: "歌词偏移 %+.1f 秒"),
+                                               settings.lyricsOffsetSeconds))
+            },
+            UIAction(title: String(localized: "还原"), image: UIImage(systemName: "arrow.counterclockwise")) { _ in
+                settings.lyricsOffsetSeconds = 0
+                ToastCenter.shared.show(String(localized: "歌词偏移已还原"))
+            },
+            UIAction(title: "+0.2s", image: UIImage(systemName: "arrow.right")) { _ in
+                settings.lyricsOffsetSeconds = min(2, current + 0.2)
+                ToastCenter.shared.show(String(format: String(localized: "歌词偏移 %+.1f 秒"),
+                                               settings.lyricsOffsetSeconds))
+            },
+        ]
+        return UIMenu(title: String(format: String(localized: "歌词偏移 %+.1f 秒"), current),
+                      image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward"),
+                      children: items)
     }
 
     // MARK: 睡眠定时 (`SleepTimerMenu`)

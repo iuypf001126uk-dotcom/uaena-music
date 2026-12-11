@@ -61,6 +61,10 @@ final class ArtistDetailViewController: UIViewController {
         headerStack.addArrangedSubview(headerSlot)
         headerStack.addArrangedSubview(songsHeader)
         headerSlot.onPlay = { [weak self] in self?.model.playHotSongs() }
+        headerSlot.onShuffle = { [weak self] in
+            PlayerService.shared.setQueueOrder(.shuffled)
+            self?.model.playHotSongs()
+        }
         headerSlot.onFollow = { [weak self] in self?.model.toggleFollow() }
         headerSlot.onReduce = { [weak self] in self?.model.reduceRecommendations() }
         let artistID = model.artistID
@@ -150,6 +154,7 @@ final class ArtistDetailViewController: UIViewController {
 /// Shows the artist header, its loading skeleton or the error state.
 private final class ArtistHeaderSlot: UIView {
     var onPlay: (() -> Void)?
+    var onShuffle: (() -> Void)?
     var onFollow: (() -> Void)?
     var onReduce: (() -> Void)?
     private var current: UIView?
@@ -169,6 +174,7 @@ private final class ArtistHeaderSlot: UIView {
         shownHeader = header
         header.configure(artist: artist, isFollowed: isFollowed, loggedIn: loggedIn, canReduce: canReduce)
         header.onPlay = { [weak self] in self?.onPlay?() }
+        header.onShuffle = { [weak self] in self?.onShuffle?() }
         header.onFollow = { [weak self] in self?.onFollow?() }
         header.onReduce = { [weak self] in self?.onReduce?() }
         install(header, inset: inset)
@@ -228,6 +234,7 @@ private final class ArtistHeaderSlot: UIView {
 
 private final class ArtistHeaderContent: UIView {
     var onPlay: (() -> Void)?
+    var onShuffle: (() -> Void)?
     var onFollow: (() -> Void)?
     var onReduce: (() -> Void)?
 
@@ -255,7 +262,7 @@ private final class ArtistHeaderContent: UIView {
 
     init(compact: Bool) {
         self.compact = compact
-        playButton = GradientCapsuleButton(title: String(localized: "播放热门"), symbol: "play.fill",
+        playButton = GradientCapsuleButton(title: String(localized: "播放"), symbol: "play.fill",
                                            verticalPadding: compact ? 9 : 8)
         super.init(frame: .zero)
         portrait.shape = .circle
@@ -302,7 +309,11 @@ private final class ArtistHeaderContent: UIView {
             let top = UIStackView(arrangedSubviews: [portraitShadow, text])
             top.alignment = .center
             top.spacing = 14
-            let actions = UIStackView(arrangedSubviews: [playButton, followCircle, moreButton])
+            // 参考视频：左圆形随机钮、中间播放胶囊、右星标收藏钮。
+            let shuffle = CircleIconButton(symbol: "shuffle", pointSize: 15, tint: .label, side: 44)
+            shuffle.accessibilityLabel = String(localized: "随机播放")
+            shuffle.addAction(UIAction { [weak self] _ in self?.onShuffle?() }, for: .touchUpInside)
+            let actions = UIStackView(arrangedSubviews: [shuffle, playButton, followCircle, moreButton])
             actions.spacing = 10
             actions.alignment = .center
             NSLayoutConstraint.activate([
@@ -342,7 +353,7 @@ private final class ArtistHeaderContent: UIView {
         statsLabel.text = ArtistDetailModel.statsLine(artist)
         followCircle.isHidden = !loggedIn || !compact
         followCapsule.isHidden = !loggedIn || compact
-        followCircle.set(symbol: isFollowed ? "checkmark" : "plus")
+        followCircle.set(symbol: isFollowed ? "star.fill" : "star")
         followCircle.tint = isFollowed ? NativeTheme.accent : .label
         followCircle.accessibilityLabel = isFollowed ? String(localized: "已关注") : String(localized: "关注")
         followCapsule.set(title: isFollowed ? String(localized: "已关注") : String(localized: "关注"),

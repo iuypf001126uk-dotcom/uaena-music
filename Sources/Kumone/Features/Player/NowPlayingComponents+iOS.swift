@@ -244,14 +244,24 @@ final class NowPlayingPlayButton: UIControl {
     }
 
     private func apply(animated: Bool) {
-        if animated, window != nil, !UIAccessibility.isReduceMotionEnabled {
-            let fade = CATransition()
-            fade.type = .fade
-            fade.duration = 0.2
-            glyph.layer.add(fade, forKey: "symbol")
+        let image = UIImage(systemName: isPlaying ? "pause.fill" : "play.fill",
+                            withConfiguration: UIImage.SymbolConfiguration(pointSize: glyphSize, weight: .bold))
+        if animated, window != nil, !UIAccessibility.isReduceMotionEnabled, let image, #available(iOS 17.0, *) {
+            glyph.setSymbolImage(image, contentTransition: .replace)
+            UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 0.62,
+                           initialSpringVelocity: 0.4,
+                           options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.disc.transform = CGAffineTransform(scaleX: 1.06, y: 1.06)
+            } completion: { _ in
+                UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.8,
+                               initialSpringVelocity: 0,
+                               options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    self.disc.transform = .identity
+                }
+            }
+        } else {
+            glyph.image = image
         }
-        glyph.image = UIImage(systemName: isPlaying ? "pause.fill" : "play.fill",
-                              withConfiguration: UIImage.SymbolConfiguration(pointSize: glyphSize, weight: .bold))
         accessibilityLabel = isPlaying ? String(localized: "暂停") : String(localized: "播放")
     }
 
