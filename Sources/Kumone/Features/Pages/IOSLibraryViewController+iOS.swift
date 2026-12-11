@@ -13,7 +13,6 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case syncedLogins
         case profile
         case login
-        case platforms
         case downloaded
         case liked(Int)
         case daily, recents, collections, cloud
@@ -94,7 +93,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         snapshot.appendSections([.account])
         if showsSyncedLogins { snapshot.appendItems([.syncedLogins], toSection: .account) }
-        snapshot.appendItems([account.profile == nil ? .login : .profile, .platforms], toSection: .account)
+        snapshot.appendItems([account.profile == nil ? .login : .profile], toSection: .account) // 账号管理行已删（2026-12-12 用户「就不要了」），切换走点头像弹窗
 
         snapshot.appendSections([.downloads])
         snapshot.appendItems([.downloaded, .podcasts], toSection: .downloads)
@@ -234,7 +233,6 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case .collections: return (String(localized: "我的收藏"), "star.fill")
         case .podcasts: return (String(localized: "播客"), "mic.fill")
         case .cloud: return (String(localized: "音乐云盘"), "icloud.fill")
-        case .platforms: return (String(localized: "账号管理（六平台）"), "person.2.fill")
         default: return ("", "circle")
         }
     }
@@ -255,10 +253,6 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             let nav = UINavigationController(rootViewController: login)
             nav.modalPresentationStyle = .pageSheet
             present(nav, animated: true)
-            return
-        case .platforms:
-            collectionView.deselectItem(at: indexPath, animated: true)
-            navigationController?.pushViewController(PlatformAccountsViewController(), animated: true)
             return
         case .downloaded: destination = .downloaded
         case .liked(let id): destination = .playlist(id)
