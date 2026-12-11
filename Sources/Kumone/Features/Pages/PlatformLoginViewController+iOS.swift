@@ -476,7 +476,7 @@ final class PlatformLoginViewController: UIViewController {
 
     /// Poll with retry: transient status-query failures back off and retry
     /// instead of killing the login; the QR auto-refreshes before expiry.
-    private func pollLoop(_ poll: () async throws -> PlatformLoginService.QRLoginState) async throws {
+    private func pollLoop(_ poll: @escaping () async throws -> PlatformLoginService.QRLoginState) async throws {
         var failures = 0
         var elapsed = 0
         while !Task.isCancelled {
