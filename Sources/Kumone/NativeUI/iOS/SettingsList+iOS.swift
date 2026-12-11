@@ -259,10 +259,16 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
             guard let header = collectionView.supplementaryView(
                 forElementKind: UICollectionView.elementKindSectionHeader, at: path)
                 as? UICollectionViewListCell,
-                  let accessory = header.accessories.first,
-                  case .customView(configuration: let config) = accessory,
-                  let button = config.customView as? UIButton
+                  let accessory = header.accessories.first
             else { continue }
+            let button: UIButton
+            switch accessory {
+            case .customView(configuration: let config):
+                guard let found = config.customView as? UIButton else { continue }
+                button = found
+            default:
+                continue
+            }
             let isCollapsed = collapsedSections.contains(section.id)
             button.setImage(UIImage(systemName: isCollapsed ? "chevron.right" : "chevron.down",
                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
