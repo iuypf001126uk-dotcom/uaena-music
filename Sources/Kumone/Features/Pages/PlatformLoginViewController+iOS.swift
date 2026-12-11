@@ -255,7 +255,7 @@ final class PlatformLoginViewController: UIViewController {
                         case .scanned:
                             self.statusLabel.text = String(localized: "已扫码，请在手机上确认")
                         case .expired:
-                            self.RunLog.warning(.login, "\(platform.shortName) 二维码失效，自动刷新")
+                            RunLog.warning(.login, "\(platform.shortName) 二维码失效，自动刷新")
                             statusLabel.text = String(localized: "二维码已失效，正在自动刷新…")
                             self.startQR()
                             return

@@ -295,7 +295,7 @@ final class CodaPluginRuntime {
     }
 
     /// 纯函数版白名单判断，供重定向 delegate 在其队列上调用。
-    static func hostAllowed(_ rawHost: String, patterns: [String]) -> Bool {
+    nonisolated static func hostAllowed(_ rawHost: String, patterns: [String]) -> Bool {
         let host = rawHost.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         if host.isEmpty || deniedHosts.contains(host) { return false }
         for pattern in patterns {

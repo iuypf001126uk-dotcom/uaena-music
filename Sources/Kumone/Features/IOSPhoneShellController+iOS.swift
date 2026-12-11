@@ -453,7 +453,8 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     /// 收缩态跑马灯文本：歌名 — 歌手。
     private static func collapsedTitle(for track: Track?) -> String? {
         guard let track else { return nil }
-        if let artist = track.playerSubtitle, !artist.isEmpty {
+        let artist = track.playerSubtitle
+        if !artist.isEmpty {
             return "\(track.name) — \(artist)"
         }
         return track.name
