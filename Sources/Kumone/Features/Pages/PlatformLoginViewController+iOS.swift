@@ -2,6 +2,7 @@
 import CoreImage
 import Photos
 import UIKit
+import WebKit
 
 /// Per-platform login sheet. Priority fixed by the user: QR scan first
 /// (default), phone + SMS code second, no Cookie paste entry.
@@ -103,6 +104,9 @@ final class PlatformLoginViewController: UIViewController {
         qrStack.addArrangedSubview(makeButton(String(localized: "保存二维码到相册")) { [weak self] in
             self?.saveQRToAlbum()
         })
+        qrStack.addArrangedSubview(makeButton(String(localized: "转平台官方登录（网页）")) { [weak self] in
+            self?.openOfficialWebLogin()
+        })
         let guide = UILabel()
         guide.numberOfLines = 0
         guide.textAlignment = .center
@@ -135,6 +139,9 @@ final class PlatformLoginViewController: UIViewController {
         phoneStack.addArrangedSubview(makeButton(String(localized: "登录")) { [weak self] in
             self?.loginWithCode()
         })
+        phoneStack.addArrangedSubview(makeButton(String(localized: "转平台官方登录（网页）")) { [weak self] in
+            self?.openOfficialWebLogin()
+        })
         stack.addArrangedSubview(phoneStack)
 
         statusLabel.text = String(localized: "正在获取二维码…")
@@ -148,6 +155,19 @@ final class PlatformLoginViewController: UIViewController {
     }
 
     @objc private func close() { dismiss(animated: true) }
+
+    /// 转平台官方登录：App 内打开平台官方网页登录页，用户在官方
+    /// 页面完成登录/二次验证，会话 Cookie 同步回账号管理核实。
+    /// 扫码/手机号保留作备选。QQ/汽水优先此路线绕开轮询卡点。
+    private func openOfficialWebLogin() {
+        pollTask?.cancel()
+        let web = OfficialWebLoginViewController(platform: platform) { [weak self] credential in
+            self?.finish(credential)
+        }
+        let nav = UINavigationController(rootViewController: web)
+        nav.modalPresentationStyle = .pageSheet
+        present(nav, animated: true)
+    }
 
     private func segmentChanged() {
         let qr = segment.selectedSegmentIndex == 0
@@ -263,8 +283,9 @@ final class PlatformLoginViewController: UIViewController {
                             failures = 0
                         } catch {
                             failures += 1
+                            RunLog.warning(.login, "\(platform.shortName) 扫码状态查询失败（第 \(failures) 次）：\(error.localizedDescription)")
                             if failures >= 6 { throw error }
-                            self.statusLabel.text = String(localized: "状态查询重试中（\(failures)/6）…")
+                            self.statusLabel.text = String(localized: "状态查询重试中（\(failures)/6）：\(error.localizedDescription)")
                             continue
                         }
                         switch state {
@@ -356,8 +377,14 @@ final class PlatformLoginViewController: UIViewController {
                 failures = 0
             } catch {
                 failures += 1
+                RunLog.warning(.login, "\(platform.shortName) 扫码状态查询失败（第 \(failures) 次）：\(error.localizedDescription)")
+                if error.localizedDescription.contains("二次验证") {
+                    statusLabel.textColor = .systemRed
+                    statusLabel.text = String(localized: "汽水需要二次验证：点「转平台官方登录（网页）」在官方页面完成验证，或切手机号登录")
+                    return
+                }
                 if failures >= 6 { throw error }
-                statusLabel.text = String(localized: "状态查询重试中（\(failures)/6）…")
+                statusLabel.text = String(localized: "状态查询重试中（\(failures)/6）：\(error.localizedDescription)")
                 try await Task.sleep(for: .seconds(min(2 * failures, 8)))
                 continue
             }
@@ -469,6 +496,133 @@ final class PlatformLoginViewController: UIViewController {
                 self.showError(error)
             }
         }
+    }
+}
+
+/// 转平台官方登录：App 内 WKWebView 打开平台官方网页登录页，
+/// 用户在官方页面完成登录/二次验证；轮询 WebKit Cookie 存储，
+/// 命中平台登录 Cookie 即同步回账号管理并核实（昵称占位，
+/// 会话 Cookie 只存本机 Keychain）。扫码/手机号保留作备选。
+@MainActor
+final class OfficialWebLoginViewController: UIViewController, WKNavigationDelegate {
+    private let platform: MusicPlatform
+    private let onSuccess: (PlatformCredential) -> Void
+    private let webView: WKWebView
+    private let statusLabel = UILabel()
+    private var timer: Timer?
+    private var finished = false
+
+    init(platform: MusicPlatform, onSuccess: @escaping (PlatformCredential) -> Void) {
+        self.platform = platform
+        self.onSuccess = onSuccess
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var loginURL: URL {
+        switch platform {
+        case .qq: return URL(string: "https://y.qq.com/")!
+        case .qishui: return URL(string: "https://www.qishui.com/")!
+        case .kugou: return URL(string: "https://www.kugou.com/")!
+        case .bodian: return URL(string: "https://bodian.kuwo.cn/")!
+        case .netease: return URL(string: "https://music.163.com/")!
+        }
+    }
+
+    /// 平台登录 Cookie 判定：域名过滤 + 关键 Cookie 齐全才算登录。
+    private func credential(from cookies: [HTTPCookie]) -> PlatformCredential? {
+        let domains: [String]
+        switch platform {
+        case .qq: domains = ["qq.com"]
+        case .qishui: domains = ["qishui.com", "douyin.com", "bytedance.com"]
+        case .kugou: domains = ["kugou.com"]
+        case .bodian: domains = ["kuwo.cn"]
+        case .netease: domains = ["163.com", "126.net"]
+        }
+        var jar: [String: String] = [:]
+        for cookie in cookies where domains.contains(where: { cookie.domain.contains($0) }) {
+            jar[cookie.name] = cookie.value
+        }
+        let loggedIn: Bool
+        switch platform {
+        case .qq: loggedIn = jar["uin"] != nil && (jar["skey"] != nil || jar["p_skey"] != nil)
+        case .qishui: loggedIn = jar["sessionid"] != nil || jar["sid_tt"] != nil
+        case .kugou: loggedIn = jar["KuGoo"] != nil || jar["KugooID"] != nil || jar["userid"] != nil
+        case .bodian: loggedIn = jar["userid"] != nil && jar["token"] != nil
+        case .netease: loggedIn = jar["MUSIC_U"] != nil
+        }
+        guard loggedIn else { return nil }
+        let uin = (jar["uin"] ?? "").replacingOccurrences(of: "o", with: "")
+        return PlatformCredential(
+            nickname: String(localized: "\(platform.shortName)用户\(uin.isEmpty ? "" : " \(uin)")"),
+            cookies: jar,
+            token: jar["sessionid"] ?? jar["MUSIC_U"] ?? jar["token"],
+            userID: jar["uid"] ?? jar["user_id"] ?? jar["userid"] ?? (uin.isEmpty ? nil : uin))
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = String(localized: "\(platform.displayName)官方登录")
+        view.backgroundColor = .systemBackground
+        webView.navigationDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = .preferredFont(forTextStyle: .footnote)
+        statusLabel.textColor = .secondaryLabel
+        statusLabel.numberOfLines = 2
+        statusLabel.textAlignment = .center
+        statusLabel.text = String(localized: "在\(platform.displayName)官方页面登录（含二次验证），登录成功自动同步回账号管理")
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(webView)
+        view.addSubview(statusLabel)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            statusLabel.topAnchor.constraint(equalTo: webView.bottomAnchor, constant: 10),
+            statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            statusLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+        ])
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            systemItem: .close,
+            primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        webView.load(URLRequest(url: loginURL))
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.checkCookies() }
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        statusLabel.text = String(localized: "官方登录页打不开：\(error.localizedDescription)，检查网络后重开")
+        RunLog.warning(.login, "\(platform.shortName) 官方登录页加载失败：\(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor in await checkCookies() }
+    }
+
+    private func checkCookies() async {
+        guard !finished else { return }
+        let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+        guard let credential = credential(from: cookies) else { return }
+        finished = true
+        timer?.invalidate()
+        RunLog.info(.login, "\(platform.shortName) 官方网页登录成功，会话已同步")
+        dismiss(animated: true) { [onSuccess] in onSuccess(credential) }
     }
 }
 #endif

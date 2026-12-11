@@ -120,7 +120,8 @@ enum PlatformLoginService {
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         request.setValue("https://xui.ptlogin2.qq.com/", forHTTPHeaderField: "Referer")
         request.setValue("qrsig=\(session.qrsig)", forHTTPHeaderField: "Cookie")
-        let (data, _) = try await dataKeepingCookieHeader(request)
+        let (data, response) = try await dataKeepingCookieHeader(request)
+        let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? -1
         // ptlogin 返回 GBK 编码，UTF-8 解码整串失败是「状态查询
         // 失败重试」的根因；按 GB18030 解，失败再退 Latin-1 保字段。
         let gb18030 = String.Encoding(rawValue:
@@ -130,8 +131,12 @@ enum PlatformLoginService {
         // ptuiCB('66','0','','0','二维码未失效。','')
         let fields = text.components(separatedBy: "'").enumerated()
             .filter { $0.offset % 2 == 1 }.map(\.element)
-        guard let code = fields.first else {
-            throw PlatformLoginError.message(String(localized: "登录状态查询失败"))
+        guard let code = fields.first, !code.isEmpty, code.count <= 4 else {
+            // 具体原因不再笼统：空响应/非 ptuiCB 格式分别明说，
+            // 细节（HTTP 状态、字节数、脱敏片段）由 UI 记运行日志。
+            throw PlatformLoginError.message(data.isEmpty
+                ? String(localized: "QQ 状态查询无响应（HTTP \(httpStatus)），网络可能拦截 ptlogin，可转平台官方登录")
+                : String(localized: "QQ 状态返回无法解析（HTTP \(httpStatus)，\(data.count) 字节），可转平台官方登录"))
         }
         switch code {
         case "66": return .waiting
@@ -164,9 +169,12 @@ enum PlatformLoginService {
                 ? fields[5] : String(localized: "QQ用户 \(uin)")
             return .success(PlatformCredential(nickname: nickname, cookies: cookies,
                                                token: nil, userID: uin.isEmpty ? nil : uin))
+        case "68":
+            throw PlatformLoginError.message(String(localized: "QQ 二维码已失效或被拒绝（68），请刷新二维码或转平台官方登录"))
         default:
             throw PlatformLoginError.message(fields.count > 4 && !fields[4].isEmpty
-                ? fields[4] : String(localized: "登录失败（\(code)）"))
+                ? String(localized: "QQ 登录状态 \(code)：\(fields[4])")
+                : String(localized: "QQ 登录失败（状态码 \(code)），可转平台官方登录"))
         }
     }
 

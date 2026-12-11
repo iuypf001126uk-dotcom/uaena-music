@@ -110,6 +110,24 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
     private var signatures: [String: String] = [:]
     private var updateScheduled = false
     var bag = CancellableBag()
+    /// 分组折叠状态（按页面类型+分组 id 持久化）：点分组标题
+    /// 右侧箭头折叠/展开，长列表可直接收起。
+    private var collapsedSections: Set<String> {
+        get {
+            let key = "uaena.settingsCollapsed.\(String(describing: type(of: self)))"
+            return Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        }
+        set {
+            let key = "uaena.settingsCollapsed.\(String(describing: type(of: self)))"
+            UserDefaults.standard.set(Array(newValue), forKey: key)
+        }
+    }
+    private func toggleSection(_ id: String) {
+        var collapsed = collapsedSections
+        if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
+        collapsedSections = collapsed
+        setNeedsRowsUpdate()
+    }
 
     /// Subclasses build the list here.
     func makeSections() -> [SettingsSection] { [] }
@@ -187,9 +205,12 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         let newSections = makeSections()
         var newRows: [String: SettingsRow] = [:]
         var snapshot = NSDiffableDataSourceSnapshot<String, String>()
+        let collapsed = collapsedSections
         for section in newSections {
             snapshot.appendSections([section.id])
-            snapshot.appendItems(section.rows.map(\.id), toSection: section.id)
+            if !collapsed.contains(section.id) {
+                snapshot.appendItems(section.rows.map(\.id), toSection: section.id)
+            }
             for row in section.rows { newRows[row.id] = row }
         }
         var changed: [String] = []
@@ -218,12 +239,18 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
             guard existingSections.contains(section.id), let before = sectionsBefore[section.id] else { return false }
             return before.header != section.header || before.footer != section.footer
         }.map(\.id)
-        if !changedSections.isEmpty { snapshot.reloadSections(changedSections) }
+        var reload = changedSections
+        if collapsed != lastCollapsed {
+            reload = Array(Set(reload + newSections.map(\.id).filter { existingSections.contains($0) }))
+        }
+        lastCollapsed = collapsed
+        if !reload.isEmpty { snapshot.reloadSections(reload) }
         sectionsBefore = Dictionary(uniqueKeysWithValues: newSections.map { ($0.id, $0) })
         dataSource.apply(snapshot, animatingDifferences: animated)
     }
 
     private var sectionsBefore: [String: SettingsSection] = [:]
+    private var lastCollapsed: Set<String> = []
 
     private func configureDataSource() {
         let plain = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
@@ -259,10 +286,24 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] cell, _, indexPath in
+            guard let self, let section = self.section(at: indexPath.section) else { return }
             var content = UIListContentConfiguration.groupedHeader()
-            content.text = self?.section(at: indexPath.section)?.header
+            content.text = section.header
             cell.contentConfiguration = content
             cell.backgroundConfiguration = .clear()
+            // 分组折叠/展开：标题右侧箭头按钮，状态持久化。
+            let collapsed = self.collapsedSections.contains(section.id)
+            let button = UIButton(type: .system)
+            button.setImage(UIImage(systemName: collapsed ? "chevron.right" : "chevron.down",
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
+                            for: .normal)
+            button.accessibilityLabel = collapsed
+                ? String(localized: "展开\(section.header ?? "")")
+                : String(localized: "折叠\(section.header ?? "")")
+            button.addAction(UIAction { [weak self] _ in self?.toggleSection(section.id) },
+                             for: .touchUpInside)
+            cell.accessories = [.customView(configuration: .init(
+                customView: button, placement: .trailing(), reservedLayoutWidth: .actual))]
         }
         let footer = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionFooter
