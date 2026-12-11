@@ -7,6 +7,22 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## 0.5.1 - 2026-12-11
+
+### Fixed
+
+- **Accounts**: section header no longer overlaps the first platform row; subtitles wrap in full; the list bottom clears the floating player.
+- **Now Playing**: opens on the big-cover page (78% width, title/artist under the cover, lyric lines below); placeholder lyrics no longer block the multi-source fallback (same-song cross-platform, then LRCLIB); particle scrubber is visible; backdrop is a saturated clear-glass wash.
+- **Search**: no more "not integrated" placeholder; a platform with no results falls back to the other enabled platforms, and the combined tab aggregates all platforms.
+
+---
+
+### 修复
+
+- **账号管理**：分区标题不再与第一行重叠；副标题完整换行显示；列表底部留足悬浮播放条间距。
+- **播放页**：打开即大封面页（屏宽约 78%，歌名歌手在封面下，下方歌词行）；「暂无歌词」占位不再挡住多源取词兜底（同名曲跨平台、LRCLIB）；粒子进度条可见；背景为高饱和清透玻璃渐变。
+- **搜索**：去掉「尚未接入」占位；单平台无结果自动显示其他平台结果，综合标签聚合五平台。
+
 ## 0.4.0 - 2026-12-10
 
 ### Added

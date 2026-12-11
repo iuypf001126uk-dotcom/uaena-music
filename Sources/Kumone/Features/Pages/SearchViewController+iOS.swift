@@ -221,7 +221,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
         if !query.isEmpty {
             loadCurrentTab()
-            if selectedPlatform != nil, selectedPlatform != .netease { loadPlatformSongs() }
+            if selectedPlatform != .netease { loadPlatformSongs() }
         }
     }
 
@@ -231,33 +231,63 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         selectedPlatform = platform
         platformSongs = []
         platformStatus = nil
-        if let platform, platform != .netease, !model.trimmedQuery.isEmpty {
+        if platform != .netease, !model.trimmedQuery.isEmpty {
             loadPlatformSongs()
         } else {
             applySnapshot(animated: false)
         }
     }
 
+    /// Single platform: that platform first; empty/error falls back to the
+    /// other enabled platforms so the page never dead-ends. 综合 (nil):
+    /// aggregate every enabled non-NetEase platform under the NetEase
+    /// results. Playback of any result already races the LX sources.
     private func loadPlatformSongs() {
-        guard let platform = selectedPlatform else { return }
         platformTask?.cancel()
         platformLoading = true
         applySnapshot(animated: false)
         let query = model.trimmedQuery
+        let selected = selectedPlatform
+        let enabled = PlatformAccountStore.shared.enabledInOrder
         platformTask = Task { [weak self] in
-            do {
-                let songs = try await PlatformAdapters.adapter(for: platform)
-                    .searchSongs(query, limit: 30)
-                guard let self, !Task.isCancelled, self.selectedPlatform == platform else { return }
-                self.platformSongs = songs
-                self.platformStatus = songs.isEmpty ? String(localized: "没有找到相关结果") : nil
-            } catch {
-                guard let self, !Task.isCancelled, self.selectedPlatform == platform else { return }
-                self.platformSongs = []
-                self.platformStatus = error.localizedDescription
+            func search(_ platform: MusicPlatform) async -> [PlatformSong] {
+                (try? await PlatformAdapters.adapter(for: platform)
+                    .searchSongs(query, limit: 30)) ?? []
             }
-            self?.platformLoading = false
-            self?.applySnapshot(animated: false)
+            func aggregate(_ platforms: [MusicPlatform]) async -> [PlatformSong] {
+                await withTaskGroup(of: [PlatformSong].self) { group in
+                    for platform in platforms {
+                        group.addTask { await search(platform) }
+                    }
+                    var all: [PlatformSong] = []
+                    for await songs in group { all += songs }
+                    // Keep the user's platform priority order.
+                    return all.sorted {
+                        (enabled.firstIndex(of: $0.platform) ?? 99)
+                            < (enabled.firstIndex(of: $1.platform) ?? 99)
+                    }
+                }
+            }
+            var songs: [PlatformSong] = []
+            var status: String?
+            if let selected {
+                songs = await search(selected)
+                if songs.isEmpty {
+                    let others = enabled.filter { $0 != selected }
+                    songs = await aggregate(others)
+                    status = songs.isEmpty
+                        ? String(localized: "\(selected.displayName)没有返回结果，其他平台也没有找到")
+                        : String(localized: "\(selected.displayName)没有返回结果，已显示其他平台结果")
+                }
+            } else {
+                songs = await aggregate(enabled.filter { $0 != .netease })
+            }
+            guard let self, !Task.isCancelled, self.selectedPlatform == selected,
+                  self.model.trimmedQuery == query else { return }
+            self.platformSongs = songs
+            self.platformStatus = status
+            self.platformLoading = false
+            self.applySnapshot(animated: false)
         }
     }
 
@@ -350,17 +380,25 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                     snapshot.appendSections([.status])
                     snapshot.appendItems([.loading])
                 } else if !platformSongs.isEmpty {
+                    if let platformStatus {
+                        snapshot.appendSections([.status])
+                        snapshot.appendItems([.platformStatus(platformStatus)])
+                    }
                     snapshot.appendSections([.platformSongs])
                     snapshot.appendItems(platformSongs.map { .platformSong($0.id) })
                 } else {
                     snapshot.appendSections([.status])
                     snapshot.appendItems([.platformStatus(platformStatus
-                        ?? String(localized: "\(selectedPlatform.displayName)未登录或尚未接入"))])
+                        ?? String(localized: "没有找到相关结果"))])
                 }
             } else {
                 snapshot.appendSections([.picker])
                 snapshot.appendItems([.picker])
                 appendResults(to: &snapshot)
+                if selectedPlatform == nil, !platformSongs.isEmpty {
+                    snapshot.appendSections([.platformSongs])
+                    snapshot.appendItems(platformSongs.map { .platformSong($0.id) })
+                }
             }
         }
         snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { item in

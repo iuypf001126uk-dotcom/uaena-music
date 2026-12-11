@@ -17,7 +17,7 @@ final class NowPlayingBackdropView: UIView {
         base.startPoint = CGPoint(x: 0, y: 0)
         base.endPoint = CGPoint(x: 1, y: 1)
         glow.type = .radial
-        glow.colors = [UIColor.white.withAlphaComponent(0.12).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
+        glow.colors = [UIColor.white.withAlphaComponent(0.28).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
         glow.startPoint = CGPoint(x: 0.5, y: 0.5)
         glow.endPoint = CGPoint(x: 1, y: 1)
         shade.colors = [UIColor.white.withAlphaComponent(0.10).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
@@ -39,13 +39,19 @@ final class NowPlayingBackdropView: UIView {
     }
 
     private static func lifted(_ color: UIColor) -> UIColor {
-        var r: CGFloat = 0, g: CGFloat = 0, bl: CGFloat = 0, a: CGFloat = 0
-        color.getRed(&r, green: &g, blue: &bl, alpha: &a)
-        // Blend 55% toward pastel lilac and keep some translucency so the
-        // GlassBackdropView behind shows through.
-        return UIColor(red: r * 0.45 + 0.93 * 0.55,
-                       green: g * 0.45 + 0.86 * 0.55,
-                       blue: bl * 0.45 + 1.00 * 0.55, alpha: 0.82)
+        // Clear-glass wash: keep the artwork hue, push saturation up and
+        // brightness into a luminous mid-tone, blend toward lilac. The old
+        // plain blend turned dark covers into flat grey-purple; white
+        // lyrics/controls (dark trait) still need contrast, so not pastel.
+        var h: CGFloat = 0, sat: CGFloat = 0, bri: CGFloat = 0, a: CGFloat = 0
+        color.getHue(&h, saturation: &sat, brightness: &bri, alpha: &a)
+        let vivid = UIColor(hue: h, saturation: min(1, sat * 1.35 + 0.12),
+                            brightness: min(0.92, max(0.58, bri * 1.25)), alpha: 1)
+        var r: CGFloat = 0, g: CGFloat = 0, bl: CGFloat = 0
+        vivid.getRed(&r, green: &g, blue: &bl, alpha: &a)
+        return UIColor(red: r * 0.72 + 0.72 * 0.28,
+                       green: g * 0.72 + 0.62 * 0.28,
+                       blue: bl * 0.72 + 0.95 * 0.28, alpha: 0.80)
     }
 
     func setColors(_ colors: ArtworkColors, animated: Bool) {

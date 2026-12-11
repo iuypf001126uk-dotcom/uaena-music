@@ -1455,7 +1455,7 @@ final class PlayerService: ObservableObject {
             return
         }
         lyrics = LyricsParser.parse(response)
-        if lyrics?.isEmpty == true, !(lyrics?.isInstrumental ?? false) {
+        if lyrics?.hasUsableLyrics != true, !(lyrics?.isInstrumental ?? false) {
             await loadFallbackLyrics(for: track, generation: generation)
         }
         updateLyricsCursor(at: progress)
@@ -1470,42 +1470,83 @@ final class PlayerService: ObservableObject {
     /// for platform songs): search NetEase by title+artist for the same
     /// recording, then LRCLIB's public synced-lyrics API.
     private func loadFallbackLyrics(for track: Track, generation: Int) async {
-        do {
-            let query = "\(track.name) \(track.artistNames)"
-            if let found = try? await MusicAPI.search(query, type: .songs, limit: 5),
-               let match = (found.songs ?? []).first(where: {
-                   $0.name == track.name && abs($0.durationMS - track.durationMS) < 8000
-               }) ?? (found.songs ?? []).first,
-               match.id != track.id,
-               let response = try? await MusicAPI.lyric(id: match.id) {
-                let parsed = LyricsParser.parse(response)
-                if !parsed.isEmpty {
-                    guard generation == resolveGeneration else { return }
-                    lyrics = parsed
+        // 1) Same recording on NetEase (skip only the identical id, try
+        //    every candidate — the old code gave up when the first hit was
+        //    the song itself, which is exactly the copyright-song case).
+        let query = "\(track.name) \(track.artistNames)"
+        if let found = try? await MusicAPI.search(query, type: .songs, limit: 10) {
+            let candidates = (found.songs ?? [])
+                .filter { $0.id != track.id }
+                .sorted {
+                    abs($0.durationMS - track.durationMS) < abs($1.durationMS - track.durationMS)
+                }
+            for match in candidates.prefix(5) {
+                guard generation == resolveGeneration else { return }
+                if let response = try? await MusicAPI.lyric(id: match.id) {
+                    let parsed = LyricsParser.parse(response)
+                    if parsed.hasUsableLyrics {
+                        lyrics = parsed
+                        updateLyricsCursor(at: progress)
+                        return
+                    }
+                }
+            }
+        }
+        // 2) LRCLIB exact get, then search (duration tolerance / album
+        //    variants), synced lyrics preferred, plain as last resort.
+        func lrclib(_ path: String, _ items: [URLQueryItem]) async -> [[String: Any]] {
+            var components = URLComponents(string: "https://lrclib.net/api/\(path)")!
+            components.queryItems = items
+            guard let url = components.url else { return [] }
+            var request = URLRequest(url: url, timeoutInterval: 12)
+            request.setValue("UaenaMusic/0.5.1", forHTTPHeaderField: "User-Agent")
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let object = try? JSONSerialization.jsonObject(with: data) else { return [] }
+            if let dict = object as? [String: Any] { return [dict] }
+            return object as? [[String: Any]] ?? []
+        }
+        let artist = track.artistNames
+        var records = await lrclib("get", [
+            URLQueryItem(name: "track_name", value: track.name),
+            URLQueryItem(name: "artist_name", value: artist),
+            URLQueryItem(name: "duration", value: String(Int(track.duration))),
+        ])
+        if records.isEmpty {
+            records = await lrclib("search", [
+                URLQueryItem(name: "track_name", value: track.name),
+                URLQueryItem(name: "artist_name", value: artist),
+            ])
+        }
+        let sorted = records.sorted {
+            let da = abs((($0["duration"] as? NSNumber)?.doubleValue ?? 0) - track.duration)
+            let db = abs((($1["duration"] as? NSNumber)?.doubleValue ?? 0) - track.duration)
+            return da < db
+        }
+        for record in sorted.prefix(5) {
+            guard generation == resolveGeneration else { return }
+            if let lrc = record["syncedLyrics"] as? String, !lrc.isEmpty {
+                let parsed = LyricsParser.parseLRC(lrc)
+                let lines = parsed.enumerated().map { index, line in
+                    LyricLine(id: index, time: line.time,
+                              end: index + 1 < parsed.count ? parsed[index + 1].time : line.time + 5,
+                              text: line.text)
+                }
+                if !lines.isEmpty {
+                    lyrics = ParsedLyrics(lines: lines)
+                    updateLyricsCursor(at: progress)
                     return
                 }
             }
         }
-        var components = URLComponents(string: "https://lrclib.net/api/get")!
-        components.queryItems = [
-            URLQueryItem(name: "track_name", value: track.name),
-            URLQueryItem(name: "artist_name", value: track.artistNames),
-            URLQueryItem(name: "duration", value: String(Int(track.duration))),
-        ]
-        guard let url = components.url,
-              let (data, _) = try? await URLSession.shared.data(from: url),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let lrc = object["syncedLyrics"] as? String, !lrc.isEmpty else { return }
-        let parsed = LyricsParser.parseLRC(lrc)
-        let lines = parsed.enumerated().map { index, line in
-            LyricLine(id: index, time: line.time,
-                      end: index + 1 < parsed.count ? parsed[index + 1].time : line.time + 5,
-                      text: line.text)
+        for record in sorted.prefix(3) {
+            if let plain = record["plainLyrics"] as? String, !plain.isEmpty {
+                guard generation == resolveGeneration else { return }
+                lyrics = LyricsParser.parseUnsynced(plain)
+                return
+            }
         }
-        guard !lines.isEmpty, generation == resolveGeneration else { return }
-        lyrics = ParsedLyrics(lines: lines)
     }
-
     /// A cloud-drive upload the service has no words for may carry its own
     /// (#209), read off the first local copy or, until one exists, the
     /// stream's first bytes.

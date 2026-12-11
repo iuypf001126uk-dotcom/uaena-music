@@ -283,14 +283,18 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
         for dot in trail { trackArea.layer.addSublayer(dot) }
         trackArea.layer.addSublayer(thumb)
         for dot in particles { trackArea.layer.addSublayer(dot) }
-        rail.backgroundColor = UIColor.label.withAlphaComponent(0.18).cgColor
-        fill.backgroundColor = UIColor.label.withAlphaComponent(0.75).cgColor
-        thumb.backgroundColor = UIColor.label.cgColor
+        rail.backgroundColor = UIColor.white.withAlphaComponent(0.38).cgColor
+        fill.backgroundColor = UIColor.white.cgColor
+        thumb.backgroundColor = UIColor.white.cgColor
         for (i, dot) in particles.enumerated() {
-            let d: CGFloat = i % 3 == 0 ? 3.4 : 2.2
+            let d: CGFloat = i % 3 == 0 ? 5.2 : 3.6
             dot.bounds = CGRect(x: 0, y: 0, width: d, height: d)
             dot.cornerRadius = d / 2
-            dot.backgroundColor = UIColor.label.withAlphaComponent(0.85).cgColor
+            dot.backgroundColor = UIColor.white.cgColor
+            dot.shadowColor = UIColor.black.cgColor
+            dot.shadowOpacity = 0.35
+            dot.shadowRadius = 2
+            dot.shadowOffset = .zero
         }
         for dot in trail {
             dot.bounds = CGRect(x: 0, y: 0, width: 3, height: 3)
@@ -367,23 +371,23 @@ final class NowPlayingScrubberView: UIView, NowPlayingDragExclusive {
         CATransaction.begin()
         CATransaction.setDisableActions(!animatedThumb)
         CATransaction.setAnimationDuration(0.15)
-        rail.frame = CGRect(x: 0, y: midY - 2, width: width, height: 4)
+        rail.frame = CGRect(x: 0, y: midY - 2.5, width: width, height: 5)
         rail.cornerRadius = 2
-        fill.frame = CGRect(x: 0, y: midY - 2, width: max(4, width * fraction), height: 4)
+        fill.frame = CGRect(x: 0, y: midY - 2.5, width: max(5, width * fraction), height: 5)
         fill.cornerRadius = 2
-        let diameter: CGFloat = isDragging ? 13 : 9
+        let diameter: CGFloat = isDragging ? 16 : 12
         thumb.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
         thumb.cornerRadius = diameter / 2
         thumb.position = CGPoint(x: width * fraction, y: midY)
         thumb.opacity = 1
         // Particle ball: dots orbit the thumb, denser while dragging.
-        let spread: CGFloat = isDragging ? 13 : 8
+        let spread: CGFloat = isDragging ? 16 : 11
         for (i, dot) in particles.enumerated() {
             let angle = Double(i) / Double(particles.count) * 2 * Double.pi
             let radius = spread * (i % 2 == 0 ? 1 : 0.62)
             dot.position = CGPoint(x: width * fraction + cos(angle) * radius,
                                    y: midY + sin(angle) * radius * 0.55)
-            dot.opacity = isDragging ? 0.95 : 0.55
+            dot.opacity = isDragging ? 1 : 0.85
         }
         // Trail behind the ball while dragging.
         for (i, dot) in trail.enumerated() {

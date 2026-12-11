@@ -93,7 +93,7 @@ enum PlatformAdapterError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notIntegrated(let platform):
-            return String(localized: "\(platform.displayName)尚未接入，敬请期待")
+            return String(localized: "\(platform.displayName)接口暂时不可用，请稍后重试或切换其他平台")
         case .notLoggedIn(let platform):
             return String(localized: "\(platform.displayName)未登录")
         case .noPlayableURL(let platform):
@@ -219,9 +219,9 @@ struct KugouPlatformAdapter: PlatformAdapter {
     }
 
     func lyrics(for song: PlatformSong) async throws -> String? {
-        // KuGou lyrics need the krc search/download pair plus decoding;
-        // not wired up yet.
-        throw PlatformAdapterError.notIntegrated(.kugou)
+        // KuGou krc decoding not wired; return nil so the multi-source
+        // lyrics fallback (same-song cross-platform + LRCLIB) runs.
+        nil
     }
 
     func userPlaylists() async throws -> [String] {
@@ -402,19 +402,42 @@ struct QishuiPlatformAdapter: PlatformAdapter {
             ("count", String(max(1, min(limit, 20)))),
         ].map { URLQueryItem(name: $0.0, value: $0.1) }
         guard let url = components.url else { throw PlatformAdapterError.badResponse(.qishui) }
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("LunaPC/3.4.0(388267242)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw PlatformAdapterError.badResponse(.qishui)
+        // Empty-body 200s happen on some networks/regions: retry once with
+        // fresh device ids before giving up (caller then falls back to the
+        // other platforms' search, never a placeholder page).
+        var object: [String: Any]?
+        for attempt in 0..<2 {
+            var request = URLRequest(url: url, timeoutInterval: 15)
+            request.setValue("LunaPC/3.4.0(388267242)", forHTTPHeaderField: "User-Agent")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            if attempt == 1 {
+                var retry = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+                retry.queryItems = (retry.queryItems ?? []).map { item in
+                    switch item.name {
+                    case "device_id": return URLQueryItem(name: item.name, value: String(Int64.random(in: 2_000_000_000_000_000...2_999_999_999_999_999)))
+                    case "iid": return URLQueryItem(name: item.name, value: String(Int64.random(in: 2_000_000_000_000_000...2_999_999_999_999_999)))
+                    default: return item
+                    }
+                }
+                if let retryURL = retry.url { request.url = retryURL }
+            }
+            if let (data, response) = try? await URLSession.shared.data(for: request),
+               (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty,
+               let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                object = parsed
+                break
+            }
         }
+        guard let object else { throw PlatformAdapterError.badResponse(.qishui) }
         // 结果结构：result_groups[].data[].entity.track（不同版本字段略有差异，宽容解析）
         var tracks: [[String: Any]] = []
         func collect(_ value: Any) {
             if let dict = value as? [String: Any] {
                 if let entity = dict["entity"] as? [String: Any],
                    let track = entity["track"] as? [String: Any] { tracks.append(track) }
+                if let track = dict["track"] as? [String: Any], track["artists"] != nil {
+                    tracks.append(track)
+                }
                 for child in dict.values { collect(child) }
             } else if let array = value as? [Any] {
                 for child in array { collect(child) }

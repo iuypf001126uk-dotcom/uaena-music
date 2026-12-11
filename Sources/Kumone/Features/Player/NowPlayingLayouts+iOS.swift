@@ -121,6 +121,11 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
     private let expanded = UIView()
     private let artworkPlaceholder = UIView()
     private let miniLyrics = NowPlayingMiniLyricsView()
+    /// 歌名/歌手在封面下方居中（大封面页），歌词页才用顶部小标题行。
+    private let expandedMeta = NowPlayingTrackMetaView(
+        titleFont: .systemFont(ofSize: 22, weight: .bold),
+        linksFont: .systemFont(ofSize: 15), alignment: .center, spacing: 5,
+        linksColor: UIColor.label.withAlphaComponent(0.65))
     private let queue = NowPlayingCompactQueueView()
     private let lyrics = NowPlayingLyricsView(kind: .immersive)
     private lazy var pager = NowPlayingLyricsPagerView(lyrics: lyrics, horizontalInset: 32)
@@ -167,6 +172,8 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         artworkPlaceholder.translatesAutoresizingMaskIntoConstraints = false
         miniLyrics.translatesAutoresizingMaskIntoConstraints = false
         expanded.addSubview(artworkPlaceholder)
+        expandedMeta.translatesAutoresizingMaskIntoConstraints = false
+        expanded.addSubview(expandedMeta)
         expanded.addSubview(miniLyrics)
         artworkSize = artworkPlaceholder.widthAnchor.constraint(equalToConstant: 250)
         miniLyricsHeight = miniLyrics.heightAnchor.constraint(equalToConstant: isVinyl ? 70 : 96)
@@ -175,7 +182,10 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
             artworkPlaceholder.heightAnchor.constraint(equalTo: artworkPlaceholder.widthAnchor, multiplier: isVinyl ? 1.2584 : 1),
             artworkPlaceholder.centerXAnchor.constraint(equalTo: expanded.centerXAnchor),
             artworkPlaceholder.topAnchor.constraint(greaterThanOrEqualTo: expanded.topAnchor, constant: isVinyl ? 4 : 8),
-            miniLyrics.topAnchor.constraint(equalTo: artworkPlaceholder.bottomAnchor, constant: isVinyl ? 12 : 18),
+            expandedMeta.topAnchor.constraint(equalTo: artworkPlaceholder.bottomAnchor, constant: 18),
+            expandedMeta.centerXAnchor.constraint(equalTo: expanded.centerXAnchor),
+            expandedMeta.widthAnchor.constraint(lessThanOrEqualTo: expanded.widthAnchor),
+            miniLyrics.topAnchor.constraint(equalTo: expandedMeta.bottomAnchor, constant: isVinyl ? 12 : 16),
             miniLyrics.leadingAnchor.constraint(equalTo: expanded.leadingAnchor),
             miniLyrics.trailingAnchor.constraint(equalTo: expanded.trailingAnchor),
             miniLyricsHeight,
@@ -233,6 +243,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
 
     private func show(_ track: Track?) {
         header.meta.show(track)
+        expandedMeta.show(track)
         if isVinyl { updateTurntable(playing: player.isPlaying) }
     }
 
@@ -255,6 +266,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
                 self.header.slotArtwork.alpha = expandedShown ? 0 : 1
             }
             self.header.setExpanded(expandedShown)
+            self.header.meta.alpha = expandedShown ? 0 : 1
             self.lastPageExpanded = expandedShown
             self.layoutFloatingArtwork()
         }
@@ -303,7 +315,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         let width = bounds.width, height = bounds.height
         var dimension = isVinyl
             ? max(min(width - 64, height * 0.42, 320), 80)
-            : max(min(width - 112, height * 0.3, 250), 60)
+            : max(min(width * 0.78, height * 0.4, 340), 60)
         // Never more than the space between the header and the controls
         // can hold together with the three lyric lines below: on a phone the
         // turntable (1.26 × as tall as wide) plus the lines used not to fit,
@@ -313,7 +325,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         if miniLyricsHeight.constant != linesHeight { miniLyricsHeight.constant = linesHeight }
         let available = expanded.bounds.height
         if available > 0 {
-            let reserved = (isVinyl ? 4 + 12 : 8 + 18) + miniLyricsHeight.constant
+            let reserved = (isVinyl ? 4 + 12 : 8 + 18) + 64 + miniLyricsHeight.constant
             let fit = isVinyl ? (available - reserved) / 1.2584 - 48 : available - reserved
             dimension = max(min(dimension, fit.rounded(.down)), isVinyl ? 80 : 60)
         }
@@ -460,7 +472,7 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
 
     override func layoutSubviews() {
         // `min(w − 64, h × 0.38, 300)` of the page.
-        let dimension = max(min(bounds.width - 64, bounds.height * 0.38, 300), 80)
+        let dimension = max(min(bounds.width * 0.78, bounds.height * 0.4, 340), 80)
         if artworkSize.constant != dimension { artworkSize.constant = dimension }
         super.layoutSubviews()
     }

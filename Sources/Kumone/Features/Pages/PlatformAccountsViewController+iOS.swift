@@ -28,6 +28,15 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.register(PlatformCardCell.self, forCellReuseIdentifier: PlatformCardCell.reuseIdentifier)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
         tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 76
+        tableView.sectionHeaderHeight = UITableView.automaticDimension
+        tableView.estimatedSectionHeaderHeight = 44
+        tableView.sectionFooterHeight = UITableView.automaticDimension
+        tableView.estimatedSectionFooterHeight = 56
+        // 悬浮播放条 + 标签栏会盖住列表底部（截图反馈）：留足安全间距，
+        // 滚到底时最后一行完整露出。
+        tableView.contentInset.bottom = 180
+        tableView.verticalScrollIndicatorInsets.bottom = 180
         coalescedChanges(of: store, account) { [weak self] in self?.tableView.reloadData() }
             .store(in: &bag)
     }
@@ -45,8 +54,30 @@ final class PlatformAccountsViewController: UITableViewController {
         section == 0 ? store.order.count : 2
     }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? String(localized: "音乐平台（拖动排序决定优先级）") : String(localized: "登录数据")
+    override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        // Explicit header view with its own height: the system title header
+        // overlapped the first row （汽水音乐） when its height was estimated.
+        let header = UIView()
+        let label = UILabel()
+        label.text = section == 0
+            ? String(localized: "音乐平台（拖动排序决定优先级）")
+            : String(localized: "登录数据")
+        label.font = .preferredFont(forTextStyle: .footnote)
+        label.textColor = .secondaryLabel
+        label.numberOfLines = 0
+        label.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 36),
+            label.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -20),
+            label.topAnchor.constraint(equalTo: header.topAnchor, constant: 18),
+            label.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -8),
+        ])
+        return header
+    }
+
+    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        UITableView.automaticDimension
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
@@ -218,11 +249,20 @@ private final class PlatformCardCell: UITableViewCell {
         tileLabel.font = .systemFont(ofSize: 15, weight: .bold)
         tileLabel.textAlignment = .center
         nameLabel.font = .preferredFont(forTextStyle: .headline)
+        nameLabel.numberOfLines = 1
+        nameLabel.adjustsFontSizeToFitWidth = true
+        nameLabel.minimumScaleFactor = 0.85
         stateLabel.font = .preferredFont(forTextStyle: .subheadline)
         stateLabel.textColor = .secondaryLabel
+        // 副标题完整显示：允许换行，绝不截断成「免登录搜索·账…」。
+        stateLabel.numberOfLines = 0
+        stateLabel.lineBreakMode = .byWordWrapping
         let labels = UIStackView(arrangedSubviews: [nameLabel, stateLabel])
         labels.axis = .vertical
         labels.spacing = 2
+        labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        toggle.setContentHuggingPriority(.required, for: .horizontal)
+        toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         let stack = UIStackView(arrangedSubviews: [tile, labels, toggle])
         stack.axis = .horizontal
         stack.alignment = .center

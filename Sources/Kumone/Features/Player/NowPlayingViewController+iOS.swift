@@ -132,7 +132,7 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
         ])
 
         observe()
-        showsLyrics = settings.nowPlayingMode == .immersive
+        showsLyrics = false // 打开先是大封面页，点歌词行/按钮再进全屏歌词
         #if DEBUG
         if let page = NowPlayingDebugHooks.requestedPage {
             showsLyrics = page.lyrics
@@ -189,7 +189,7 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
             .sinkDistinctOnMain { [weak self] mode in
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    self.showsLyrics = mode == .immersive
+                    self.showsLyrics = false
                     self.showsQueue = false
                     self.rebuildLayoutIfNeeded()
                     self.applyPage(animated: false)

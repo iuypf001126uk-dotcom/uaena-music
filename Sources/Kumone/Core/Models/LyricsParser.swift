@@ -45,6 +45,17 @@ struct ParsedLyrics: Hashable {
 
     var isEmpty: Bool { lines.isEmpty }
 
+    /// Service placeholder ("暂无歌词" as a single timed line, common for
+    /// copyright-restricted songs like 晴天）: not real lyrics, so the
+    /// multi-source fallback must still run.
+    var isPlaceholder: Bool {
+        guard lines.count <= 2 else { return false }
+        let text = lines.map(\.text).joined()
+        return text.contains("暂无歌词") || text.contains("纯音乐") || text.contains("暂无")
+    }
+
+    var hasUsableLyrics: Bool { !isEmpty && !isPlaceholder }
+
     /// Index of the active line for a playback position. Always nil for
     /// unsynced lyrics.
     func activeIndex(at time: TimeInterval) -> Int? {
