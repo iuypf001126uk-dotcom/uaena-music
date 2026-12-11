@@ -74,15 +74,46 @@ enum PlatformLoginService {
     struct QQQRSession {
         let imageData: Data
         let qrsig: String
+        var loginSig: String = ""
+        var extraCookies: String = ""
     }
+
+    /// ptlogin 对裸「Mozilla/5.0」UA 回 403（2026-12-11 装机实测
+    /// 状态查询 HTTP 403）；开源实现（Rain120/qq-music-api、
+    /// Frees-Ling/qq-farm-bot 文档）均用完整桌面 Chrome UA +
+    /// xlogin 页 Referer，并先打开 xlogin 取 login_sig。
+    static let qqDesktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    static let qqXLoginReferer = "https://xui.ptlogin2.qq.com/cgi-bin/xlogin"
+        + "?appid=716027609&daid=383&pt_3rd_aid=100497308&s_url=https%3A%2F%2Fy.qq.com%2F"
 
     static func qqQRSession() async throws -> QQQRSession {
         let stamp = String(Date().timeIntervalSince1970)
         let url = URL(string: "https://ssl.ptlogin2.qq.com/ptqrshow?appid=716027609&e=2&l=M&s=3&d=72&v=4&t=\(stamp)&daid=383&pt_3rd_aid=100497308")!
+        // 先打开官方 xlogin 页取 login_sig 与会话 Cookie（轮询缺
+        // login_sig 时 ptlogin 回 403）；失败不阻断出码。
+        var loginSig = ""
+        var extraCookies: [String] = []
+        if let xlogin = URL(string: qqXLoginReferer) {
+            var page = URLRequest(url: xlogin, timeoutInterval: 15)
+            page.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
+            if let (_, pageResponse) = try? await dataKeepingCookieHeader(page),
+               let http = pageResponse as? HTTPURLResponse {
+                for cookie in HTTPCookie.cookies(
+                    withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:],
+                    for: xlogin) {
+                    extraCookies.append("\(cookie.name)=\(cookie.value)")
+                    if cookie.name == "pt_login_sig" { loginSig = cookie.value }
+                }
+            }
+        }
         var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        request.setValue("https://xui.ptlogin2.qq.com/", forHTTPHeaderField: "Referer")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        request.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
+        request.setValue(qqXLoginReferer, forHTTPHeaderField: "Referer")
+        if !extraCookies.isEmpty {
+            request.setValue(extraCookies.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        }
+        let (data, response) = try await dataKeepingCookieHeader(request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty else {
             throw PlatformLoginError.message(String(localized: "二维码获取失败，请重试"))
         }
@@ -96,7 +127,8 @@ enum PlatformLoginService {
         guard !qrsig.isEmpty else {
             throw PlatformLoginError.message(String(localized: "二维码会话获取失败，请重试"))
         }
-        return QQQRSession(imageData: data, qrsig: qrsig)
+        return QQQRSession(imageData: data, qrsig: qrsig, loginSig: loginSig,
+                           extraCookies: extraCookies.joined(separator: "; "))
     }
 
     enum QQQRState {
@@ -115,11 +147,14 @@ enum PlatformLoginService {
     static func qqQRPoll(_ session: QQQRSession) async throws -> QQQRState {
         let token = hash33(session.qrsig)
         let action = "0-0-\(Int(Date().timeIntervalSince1970 * 1000))"
-        let url = URL(string: "https://ssl.ptlogin2.qq.com/ptqrlogin?u1=https%3A%2F%2Fy.qq.com%2F&ptqrtoken=\(token)&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=\(action)&js_ver=20102616&js_type=1&login_sig=&pt_uistyle=40&aid=716027609&daid=383&pt_3rd_aid=100497308&has_onekey=1")!
+        let url = URL(string: "https://ssl.ptlogin2.qq.com/ptqrlogin?u1=https%3A%2F%2Fy.qq.com%2F&ptqrtoken=\(token)&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=\(action)&js_ver=20102616&js_type=1&login_sig=\(session.loginSig)&pt_uistyle=40&aid=716027609&daid=383&pt_3rd_aid=100497308&has_onekey=1")!
         var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        request.setValue("https://xui.ptlogin2.qq.com/", forHTTPHeaderField: "Referer")
-        request.setValue("qrsig=\(session.qrsig)", forHTTPHeaderField: "Cookie")
+        request.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
+        request.setValue(qqXLoginReferer, forHTTPHeaderField: "Referer")
+        request.setValue(session.extraCookies.isEmpty
+            ? "qrsig=\(session.qrsig)"
+            : "qrsig=\(session.qrsig); \(session.extraCookies)",
+            forHTTPHeaderField: "Cookie")
         let (data, response) = try await dataKeepingCookieHeader(request)
         let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? -1
         // ptlogin 返回 GBK 编码，UTF-8 解码整串失败是「状态查询
@@ -149,7 +184,7 @@ enum PlatformLoginService {
                 throw PlatformLoginError.message(String(localized: "登录成功但凭据获取失败"))
             }
             var follow = URLRequest(url: redirect, timeoutInterval: 15)
-            follow.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            follow.setValue(qqDesktopUA, forHTTPHeaderField: "User-Agent")
             let (_, response) = try await dataKeepingCookieHeader(follow)
             var cookies: [String: String] = [:]
             if let http = response as? HTTPURLResponse, let finalURL = http.url {

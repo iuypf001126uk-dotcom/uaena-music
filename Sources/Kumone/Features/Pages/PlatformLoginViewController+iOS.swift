@@ -527,7 +527,7 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
 
     private var loginURL: URL {
         switch platform {
-        case .qq: return URL(string: "https://y.qq.com/")!
+        case .qq: return URL(string: "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&daid=383&pt_3rd_aid=100497308&s_url=https%3A%2F%2Fy.qq.com%2F")!
         case .qishui: return URL(string: "https://www.qishui.com/")!
         case .kugou: return URL(string: "https://www.kugou.com/")!
         case .bodian: return URL(string: "https://bodian.kuwo.cn/")!
@@ -607,8 +607,15 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
+        // -999 是跳转取消旧请求，不是失败，不误报（QQ 登录页实测）。
+        if (error as NSError).code == NSURLErrorCancelled { return }
         statusLabel.text = String(localized: "官方登录页打不开：\(error.localizedDescription)，检查网络后重开")
         RunLog.warning(.login, "\(platform.shortName) 官方登录页加载失败：\(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        statusLabel.text = String(localized: "官方登录页加载中断：\(error.localizedDescription)")
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
