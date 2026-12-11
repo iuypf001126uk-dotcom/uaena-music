@@ -258,7 +258,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         applySnapshot(animated: false)
         let selected = selectedPlatform
         let enabled = PlatformAccountStore.shared.enabledInOrder
-        platformTask = Task { [weak self] in
+        platformTask = Task { @MainActor [weak self] in
             // 单平台搜索：8 秒超时竞速、错误分型、运行日志记录
             // 平台/耗时/结果数/错误（不记完整搜索词，只记词长）。
             func search(_ platform: MusicPlatform) async -> (songs: [PlatformSong], error: String?) {
