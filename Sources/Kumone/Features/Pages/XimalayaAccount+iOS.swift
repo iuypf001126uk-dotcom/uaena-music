@@ -19,12 +19,18 @@ import WebKit
 @MainActor
 enum XimalayaAccountStore {
     private static let nicknameKey = "ximalaya.accountNickname"
+    private static let avatarKey = "ximalaya.accountAvatarURL"
     private static let enabledKey = "ximalaya.accountEnabled"
     private static let lastReportKey = "ximalaya.lastDurationReport"
 
     static var nickname: String? {
         get { UserDefaults.standard.string(forKey: nicknameKey) }
         set { UserDefaults.standard.set(newValue, forKey: nicknameKey) }
+    }
+
+    static var avatarURL: String? {
+        get { UserDefaults.standard.string(forKey: avatarKey) }
+        set { UserDefaults.standard.set(newValue, forKey: avatarKey) }
     }
 
     static var isLoggedIn: Bool { !(nickname ?? "").isEmpty }
@@ -46,50 +52,151 @@ enum XimalayaAccountStore {
         return "未登录 · 点按打开喜马拉雅手机登录页"
     }
 
-    /// 用 WebKit 会话 Cookie 调官方用户信息接口核实登录状态。
-    /// 返回昵称表示已登录；nil 表示未登录或接口不通（原因记日志）。
-    static func verifyLogin() async -> String? {
+    /// 一次登录检测的结果：昵称非空即已登录，detail 给界面实时文案。
+    struct LoginCheck {
+        var nickname: String?
+        var detail: String
+    }
+
+    /// 三重登录检测（2026-12-11 用户装机反馈：官方页已登录跳回首页，
+    /// App 仍提示未检测到）。此前唯一路线是 URLSession 手工拼 Cookie
+    /// 头打 www/m 接口——URLSession 默认 httpShouldSetCookies 会用自己
+    /// 的 Cookie 存储覆盖手工 Cookie 头，会话根本没带上，接口恒回
+    /// 401。现三路任一通过即判定登录：
+    /// 1) WebView 内同源 JS fetch 用户信息接口（浏览器自己带 Cookie）；
+    /// 2) URLSession 临时会话关 Cookie 管理后手工带 WebKit Cookie；
+    /// 3) WebKit Cookie 存储里存在喜马拉雅登录 Cookie（token 类）。
+    static func checkLogin(webView: WKWebView?) async -> LoginCheck {
         let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
             .filter { $0.domain.contains("ximalaya.com") }
-        guard !cookies.isEmpty else { return nil }
-        // 手机登录会话与 PC 会话同为 .ximalaya.com 域 Cookie；
-        // www 与 m 两个用户信息接口都试（未登录实测均 401）。
-        for host in ["www.ximalaya.com", "m.ximalaya.com"] {
-            if let name = await verifyLogin(host: host, cookies: cookies) { return name }
+        let loginCookie = cookies.first { cookie in
+            let name = cookie.name.lowercased()
+            let isToken = name.contains("token") || name.contains("remember")
+            let alive = cookie.expiresDate.map { $0 > Date() } ?? true
+            return isToken && !cookie.value.isEmpty && alive
         }
-        return nil
+        // 路线 1：WebView 内同源 fetch。
+        if let webView, let name = await verifyInWebView(webView) {
+            return LoginCheck(nickname: name, detail: "页面接口核实通过")
+        }
+        // 路线 2：URLSession 手工带 Cookie（关默认 Cookie 管理防覆盖）。
+        if !cookies.isEmpty {
+            for host in ["m.ximalaya.com", "www.ximalaya.com"] {
+                if let name = await verifyLogin(host: host, cookies: cookies) {
+                    return LoginCheck(nickname: name, detail: "会话接口核实通过")
+                }
+            }
+        }
+        // 路线 3：登录 Cookie 存在即已登录（昵称接口解析不到时先用占位，
+        // 后续轮询接口通了会自动补上真昵称头像）。
+        if loginCookie != nil {
+            let name = (nickname?.isEmpty == false && nickname != "喜马拉雅用户")
+                ? nickname! : "喜马拉雅用户"
+            nickname = name
+            RunLog.info(.network, "喜马拉雅登录检测：登录 Cookie 存在，判定已登录")
+            return LoginCheck(nickname: name, detail: "登录凭证已保存")
+        }
+        return LoginCheck(nickname: nil,
+                          detail: cookies.isEmpty
+                              ? "未发现喜马拉雅会话"
+                              : "会话存在但无登录凭证（接口未通过）")
+    }
+
+    static func verifyLogin() async -> String? {
+        await checkLogin(webView: nil).nickname
+    }
+
+    /// 在登录 WebView 里同源 fetch 用户信息：浏览器自动带会话 Cookie，
+    /// 不受 App 侧 Cookie 拼接影响。相对路径与 m 域绝对地址都试。
+    private static func verifyInWebView(_ webView: WKWebView) async -> String? {
+        guard let host = webView.url?.host, host.contains("ximalaya.com") else { return nil }
+        let script = """
+        const urls = ['/revision/my/getCurrentUserInfo',
+                      'https://m.ximalaya.com/revision/my/getCurrentUserInfo',
+                      'https://www.ximalaya.com/revision/my/getCurrentUserInfo'];
+        for (const u of urls) {
+          try {
+            const r = await fetch(u, {credentials: 'include',
+                                      headers: {'Accept': 'application/json'}});
+            const t = await r.text();
+            if (t && t.includes('nickname')) return t;
+          } catch (e) {}
+        }
+        return '';
+        """
+        do {
+            let result = try await webView.callAsyncJavaScript(
+                script, arguments: [:], in: nil, in: .page)
+            guard let text = result as? String, !text.isEmpty,
+                  let data = text.data(using: .utf8) else { return nil }
+            return parseUserInfo(data)
+        } catch {
+            RunLog.info(.network, "喜马拉雅页面内登录核实失败：\(error.localizedDescription)")
+            return nil
+        }
     }
 
     private static func verifyLogin(host: String, cookies: [HTTPCookie]) async -> String? {
         guard let url = URL(string: "https://\(host)/revision/my/getCurrentUserInfo")
         else { return nil }
         var request = URLRequest(url: url)
+        request.timeoutInterval = 8
         request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://m.ximalaya.com/", forHTTPHeaderField: "Referer")
         request.setValue(cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; "),
                          forHTTPHeaderField: "Cookie")
+        // 关键修复：临时会话 + 关 Cookie 管理，否则 URLSession 用自己
+        // 的空 Cookie 存储覆盖上面手工设置的 Cookie 头，接口恒 401。
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpCookieStorage = nil
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
-            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return nil
-            }
-            if let ret = root["ret"] as? NSNumber, ret.intValue == 401 {
-                nickname = nil
-                return nil
-            }
-            let dataObject = (root["data"] as? [String: Any]) ?? root
-            let name = (dataObject["nickname"] as? String)
-                ?? (dataObject["nickName"] as? String)
-                ?? (dataObject["name"] as? String)
-            if let name, !name.isEmpty {
-                nickname = name
-                return name
-            }
-            RunLog.info(.network, "喜马拉雅登录核实：接口已响应但未解析到昵称")
-            return nil
+            let (data, _) = try await session.data(for: request)
+            return parseUserInfo(data)
         } catch {
-            RunLog.info(.network, "喜马拉雅登录核实失败：\(error.localizedDescription)")
+            RunLog.info(.network, "喜马拉雅登录核实失败（\(host)）：\(error.localizedDescription)")
             return nil
         }
+    }
+
+    /// 解析用户信息 JSON：昵称/头像在任意层级递归找，401 明确未登录
+    /// （不再顺手清掉已保存昵称，避免一时接口不通把登录态抹掉）。
+    private static func parseUserInfo(_ data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        if let dict = root as? [String: Any],
+           let ret = dict["ret"] as? NSNumber, ret.intValue == 401 {
+            return nil
+        }
+        guard let name = findString(in: root,
+                                    keys: ["nickname", "nickName", "userName", "name"]),
+              !name.isEmpty else { return nil }
+        nickname = name
+        if let avatar = findString(in: root,
+                                   keys: ["avatarUrl", "avatarURL", "avatar",
+                                          "profileImage", "smallLogo", "logoPic"]),
+           avatar.hasPrefix("http") {
+            avatarURL = avatar
+        }
+        return name
+    }
+
+    private static func findString(in object: Any, keys: [String]) -> String? {
+        if let dict = object as? [String: Any] {
+            for key in keys {
+                if let value = dict[key] as? String, !value.isEmpty { return value }
+            }
+            for value in dict.values {
+                if let found = findString(in: value, keys: keys) { return found }
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                if let found = findString(in: value, keys: keys) { return found }
+            }
+        }
+        return nil
     }
 
     /// 收听时长上报尝试：官方网页端未找到可用上报端点（候选实测
@@ -104,6 +211,7 @@ enum XimalayaAccountStore {
 
     static func logout() async {
         nickname = nil
+        avatarURL = nil
         let store = WKWebsiteDataStore.default()
         let records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
         let targets = records.filter { $0.displayName.contains("ximalaya") }
@@ -129,6 +237,8 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
     private let modeControl = UISegmentedControl(items: ["手机登录", "PC 扫码备选"])
     private var pollTimer: Timer?
     private var finished = false
+    private var checking = false
+    private var pendingManualCheck = false
     var onLoginFinished: (() -> Void)?
 
     init() {
@@ -203,7 +313,7 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
             systemItem: .close,
             primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
         loadLoginPage()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.checkLogin(manual: false) }
         }
     }
@@ -239,10 +349,15 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        // 登录成功后官方页通常跳回 m.ximalaya.com 首页，立刻核实一次。
-        if let host = webView.url?.host, host == "m.ximalaya.com" || host == "www.ximalaya.com" {
-            Task { @MainActor in await self.checkLogin(manual: false) }
+        // 路线 3 触发点：页面跳离登录页（官方登录成功跳回首页）
+        // 即立刻核实，不等轮询。
+        guard let url = webView.url, let host = url.host,
+              host.contains("ximalaya.com") else { return }
+        let onLoginPage = url.path.contains("login")
+        if !onLoginPage {
+            statusLabel.text = "已离开登录页，正在核实登录状态…"
         }
+        Task { @MainActor in await self.checkLogin(manual: false) }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -253,15 +368,32 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
 
     private func checkLogin(manual: Bool) async {
         guard !finished else { return }
-        if let nickname = await XimalayaAccountStore.verifyLogin() {
+        if checking {
+            // 手动点按不吞：正在检测时排队，当前轮结束立刻再查并反馈。
+            if manual {
+                pendingManualCheck = true
+                statusLabel.text = "正在检测登录状态…"
+            }
+            return
+        }
+        checking = true
+        if manual { statusLabel.text = "正在检测登录状态…" }
+        let result = await XimalayaAccountStore.checkLogin(webView: webView)
+        checking = false
+        if let nickname = result.nickname {
             finished = true
-            statusLabel.text = "登录成功：\(nickname)"
+            statusLabel.text = "登录成功：\(nickname)（\(result.detail)）"
             onLoginFinished?()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.dismiss(animated: true)
             }
-        } else if manual {
-            statusLabel.text = "还没检测到登录：先在上方官方页面完成手机号验证码登录，再点检查；页面异常可重新加载或切 PC 备选"
+            return
+        }
+        if manual || pendingManualCheck {
+            pendingManualCheck = false
+            statusLabel.text = "还没检测到登录（\(result.detail)）：确认上方官方页面已登录成功后，再点检查；页面异常可重新加载或切 PC 备选"
+        } else if webView.url?.path.contains("login") == false {
+            statusLabel.text = "等待登录完成…（\(result.detail)）"
         }
     }
 }
