@@ -36,6 +36,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
                                        target: self, action: #selector(openSettings))
         settings.accessibilityLabel = String(localized: "设置")
         navigationItem.rightBarButtonItem = settings
+        installGlassBackdrop(inNavigationBar: true) // 与齿轮并排
 
         var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         configuration.headerMode = .supplementary
@@ -52,7 +53,8 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         collectionView.delegate = self
         collectionView.backgroundColor = .clear
         // The last row keeps the breathing margin above the player chrome.
-        collectionView.contentInset.bottom = Theme.Layout.scrollBreathingMargin
+        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         view.addSubview(collectionView)
         adoptContentScrollView(collectionView)
 

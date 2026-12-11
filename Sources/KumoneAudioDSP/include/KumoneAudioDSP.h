@@ -21,4 +21,9 @@ uint32_t KumoneEqualizerLoad(float gains[KUMONE_EQUALIZER_BAND_COUNT],
 /// Restores the process-global store to transparent defaults. Intended for tests.
 void KumoneEqualizerReset(void);
 
+/// Publishes vocal-reduction strength (0 = off, 1 = full mid cancellation)
+/// from the UI thread; loaded lock-free on the audio thread.
+void KumoneVocalReductionPublish(float strength);
+float KumoneVocalReductionLoad(void);
+
 #endif

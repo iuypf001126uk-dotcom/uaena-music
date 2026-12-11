@@ -222,10 +222,12 @@ final class GlassBackdropView: UIView {
         dimView.isHidden = !show
         guard show else { return }
         imageView.alpha = CGFloat(min(max(ownParams?["opacity"] ?? settings.customBackgroundOpacity, 0), 1))
-        blurView.alpha = CGFloat(min(max(ownParams?["blur"] ?? settings.customBackgroundBlur, 0), 1))
+        // 本页玻璃透明度（逐页持久化）：越透，模糊与遮罩越弱，背景图越清晰。
+        let glass = min(max(ownParams?["glass"] ?? settings.glassTransparency, 0), 1)
+        blurView.alpha = CGFloat(min(max(ownParams?["blur"] ?? settings.customBackgroundBlur, 0), 1) * (1.15 - 0.55 * glass))
         let dark = traitCollection.userInterfaceStyle == .dark
-        // 暗化滑杆 + 0.08 保底遮罩：浅色压白、深色压黑。
-        let dim = min(max(ownParams?["dim"] ?? settings.customBackgroundDim, 0), 1) * 0.7 + 0.08
+        // 暗化滑杆 + 0.04 保底遮罩：浅色压白、深色压黑。
+        let dim = (min(max(ownParams?["dim"] ?? settings.customBackgroundDim, 0), 1) * 0.7 + 0.04) * (1.1 - 0.5 * glass)
         dimView.backgroundColor = (dark ? UIColor.black : UIColor.white).withAlphaComponent(CGFloat(dim))
     }
 
@@ -274,24 +276,65 @@ extension UIViewController {
     /// 页面级高透明底：铺一层丁香渐变背板并把 view 设为透明，替代
     /// systemBackground 实心底（深色下即纯黑）。在 viewDidLoad 最前面、
     /// 添加其它子视图之前调用；重复调用只铺一次。
-    func installGlassBackdrop() {
+    func installGlassBackdrop(inNavigationBar: Bool = false,
+                              buttonTopOffset: CGFloat = 8,
+                              buttonTrailingOffset: CGFloat = -14) {
         view.backgroundColor = .clear
+        // 背景图全面屏：延伸到状态栏、导航栏、搜索栏与底栏之下。
+        edgesForExtendedLayout = .all
+        extendedLayoutIncludesOpaqueBars = true
         let key = String(describing: type(of: self))
         if let existing = view.subviews.first(where: { $0 is GlassBackdropView }) as? GlassBackdropView {
             existing.backgroundKey = key
-            return
+            view.sendSubviewToBack(existing)
+        } else {
+            let backdrop = GlassBackdropView()
+            backdrop.backgroundKey = key
+            backdrop.translatesAutoresizingMaskIntoConstraints = false
+            view.insertSubview(backdrop, at: 0)
+            NSLayoutConstraint.activate([
+                backdrop.topAnchor.constraint(equalTo: view.topAnchor),
+                backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ])
         }
-        let backdrop = GlassBackdropView()
-        backdrop.backgroundKey = key
-        backdrop.frame = view.bounds
-        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.insertSubview(backdrop, at: 0)
-        installBackgroundCustomizeButton(key: key)
+        if inNavigationBar {
+            installBackgroundCustomizeBarButton(key: key)
+        } else {
+            installBackgroundCustomizeButton(key: key, topOffset: buttonTopOffset,
+                                             trailingOffset: buttonTrailingOffset)
+        }
+    }
+
+    /// 导航栏右上角定制按钮：与已有搜索/齿轮并排，不重叠、不遮内容。
+    private func installBackgroundCustomizeBarButton(key: String) {
+        var items = navigationItem.rightBarButtonItems ?? []
+        guard !items.contains(where: { $0.accessibilityIdentifier == "background-customize" }) else { return }
+        let item = UIBarButtonItem(
+            image: UIImage(systemName: "photo.on.rectangle.angled"),
+            primaryAction: UIAction { [weak self] _ in self?.presentBackgroundCustomize(key: key) })
+        item.accessibilityLabel = String(localized: "自定义背景")
+        item.accessibilityIdentifier = "background-customize"
+        items.append(item)
+        navigationItem.rightBarButtonItems = items
+    }
+
+    private func presentBackgroundCustomize(key: String) {
+        let panel = BackgroundCustomizeViewController(key: key)
+        panel.modalPresentationStyle = .pageSheet
+        if let sheet = panel.sheetPresentationController {
+            sheet.detents = [.medium()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(panel, animated: true)
     }
 
     /// 右上角玻璃图标按钮：点开本页面/弹窗的背景定制小面板
     /// （选图、透明度/模糊/暗化、玻璃透明度、恢复默认）。
-    private func installBackgroundCustomizeButton(key: String) {
+    private func installBackgroundCustomizeButton(key: String, topOffset: CGFloat = 8,
+                                                  trailingOffset: CGFloat = -14) {
+        guard !view.subviews.contains(where: { $0.accessibilityIdentifier == "background-customize" }) else { return }
         let button = UIButton(type: .custom)
         button.setImage(UIImage(systemName: "photo.on.rectangle.angled",
                                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)),
@@ -306,21 +349,18 @@ extension UIViewController {
         button.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            let panel = BackgroundCustomizeViewController(key: key)
-            panel.modalPresentationStyle = .pageSheet
-            if let sheet = panel.sheetPresentationController {
-                sheet.detents = [.medium()]
-                sheet.prefersGrabberVisible = true
-            }
-            self.present(panel, animated: true)
+            self?.presentBackgroundCustomize(key: key)
         }, for: .touchUpInside)
         view.addSubview(button)
+        // 内容视图常在 install 之后添加，异步置顶保证按钮可见可点。
+        DispatchQueue.main.async { [weak view, weak button] in
+            if let view, let button { view.bringSubviewToFront(button) }
+        }
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: 36),
             button.heightAnchor.constraint(equalToConstant: 36),
-            button.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
-            button.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            button.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: trailingOffset),
+            button.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: topOffset),
         ])
     }
 }
@@ -337,6 +377,7 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
             "opacity": settings.customBackgroundOpacity,
             "blur": settings.customBackgroundBlur,
             "dim": settings.customBackgroundDim,
+            "glass": settings.glassTransparency,
         ]
         super.init(nibName: nil, bundle: nil)
     }
@@ -350,9 +391,14 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
         view.backgroundColor = .clear
         let backdrop = GlassBackdropView()
         backdrop.backgroundKey = key
-        backdrop.frame = view.bounds
-        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(backdrop, at: 0)
+        NSLayoutConstraint.activate([
+            backdrop.topAnchor.constraint(equalTo: view.topAnchor),
+            backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
 
         func label(_ text: String) -> UILabel {
             let label = UILabel()
@@ -397,8 +443,9 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
             slider(String(localized: "背景暗化"), value: params["dim"] ?? 0.18) { [weak self] in
                 self?.update("dim", $0)
             },
-            slider(String(localized: "玻璃透明度"), value: SettingsManager.shared.glassTransparency) {
-                SettingsManager.shared.glassTransparency = $0
+            slider(String(localized: "玻璃透明度（本页）"),
+                   value: params["glass"] ?? SettingsManager.shared.glassTransparency) { [weak self] in
+                self?.update("glass", $0)
             },
             button(String(localized: "恢复默认（跟随全局）"), destructive: true) { [weak self] in
                 guard let self else { return }
@@ -442,7 +489,9 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
             DispatchQueue.main.async {
                 CustomBackgroundStore.save(image, for: key)
                 CustomBackgroundStore.setParams(
-                    CustomBackgroundStore.params(for: key) ?? ["opacity": 0.85, "blur": 0.35, "dim": 0.18],
+                    CustomBackgroundStore.params(for: key)
+                        ?? ["opacity": 0.85, "blur": 0.35, "dim": 0.18,
+                            "glass": SettingsManager.shared.glassTransparency],
                     for: key)
             }
         }

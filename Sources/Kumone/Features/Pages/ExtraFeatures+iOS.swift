@@ -105,17 +105,19 @@ private func extraMakeButton(_ title: String, symbol: String? = nil,
     config.title = title
     if let symbol {
         config.image = UIImage(systemName: symbol)
-        config.imagePadding = 6
+        config.imagePadding = 4
     }
     config.cornerStyle = .capsule
-    config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+    config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
     config.titleLineBreakMode = .byTruncatingTail
     config.baseBackgroundColor = prominent
         ? UIColor.systemPink.withAlphaComponent(0.42)
         : UIColor.white.withAlphaComponent(0.20)
     config.baseForegroundColor = prominent ? .white : .label
     let button = UIButton(configuration: config)
-    button.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+    button.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+    button.titleLabel?.adjustsFontSizeToFitWidth = true
+    button.titleLabel?.minimumScaleFactor = 0.75
     button.titleLabel?.numberOfLines = 1
     button.titleLabel?.lineBreakMode = .byTruncatingTail
     button.heightAnchor.constraint(equalToConstant: 54).isActive = true
@@ -663,9 +665,9 @@ final class ShazamRecognizeViewController: UIViewController, SHSessionDelegate {
 
 // MARK: - 3. 本地 K 歌
 
-/// 本地 K 歌页：大字歌词跟唱 + 录音/回放 + 原唱控制。
-/// 诚实说明：这里没有多人实时房间（那需要服务器），「伴奏模式」只是
-/// 降低原唱音量方便跟唱，并非真人声消除；界面里已写清。
+/// 本地 K 歌页：大字歌词跟唱 + 录音/回放 + 原唱控制 + 逐句评分。
+/// 伴奏模式是中置声道抵消的人声削弱（非完美消除）；多人实时房间
+/// 需要服务器，本地没有，界面里已写清。
 @MainActor
 /// 音高线视图：实时画最近音高轨迹（自实现，算法思路参考开源音高检测
 /// 项目 Beethoven/Tuna 的自相关法，登记见 docs/OPEN-SOURCE.md）。
@@ -804,7 +806,7 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
     private let playbackButton = extraMakeButton("回放录音", symbol: "play.circle", prominent: false)
     private let accompanimentSwitch = UISwitch()
     private let accompanimentNote = extraMakeLabel(
-        "伴奏模式（实验）：开启后只会把原唱音量调低，方便你跟唱；这不是真人声消除，原唱人声仍能听到。",
+        "伴奏模式：中置声道抵消削弱原唱人声（低频保留），不是完美消除，混响与和声仍能听到；单声道或当前音源不支持处理时无效。",
         size: 12, color: .secondaryLabel)
     private let roomNote = extraMakeLabel(
         "多人实时 K 歌房需要服务器支持，当前版本只有本地跟唱与录音。",
@@ -814,6 +816,12 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
     private var recordingPlayer: AVAudioPlayer?
     private let pitchView = KaraokePitchView()
     private let scoreLabel = extraMakeLabel("", size: 16, weight: .bold, alignment: .center)
+    private let totalScoreLabel = extraMakeLabel("", size: 15, weight: .semibold, alignment: .center)
+    private let lineScorePopup = extraMakeLabel("", size: 30, weight: .heavy, alignment: .center)
+    /// 逐句评分状态：当前句音高样本（带播放进度）、已完成句分数。
+    private var scoringLineIndex: Int?
+    private var linePitchSamples: [(progress: Double, midi: Double)] = []
+    private var finishedLineScores: [(text: String, score: Int)] = []
     private let presetControl = UISegmentedControl(items: ["原声", "KTV", "录音棚", "舞台"])
     private let pitchSlider = UISlider()
     private let speedSlider = UISlider()
@@ -826,7 +834,6 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
     private var recordingURL: URL?
     private var isRecording = false
     private var refreshTimer: Timer?
-    private var volumeBeforeAccompaniment: Float?
 
     @objc private func closeKaraoke() {
         if navigationController?.presentingViewController != nil,
@@ -861,7 +868,7 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
         ])
 
         let switchRow = UIStackView(arrangedSubviews: [
-            extraMakeLabel("伴奏模式（实验）", size: 15, weight: .semibold),
+            extraMakeLabel("伴奏模式（人声削弱）", size: 15, weight: .semibold),
             accompanimentSwitch,
         ])
         switchRow.axis = .horizontal
@@ -891,6 +898,15 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
             slider.minimumValue = min
             slider.maximumValue = max
             slider.value = value
+            // 正常尺寸圆钮（系统默认在新系统上过大）。
+            let thumb = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { context in
+                UIColor.white.setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 18, height: 18))
+                UIColor.black.withAlphaComponent(0.12).setStroke()
+                context.cgContext.strokeEllipse(in: CGRect(x: 1.5, y: 1.5, width: 17, height: 17))
+            }
+            slider.setThumbImage(thumb, for: .normal)
+            slider.setThumbImage(thumb, for: .highlighted)
             let row = UIStackView(arrangedSubviews: [
                 extraMakeLabel(title, size: 14, weight: .semibold), slider,
             ])
@@ -906,7 +922,7 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
         let shareButton = extraMakeButton("保存/分享录音", symbol: "square.and.arrow.up", prominent: false)
         shareButton.addAction(UIAction { [weak self] _ in self?.shareRecording() }, for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [
-            songLabel, artistLabel, lyricCard, pitchView, scoreLabel, buttonRow, statusLabel,
+            songLabel, artistLabel, lyricCard, pitchView, totalScoreLabel, scoreLabel, buttonRow, statusLabel,
             presetControl,
             sliderRow("升降调", pitchSlider, min: -6, max: 6, value: 0),
             sliderRow("变速", speedSlider, min: 0.7, max: 1.3, value: 1),
@@ -934,6 +950,13 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
             stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -20),
         ])
+        lineScorePopup.alpha = 0
+        lineScorePopup.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(lineScorePopup)
+        NSLayoutConstraint.activate([
+            lineScorePopup.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            lineScorePopup.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 150),
+        ])
         refresh()
     }
 
@@ -952,7 +975,7 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
         refreshTimer = nil
         if isRecording { stopRecording() }
         recordingPlayer?.stop()
-        restoreVolumeIfNeeded()
+        AudioSpectrum.setVocalReduction(0)
         accompanimentSwitch.isOn = false
     }
 
@@ -975,27 +998,22 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
             return
         }
         let index = lyrics.activeIndex(at: player.progress) ?? 0
+        if isRecording { updateLineScoring() }
         previousLyricLabel.text = index > 0 ? lyrics.lines[index - 1].text : ""
         currentLyricLabel.text = lyrics.lines[index].text
         nextLyricLabel.text = index + 1 < lyrics.lines.count ? lyrics.lines[index + 1].text : ""
     }
 
     private func accompanimentChanged() {
-        let player = PlayerService.shared
         if accompanimentSwitch.isOn {
-            volumeBeforeAccompaniment = player.volume
-            player.volume = min(player.volume, 0.35)
-            statusLabel.text = "伴奏模式已开：原唱音量已调低（非真人声消除）"
+            // 中置声道抵消，强度 0.85：人声明显变弱，低频保留。
+            AudioSpectrum.setVocalReduction(0.85)
+            statusLabel.text = AudioSpectrum.shared.vocalReductionAvailable
+                ? "伴奏模式已开：原唱人声已削弱（非完美消除）"
+                : "伴奏模式已开，但当前音源不支持音频处理（或单声道），可能听不出变化；换一首歌再试"
         } else {
-            restoreVolumeIfNeeded()
-            statusLabel.text = "伴奏模式已关：原唱音量已恢复"
-        }
-    }
-
-    private func restoreVolumeIfNeeded() {
-        if let volume = volumeBeforeAccompaniment {
-            PlayerService.shared.volume = volume
-            volumeBeforeAccompaniment = nil
+            AudioSpectrum.setVocalReduction(0)
+            statusLabel.text = "伴奏模式已关：原唱人声已恢复"
         }
     }
 
@@ -1039,6 +1057,10 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
             isRecording = true
             pitchSamples = []
             scoreLabel.text = ""
+            totalScoreLabel.text = "累计 0 分 · 已唱 0 句"
+            scoringLineIndex = nil
+            linePitchSamples = []
+            finishedLineScores = []
             startPitchDetection()
             recordButton.configuration?.title = "停止录音"
             statusLabel.text = "正在录音…跟着歌词唱吧"
@@ -1059,6 +1081,8 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
                 self.pitchSamples.append(midi)
                 if self.pitchSamples.count > 160 { self.pitchSamples.removeFirst() }
                 self.pitchView.samples = self.pitchSamples
+                self.linePitchSamples.append((PlayerService.shared.progress, midi))
+                self.updateLineScoring()
             }
         }
         engine.prepare()
@@ -1066,24 +1090,85 @@ final class KaraokeViewController: UIViewController, AVAudioRecorderDelegate, AV
         pitchEngine = engine
     }
 
+    /// 逐句评分：歌词行切换时给上一句打分并弹出分数（全民K歌式）。
+    /// 算法（娱乐评分，无原唱参考旋律）：有声比例 45% + 音高稳定性
+    /// （相邻样本音高差）35% + 与歌词时间轴对齐度（首个有声样本离
+    /// 句首的延迟）20%。
+    private func updateLineScoring() {
+        guard isRecording, let lyrics = PlayerService.shared.lyrics,
+              lyrics.hasUsableLyrics else { return }
+        let index = lyrics.activeIndex(at: PlayerService.shared.progress)
+        if scoringLineIndex == nil {
+            scoringLineIndex = index
+            return
+        }
+        guard let current = scoringLineIndex, index != current else { return }
+        if lyrics.lines.indices.contains(current) {
+            finalizeLine(lyrics.lines[current])
+        }
+        scoringLineIndex = index
+        if let index, lyrics.lines.indices.contains(index) {
+            let lineStart = lyrics.lines[index].time
+            linePitchSamples = linePitchSamples.filter { $0.progress >= lineStart }
+        } else {
+            linePitchSamples = []
+        }
+    }
+
+    private func finalizeLine(_ line: LyricLine) {
+        let samples = linePitchSamples.filter { $0.progress >= line.time - 0.3 && $0.progress <= line.end + 0.5 }
+        let voiced = samples.filter { $0.midi > 0 }
+        guard samples.count >= 4, !voiced.isEmpty else { return }
+        let voicedRatio = Double(voiced.count) / Double(samples.count)
+        var diffs: [Double] = []
+        for i in 1..<voiced.count {
+            diffs.append(min(abs(voiced[i].midi - voiced[i - 1].midi), 4))
+        }
+        let meanDiff = diffs.isEmpty ? 0 : diffs.reduce(0, +) / Double(diffs.count)
+        let stability = max(0, 1 - meanDiff / 2.5)
+        let firstVoicedDelay = max(0, (voiced.first?.progress ?? line.time) - line.time)
+        let alignment = max(0, 1 - firstVoicedDelay / 2.0)
+        let score = Int(min(100, max(0, voicedRatio * 45 + stability * 35 + alignment * 20)))
+        finishedLineScores.append((line.text, score))
+        let total = finishedLineScores.reduce(0) { $0 + $1.score }
+        let average = total / max(finishedLineScores.count, 1)
+        totalScoreLabel.text = "累计 \(total) 分 · 已唱 \(finishedLineScores.count) 句 · 平均 \(average) 分"
+        let verdict = score >= 90 ? "完美" : score >= 80 ? "不错" : score >= 65 ? "加油" : "再接再厉"
+        lineScorePopup.text = "\(score) 分 · \(verdict)"
+        lineScorePopup.textColor = score >= 80 ? .systemGreen : score >= 65 ? .systemOrange : .secondaryLabel
+        lineScorePopup.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
+        UIView.animate(withDuration: 0.25) {
+            self.lineScorePopup.alpha = 1
+            self.lineScorePopup.transform = .identity
+        } completion: { _ in
+            UIView.animate(withDuration: 0.4, delay: 0.9) { self.lineScorePopup.alpha = 0 }
+        }
+    }
+
     private func stopPitchDetectionAndScore() {
         pitchEngine?.inputNode.removeTap(onBus: 0)
         pitchEngine?.stop()
         pitchEngine = nil
-        let voiced = pitchSamples.filter { $0 > 0 }
-        guard pitchSamples.count > 20, !voiced.isEmpty else {
+        // 收尾当前句，再出总成绩单（总分/评级/每句分数）。
+        if let lyrics = PlayerService.shared.lyrics, lyrics.hasUsableLyrics,
+           let current = scoringLineIndex, lyrics.lines.indices.contains(current) {
+            finalizeLine(lyrics.lines[current])
+            scoringLineIndex = nil
+        }
+        guard !finishedLineScores.isEmpty else {
             scoreLabel.text = "成绩单：录音太短或没检测到人声，再唱一段吧"
             return
         }
-        // 娱乐评分：有声比例 + 音高稳定性（无原唱参考旋律，不冒充专业评分）。
-        let voicedRatio = Double(voiced.count) / Double(pitchSamples.count)
-        let mean = voiced.reduce(0, +) / Double(voiced.count)
-        let variance = voiced.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(voiced.count)
-        let stability = max(0, 1 - sqrt(variance) / 6)
-        let score = Int(min(100, max(0, (voicedRatio * 55 + stability * 45))))
-        let grade = score >= 90 ? "S" : score >= 80 ? "A" : score >= 70 ? "B" : score >= 60 ? "C" : "D"
-        scoreLabel.text = "成绩单：\(score) 分 · 评级 \(grade)（娱乐评分）"
-        RunLog.info(.playback, "K歌完成 评分\(score) 评级\(grade)")
+        let total = finishedLineScores.reduce(0) { $0 + $1.score }
+        let average = total / finishedLineScores.count
+        let grade = average >= 90 ? "S" : average >= 80 ? "A" : average >= 70 ? "B" : average >= 60 ? "C" : "D"
+        totalScoreLabel.text = "累计 \(total) 分 · 已唱 \(finishedLineScores.count) 句 · 平均 \(average) 分"
+        let lines = finishedLineScores.enumerated()
+            .map { "第\($0.offset + 1)句 \($0.element.score)分：\($0.element.text)" }
+            .joined(separator: "\n")
+        scoreLabel.numberOfLines = 0
+        scoreLabel.text = "成绩单：总分 \(total) · 平均 \(average) 分 · 评级 \(grade)（娱乐评分）\n\(lines)"
+        RunLog.info(.playback, "K歌完成 总分\(total) 平均\(average) 评级\(grade) 句数\(finishedLineScores.count)")
     }
 
     private func shareRecording() {

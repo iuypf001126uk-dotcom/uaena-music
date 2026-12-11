@@ -76,7 +76,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        installGlassBackdrop() // 高透明丁香渐变底（深色不纯黑）
+        installGlassBackdrop(inNavigationBar: true) // 全面屏背景+右上角定制按钮
         definesPresentationContext = true
         configureSearchController()
         configureCollectionView()
@@ -102,6 +102,11 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         searchController.searchBar.text = model.trimmedQuery
         searchController.searchBar.returnKeyType = .search
         searchController.searchBar.searchTextField.accessibilityIdentifier = "searchField"
+        // 搜索栏透明玻璃：背景图延伸到搜索栏与状态栏之下透出来。
+        searchController.searchBar.backgroundImage = UIImage()
+        searchController.searchBar.barTintColor = .clear
+        searchController.searchBar.searchTextField.backgroundColor =
+            UIColor.white.withAlphaComponent(0.20)
         navigationItem.searchController = searchController
         // Pinned under the title: the empty page has nothing to scroll that
         // would reveal a collapsed field.

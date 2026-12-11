@@ -7,6 +7,38 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## 0.5.7 - 2026-12-11
+
+### Fixed
+
+- **Custom background coverage**: 推荐/探索/搜索/音乐库/播放页 now all have the top-right customize button (beside search/gear, verified page by page); the image fills the whole screen under the status bar, search bar and bottom bars, and the navigation/search bars are transparent glass.
+- **Search rows**: the bright white row borders are now a faint glass stroke.
+- **Now playing transparency**: artwork wash alpha cut from 0.80 to 0.30 so the custom background shows through.
+- **Bottom clearance**: home/explore/library lists clear both floating bars.
+- **Karaoke controls**: button titles no longer truncate, slider thumbs are normal size.
+
+### Added
+
+- **Per-page transparency**: every page/popup customize panel stores background image, opacity/blur/dim and glass transparency per page, falling back to the global background.
+- **Accompaniment vocal reduction**: real mid-channel cancellation (low frequencies preserved) in the playback tap instead of just lowering volume; mono/untappable sources show an honest notice.
+- **Per-line karaoke scoring**: each lyric line pops a score with a verdict, cumulative total updates live, and the final report lists total, grade and every line score.
+
+---
+
+### 修复
+
+- **自定义背景覆盖**：推荐/探索/搜索/音乐库/播放页全部加右上角定制按钮（与搜索/齿轮并排，逐页核对）；背景图全面屏铺满到状态栏、搜索栏与底栏之下，导航栏与搜索栏改透明玻璃。
+- **搜索行白线**：行边框白线改极淡玻璃描边。
+- **播放页透明度**：封面取色罩层不透明度从 0.80 降到 0.30，自定义背景图清晰透出。
+- **底栏遮挡**：推荐/探索/音乐库列表底部留足双层底栏高度。
+- **K 歌控件**：三按钮文字完整显示，滑杆圆钮改正常尺寸。
+
+### 新增
+
+- **逐页透明度**：每个页面/弹窗定制面板按页保存背景图、透明度/模糊/暗化与玻璃透明度，未定制跟随全局。
+- **伴奏人声削弱**：播放 tap 内真中置声道抵消（保留低频），不再只是调低音量；单声道/不支持处理的音源如实提示。
+- **K 歌逐句评分**：每句唱完弹出分数与评语，累计总分实时显示，唱完出总成绩单（总分/评级/每句分数）。
+
 ## 0.5.6 - 2026-12-11
 
 ### Fixed

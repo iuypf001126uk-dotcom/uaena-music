@@ -69,7 +69,7 @@ extension UINavigationController {
         // separator; the lilac backdrop and content show through.
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
-        appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        appearance.backgroundEffect = nil // 全透明，让自定义背景图透出
         appearance.backgroundColor = .clear
         appearance.shadowColor = .clear
         navigation.navigationBar.standardAppearance = appearance
@@ -77,7 +77,7 @@ extension UINavigationController {
         // At the scroll edge the bar is fully transparent glass.
         let edge = UINavigationBarAppearance()
         edge.configureWithTransparentBackground()
-        edge.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        edge.backgroundEffect = nil
         edge.backgroundColor = .clear
         edge.shadowColor = .clear
         navigation.navigationBar.scrollEdgeAppearance = edge

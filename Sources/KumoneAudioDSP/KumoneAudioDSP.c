@@ -74,3 +74,17 @@ void KumoneEqualizerReset(void) {
     float gains[KUMONE_EQUALIZER_BAND_COUNT] = {0};
     KumoneEqualizerPublish(gains, 0, true);
 }
+
+static _Atomic(uint32_t) vocalReductionBits = 0;
+
+void KumoneVocalReductionPublish(float strength) {
+    if (strength < 0) strength = 0;
+    if (strength > 1) strength = 1;
+    atomic_store_explicit(&vocalReductionBits, bitsFromFloat(strength),
+                          memory_order_release);
+}
+
+float KumoneVocalReductionLoad(void) {
+    return floatFromBits(
+        atomic_load_explicit(&vocalReductionBits, memory_order_acquire));
+}

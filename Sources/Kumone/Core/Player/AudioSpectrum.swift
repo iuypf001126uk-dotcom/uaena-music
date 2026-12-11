@@ -2,6 +2,7 @@ import Accelerate
 import AVFoundation
 import Combine
 import Foundation
+import KumoneAudioDSP
 import MediaToolbox
 
 /// Real-time band levels pulled out of the playing audio.
@@ -70,6 +71,13 @@ final class AudioSpectrum: ObservableObject {
 
     /// True while the tap is actually delivering samples for the current track.
     var isLive: Bool { activeStore.isLive }
+
+    /// 人声削弱（伴奏）：中置声道抵消强度，0 关。经播放 tap 实时作用于
+    /// AVPlayer 播放流；引擎/AutoMix 路径与单声道音源不生效，界面需提示。
+    nonisolated static func setVocalReduction(_ strength: Float) {
+        KumoneVocalReductionPublish(strength)
+    }
+    var vocalReductionAvailable: Bool { tapState == .tapped }
 
     /// What is known about the current track's tap.
     ///
@@ -210,6 +218,8 @@ private final class SpectrumStore: @unchecked Sendable {
     /// The same tap performs both jobs: shape the PCM first, then analyze what
     /// the listener will actually hear. It owns only preallocated storage.
     private let equalizer = GraphicEqualizerDSP()
+    /// 人声削弱低频保留的一阶低通状态（中置低频不抵消，保住贝斯/底鼓）。
+    private var vocalLowMid: Float = 0
     #endif
 
     /// Band definitions resolved to bin indices for the current sample rate.
@@ -442,7 +452,10 @@ private final class SpectrumStore: @unchecked Sendable {
                              shapes: Bool = true) {
         guard frames > 0 else { return }
         #if os(iOS)
-        if shapes { equalizer.process(bufferList, frames: frames) }
+        if shapes {
+            equalizer.process(bufferList, frames: frames)
+            applyVocalReduction(bufferList, frames: frames)
+        }
         #endif
         let abl = UnsafeMutableAudioBufferListPointer(bufferList)
         guard let first = abl.first, let raw = first.mData else { return }
@@ -476,6 +489,48 @@ private final class SpectrumStore: @unchecked Sendable {
             offset += n
         }
     }
+
+    #if os(iOS)
+    /// 中边处理人声削弱：mid=(L+R)/2 多为人声，side=(L-R)/2 多为伴奏；
+    /// mid 高频部分按强度抵消、低频（约 150Hz 以下）保留。
+    /// 单声道直接跳过（无中边可分）。音频线程：无分配、无锁。
+    private func applyVocalReduction(_ bufferList: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
+        let strength = KumoneVocalReductionLoad()
+        guard strength > 0.01, channelCount >= 2, frames > 0 else { return }
+        let abl = UnsafeMutableAudioBufferListPointer(bufferList)
+        // 一阶低通系数，截止约 150Hz。
+        let a = Float(1 - exp(-2 * Double.pi * 150 / max(sampleRate, 8000)))
+        if isInterleaved {
+            guard let first = abl.first, let raw = first.mData else { return }
+            let floatCount = Int(first.mDataByteSize) / MemoryLayout<Float>.size
+            let count = min(frames, floatCount / channelCount)
+            let src = raw.bindMemory(to: Float.self, capacity: floatCount)
+            for i in 0..<count {
+                let l = src[i * channelCount], r = src[i * channelCount + 1]
+                let mid = (l + r) * 0.5, side = (l - r) * 0.5
+                vocalLowMid += a * (mid - vocalLowMid)
+                let keptMid = vocalLowMid + (mid - vocalLowMid) * (1 - strength)
+                src[i * channelCount] = keptMid + side
+                src[i * channelCount + 1] = keptMid - side
+            }
+        } else {
+            guard abl.count >= 2, let rawL = abl[0].mData, let rawR = abl[1].mData else { return }
+            let countL = Int(abl[0].mDataByteSize) / MemoryLayout<Float>.size
+            let countR = Int(abl[1].mDataByteSize) / MemoryLayout<Float>.size
+            let count = min(frames, countL, countR)
+            let left = rawL.bindMemory(to: Float.self, capacity: countL)
+            let right = rawR.bindMemory(to: Float.self, capacity: countR)
+            for i in 0..<count {
+                let l = left[i], r = right[i]
+                let mid = (l + r) * 0.5, side = (l - r) * 0.5
+                vocalLowMid += a * (mid - vocalLowMid)
+                let keptMid = vocalLowMid + (mid - vocalLowMid) * (1 - strength)
+                left[i] = keptMid + side
+                right[i] = keptMid - side
+            }
+        }
+    }
+    #endif
 
     /// One FFT over `ring`, folded into the published levels.
     private func analyze(blockFrames: Int) {

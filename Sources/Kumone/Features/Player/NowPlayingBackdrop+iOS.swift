@@ -17,7 +17,7 @@ final class NowPlayingBackdropView: UIView {
         base.startPoint = CGPoint(x: 0, y: 0)
         base.endPoint = CGPoint(x: 1, y: 1)
         glow.type = .radial
-        glow.colors = [UIColor.white.withAlphaComponent(0.28).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
+        glow.colors = [UIColor.white.withAlphaComponent(0.12).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
         glow.startPoint = CGPoint(x: 0.5, y: 0.5)
         glow.endPoint = CGPoint(x: 1, y: 1)
         shade.colors = [UIColor.white.withAlphaComponent(0.10).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
@@ -51,7 +51,7 @@ final class NowPlayingBackdropView: UIView {
         vivid.getRed(&r, green: &g, blue: &bl, alpha: &a)
         return UIColor(red: r * 0.72 + 0.72 * 0.28,
                        green: g * 0.72 + 0.62 * 0.28,
-                       blue: bl * 0.72 + 0.95 * 0.28, alpha: 0.80)
+                       blue: bl * 0.72 + 0.95 * 0.28, alpha: 0.30) // 取色罩层大幅降不透明度，自定义图透出
     }
 
     func setColors(_ colors: ArtworkColors, animated: Bool) {
@@ -103,7 +103,7 @@ final class NowPlayingKaraokeBackdropView: UIView {
         base.startPoint = .zero
         base.endPoint = CGPoint(x: 1, y: 1)
         imageBreathe.contentsGravity = .resizeAspectFill
-        imageBreathe.opacity = 0.62
+        imageBreathe.opacity = 0.38
         imageSway.addSublayer(imageBreathe)
         for glow in [glowOne, glowTwo] {
             glow.type = .radial
@@ -115,7 +115,7 @@ final class NowPlayingKaraokeBackdropView: UIView {
         glowTwoX.addSublayer(glowTwo)
         glowOneX.compositingFilter = "plusL"
         glowTwoX.compositingFilter = "plusL"
-        shade.colors = [UIColor.black.withAlphaComponent(0.16).cgColor, UIColor.black.withAlphaComponent(0.5).cgColor]
+        shade.colors = [UIColor.black.withAlphaComponent(0.05).cgColor, UIColor.black.withAlphaComponent(0.22).cgColor]
         for sublayer in [base, imageSway, glowOneX, glowTwoX, shade] { layer.addSublayer(sublayer) }
         applyColors()
     }

@@ -33,7 +33,7 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
         search.accessibilityLabel = String(localized: "搜索歌曲、歌手、专辑、歌单")
         navigationItem.rightBarButtonItem = search
         navigationItem.largeTitleDisplayMode = .always
-        view.backgroundColor = .clear
+        installGlassBackdrop(inNavigationBar: true) // 与搜索按钮并排
 
         let configuration = UICollectionViewCompositionalLayoutConfiguration()
         configuration.interSectionSpacing = 20
@@ -71,7 +71,8 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
         collectionView = ShelfCollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.contentInset.bottom = 20 + IOSPageMetrics.playerClearance
+        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         collectionView.register(ChipCell.self, forCellWithReuseIdentifier: ChipCell.reuseIdentifier)
         collectionView.register(CoverCardCell.self, forCellWithReuseIdentifier: CoverCardCell.reuseIdentifier)
         collectionView.register(ToplistCardCell.self, forCellWithReuseIdentifier: ToplistCardCell.reuseIdentifier)

@@ -85,6 +85,8 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "nowPlayingPage"
         view.addPinnedSubview(GlassBackdropView())
+        // 自定义背景+透明度入口（右上角，避开右上功能按钮组）。
+        installGlassBackdrop(buttonTopOffset: 20, buttonTrailingOffset: -176)
         view.addPinnedSubview(backdrop)
         view.addPinnedSubview(karaokeBackdrop)
         karaokeBackdrop.isHidden = true

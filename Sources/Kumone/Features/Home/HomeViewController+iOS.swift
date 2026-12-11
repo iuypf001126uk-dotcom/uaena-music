@@ -66,13 +66,14 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         super.viewDidLoad()
         navigationItem.title = String(localized: "推荐")
         navigationItem.largeTitleDisplayMode = .always
-        view.backgroundColor = .clear
+        installGlassBackdrop(inNavigationBar: true) // 自定义背景+透明度入口（右上角）
 
         collectionView = ShelfCollectionView(frame: .zero, collectionViewLayout: makeLayout())
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.contentInset.bottom = Theme.Layout.sectionSpacing + Theme.Layout.contentInset - 8
-            + IOSPageMetrics.playerClearance
+        // 底部留足播放胶囊+导航胶囊完整高度，末行不被底栏遮挡。
+        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         collectionView.register(FeatureCardCell.self, forCellWithReuseIdentifier: FeatureCardCell.reuseIdentifier)
         collectionView.register(ModeTileCell.self, forCellWithReuseIdentifier: ModeTileCell.reuseIdentifier)
         collectionView.register(CoverCardCell.self, forCellWithReuseIdentifier: CoverCardCell.reuseIdentifier)

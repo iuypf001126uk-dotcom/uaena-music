@@ -305,8 +305,8 @@ enum GlassStyle {
     static func cardStroke() -> UIColor {
         UIColor { traits in
             traits.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(0.38)
-                : UIColor.white.withAlphaComponent(0.80)
+                ? UIColor.white.withAlphaComponent(0.16)
+                : UIColor.white.withAlphaComponent(0.22)
         }
     }
 
@@ -351,7 +351,7 @@ enum GlassStyle {
         var background = UIBackgroundConfiguration.listGroupedCell()
         background.backgroundColor = cardFill()
         background.strokeColor = cardStroke()
-        background.strokeWidth = 0.7
+        background.strokeWidth = 0.5
         cell.backgroundConfiguration = background
     }
 }
