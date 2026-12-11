@@ -81,7 +81,7 @@ final class NowPlayingCompactHeader: UIView {
         super.init(frame: frame)
         fixedSize(slot, Self.slotSize)
         slotArtwork.isUserInteractionEnabled = false
-        slotArtwork.cornerRadius = 12
+        slotArtwork.cornerRadius = 16
         slotArtwork.shadowRadius = 10
         slotArtwork.shadowOpacity = 0.22
         slotArtwork.scalesWhenPaused = false
@@ -360,7 +360,7 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         guard target.width > 0 else { return }
         floatingArtwork.bounds = CGRect(origin: .zero, size: target.size)
         floatingArtwork.center = CGPoint(x: expandedShown ? bounds.midX : target.midX, y: target.midY)
-        floatingArtwork.cornerRadius = expandedShown ? 18 : 12
+        floatingArtwork.cornerRadius = expandedShown ? 20 : 16
         floatingArtwork.shadowRadius = expandedShown ? 36 : 10
         floatingArtwork.shadowOpacity = expandedShown ? 0.45 : 0.22
         floatingArtwork.layoutIfNeeded()
