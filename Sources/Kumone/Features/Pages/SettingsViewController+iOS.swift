@@ -686,6 +686,12 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             return row
         }
         return SettingsSection(id: "extraFeatures", header: String(localized: "更多功能"), rows: [
+            toggle("showHomeShazam", String(localized: "首页显示听歌识曲"), settings.showHomeShazam) {
+                settings.showHomeShazam = $0
+            },
+            toggle("showHomeStats", String(localized: "首页显示听歌统计"), settings.showHomeStats) {
+                settings.showHomeStats = $0
+            },
             row("listeningStats", String(localized: "听歌统计"), "chart.bar.fill") {
                 ListeningStatsViewController()
             },

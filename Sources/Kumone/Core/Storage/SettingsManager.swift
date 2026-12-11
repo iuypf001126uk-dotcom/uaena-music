@@ -267,6 +267,8 @@ final class SettingsManager: ObservableObject {
         static let showExploreTab = "settings.showExploreTab"
         static let showFMTab = "settings.showFMTab"
         static let showSearchTab = "settings.showSearchTab"
+        static let showHomeShazam = "settings.showHomeShazam"
+        static let showHomeStats = "settings.showHomeStats"
         #endif
     }
 
@@ -685,6 +687,16 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(showSearchTab, forKey: Keys.showSearchTab) }
     }
 
+    /// 首页听歌识曲入口显示开关（默认开，关了首页入口消失）。
+    @Published var showHomeShazam: Bool {
+        didSet { UserDefaults.standard.set(showHomeShazam, forKey: Keys.showHomeShazam) }
+    }
+
+    /// 首页听歌统计入口显示开关（默认开）。
+    @Published var showHomeStats: Bool {
+        didSet { UserDefaults.standard.set(showHomeStats, forKey: Keys.showHomeStats) }
+    }
+
     @Published var soundEffectPreset: SoundEffectPreset {
         didSet {
             UserDefaults.standard.set(soundEffectPreset.rawValue, forKey: Keys.soundEffectPreset)
@@ -825,6 +837,8 @@ final class SettingsManager: ObservableObject {
         showExploreTab = defaults.flag(Keys.showExploreTab, default: true)
         showFMTab = defaults.flag(Keys.showFMTab, default: true)
         showSearchTab = defaults.flag(Keys.showSearchTab, default: true)
+        showHomeShazam = defaults.flag(Keys.showHomeShazam, default: true)
+        showHomeStats = defaults.flag(Keys.showHomeStats, default: true)
         soundEffectPreset = SoundEffectPreferences.preset(
             from: defaults, key: Keys.soundEffectPreset)
         customEqualizerGains = SoundEffectPreferences.customConfiguration(

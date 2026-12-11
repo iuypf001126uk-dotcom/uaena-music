@@ -13,9 +13,11 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
 
     /// 听歌模式彩色网格（参考 Coda/HAoMusic 推荐页格局）。
     enum Mode: Hashable, CaseIterable {
-        case daily, fm, heartbeat, toplists, recents, collections
+        case shazam, stats, daily, fm, heartbeat, toplists, recents, collections
         var title: String {
             switch self {
+            case .shazam: return String(localized: "听歌识曲")
+            case .stats: return String(localized: "听歌统计")
             case .daily: return String(localized: "每日推荐")
             case .fm: return String(localized: "私人漫游")
             case .heartbeat: return String(localized: "心动模式")
@@ -26,6 +28,8 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         }
         var symbol: String {
             switch self {
+            case .shazam: return "waveform.badge.magnifyingglass"
+            case .stats: return "chart.bar.fill"
             case .daily: return "calendar"
             case .fm: return "wave.3.right.circle.fill"
             case .heartbeat: return "heart.circle.fill"
@@ -36,6 +40,8 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         }
         var colors: (UIColor, UIColor) {
             switch self {
+            case .shazam: return (UIColor(red: 0.15, green: 0.65, blue: 0.95, alpha: 1), UIColor(red: 0.35, green: 0.85, blue: 1.00, alpha: 1))
+            case .stats: return (UIColor(red: 0.55, green: 0.35, blue: 0.95, alpha: 1), UIColor(red: 0.80, green: 0.55, blue: 1.00, alpha: 1))
             case .daily: return (UIColor(red: 0.92, green: 0.30, blue: 0.35, alpha: 1), UIColor(red: 0.98, green: 0.55, blue: 0.40, alpha: 1))
             case .fm: return (UIColor(red: 0.45, green: 0.35, blue: 0.95, alpha: 1), UIColor(red: 0.65, green: 0.45, blue: 1.00, alpha: 1))
             case .heartbeat: return (UIColor(red: 0.95, green: 0.35, blue: 0.60, alpha: 1), UIColor(red: 1.00, green: 0.60, blue: 0.75, alpha: 1))
@@ -89,6 +95,8 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
 
         coalescedChanges(of: model) { [weak self] in self?.render() }.store(in: &bag)
         coalescedChanges(of: account) { [weak self] in self?.accountChanged() }.store(in: &bag)
+        SettingsManager.shared.$showHomeShazam.sinkDistinctOnMain { [weak self] _ in self?.applySnapshot() }.store(in: &bag)
+        SettingsManager.shared.$showHomeStats.sinkDistinctOnMain { [weak self] _ in self?.applySnapshot() }.store(in: &bag)
         render()
         accountChanged()
     }
@@ -275,7 +283,10 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             .feature(FeatureCardModel(kind: .fm)),
             .feature(FeatureCardModel(kind: .heartbeat)),
         ])
-        add(.modes, Mode.allCases.map(Item.mode))
+        let settings = SettingsManager.shared
+        add(.modes, Mode.allCases.filter {
+            ($0 != .shazam || settings.showHomeShazam) && ($0 != .stats || settings.showHomeStats)
+        }.map(Item.mode))
         add(.playlists, model.recommendPlaylists.prefix(12).map {
             .cover(.playlist($0, subtitle: $0.copywriter, titleLines: lines, idPrefix: "home-rec"))
         })
@@ -300,6 +311,10 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         case .feature(let feature): CardActions.open(feature.kind)
         case .mode(let mode):
             switch mode {
+            case .shazam:
+                navigationController?.pushViewController(ShazamRecognizeViewController(), animated: true)
+            case .stats:
+                navigationController?.pushViewController(ListeningStatsViewController(), animated: true)
             case .daily: CardActions.open(.daily)
             case .fm: CardActions.open(.fm)
             case .heartbeat: CardActions.open(.heartbeat)
