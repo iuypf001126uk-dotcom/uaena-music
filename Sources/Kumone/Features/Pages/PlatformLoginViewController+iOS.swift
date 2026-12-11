@@ -145,9 +145,13 @@ final class PlatformLoginViewController: UIViewController {
                UIColor(red: 0.88, green: 0.94, blue: 1.0, alpha: 1).cgColor,
                UIColor(red: 1.0, green: 0.92, blue: 0.95, alpha: 1).cgColor]
         gradient.frame = view.bounds
-        gradient.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         view.layer.insertSublayer(gradient, at: 0)
         view.backgroundColor = .clear
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        view.layer.sublayers?.first { $0 is CAGradientLayer }?.frame = view.bounds
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

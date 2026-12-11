@@ -306,6 +306,7 @@ enum GlassStyle {
     }
 
     /// 给列表行套半透明玻璃卡背景（保留 insetGrouped 的分组圆角）。
+    @MainActor
     static func applyCardBackground(to cell: UICollectionViewListCell, plain: Bool = false) {
         if plain {
             cell.backgroundConfiguration = .clear()
