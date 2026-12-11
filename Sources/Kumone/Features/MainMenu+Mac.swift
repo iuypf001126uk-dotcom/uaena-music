@@ -131,8 +131,6 @@ final class MainMenuController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         AppDelegate.shared?.mainWindowController?.shell?.goBack()
     }
 
-    }
-
     // MARK: 播放
 
     private func buildPlaybackMenu() {
