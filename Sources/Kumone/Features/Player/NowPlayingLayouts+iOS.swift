@@ -131,6 +131,9 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
     private let expandedLike = NowPlayingLikeButton(pointSize: 22)
     private let expandedMore = NowPlayingTrackMenu.button(pointSize: 22)
     private let volumeRow = NowPlayingVolumeSliderRow()
+    /// 进度条下居中音质徽标（Apple Music 式，2026-12-12）：显示当前
+    /// 期望档位，实际以音源返回为准；点按循环切换档位。
+    private let qualityBadge = UIButton(type: .system)
     private let secondaryCapsule = GlassSurfaceView(
         shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
     private let queue = NowPlayingCompactQueueView()
@@ -156,10 +159,32 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         secondaryCapsule.contentView.addPinnedSubview(secondary, insets: UIEdgeInsets(top: 5, left: 14, bottom: 5, right: 14))
         secondaryCapsule.shadow = .init(color: UIColor.black.withAlphaComponent(0.18), radius: 18, offset: CGSize(width: 0, height: 6))
         secondaryCapsule.heightAnchor.constraint(equalToConstant: 68).isActive = true
-        volumeRow.isHidden = true
-        let controls = UIStackView(arrangedSubviews: [scrubber, transport, volumeRow, secondaryCapsule])
+        // 底部按 Apple Music 排版：进度条→音质徽标→控制钮→音量横条
+        // →底行图标（歌词/K歌/音效/音源/列表），音量横条常显在下面。
+        qualityBadge.titleLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
+        qualityBadge.setTitleColor(UIColor.white.withAlphaComponent(0.85), for: .normal)
+        qualityBadge.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        qualityBadge.layer.cornerRadius = 8
+        qualityBadge.layer.cornerCurve = .continuous
+        qualityBadge.contentEdgeInsets = UIEdgeInsets(top: 2, left: 8, bottom: 2, right: 8)
+        qualityBadge.accessibilityLabel = String(localized: "播放音质，点按切换")
+        let badgeRow = UIStackView(arrangedSubviews: [UIView(), qualityBadge, UIView()])
+        badgeRow.axis = .horizontal
+        badgeRow.alignment = .center
+        updateQualityBadge()
+        qualityBadge.addAction(UIAction { [weak self] _ in
+            let settings = SettingsManager.shared
+            let all = AudioQuality.allCases
+            let next = all[((all.firstIndex(of: settings.audioQuality) ?? 0) + 1) % all.count]
+            settings.audioQuality = next
+            self?.updateQualityBadge()
+            ToastCenter.shared.show(String(localized: "音质已切换为\(next.displayName)，实际以音源返回为准"))
+        }, for: .touchUpInside)
+        SettingsManager.shared.$audioQuality.sinkOnMain { [weak self] _ in self?.updateQualityBadge() }.store(in: &bag)
+        let controls = UIStackView(arrangedSubviews: [scrubber, badgeRow, transport, volumeRow, secondaryCapsule])
         controls.axis = .vertical
         controls.spacing = 10
+        controls.setCustomSpacing(2, after: scrubber)
         controls.setCustomSpacing(4, after: transport)
         controls.accessibilityIdentifier = "immersiveControls"
         for view in [header, middle, controls] as [UIView] {
@@ -267,6 +292,10 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var volumeButton: UIView? { secondary.volume }
+
+    private func updateQualityBadge() {
+        qualityBadge.setTitle(SettingsManager.shared.audioQuality.badge, for: .normal)
+    }
 
     private func show(_ track: Track?) {
         header.meta.show(track)

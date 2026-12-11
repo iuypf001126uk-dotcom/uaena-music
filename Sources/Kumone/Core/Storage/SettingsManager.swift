@@ -831,7 +831,7 @@ final class SettingsManager: ObservableObject {
 
     private init() {
         let defaults = UserDefaults.standard
-        audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
+        audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .lossless // 默认无损优先（2026-12-12 按 Apple Music 式优化）
         sourceMode = defaults.string(forKey: Keys.sourceMode).flatMap(SourceMode.init) ?? .auto
         comprehensiveFixedSourceID = defaults.string(forKey: Keys.comprehensiveFixedSource)
         enableAudioCache = defaults.flag(Keys.enableAudioCache, default: true)
