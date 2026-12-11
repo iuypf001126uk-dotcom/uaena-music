@@ -34,6 +34,7 @@
 //
 // 持久化：Application Support/UaenaMusic/plugins/ 下的 plugins.json 与
 // subscriptions.json（原子写入），覆盖安装（升级 App）不丢失。
+import Compression
 import CryptoKit
 import JavaScriptCore
 import UIKit
