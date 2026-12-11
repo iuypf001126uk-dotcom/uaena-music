@@ -142,6 +142,7 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         // 列表行半透明玻璃卡，底下渐变透得出来。
         installGlassBackdrop(inNavigationBar: true)
         var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+        configuration.backgroundColor = .clear
         configuration.headerMode = .supplementary
         configuration.footerMode = .supplementary
         // 行自带细亮边框，不再叠系统分隔线。
@@ -157,6 +158,8 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         }
         let layout = UICollectionViewCompositionalLayout.list(using: configuration)
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
+        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.delegate = self
         collectionView.keyboardDismissMode = .onDrag

@@ -284,8 +284,15 @@ final class PlatformLoginViewController: UIViewController {
                         } catch {
                             failures += 1
                             RunLog.warning(.login, "\(platform.shortName) 扫码状态查询失败（第 \(failures) 次）：\(error.localizedDescription)")
-                            if failures >= 6 { throw error }
-                            self.statusLabel.text = String(localized: "状态查询重试中（\(failures)/6）：\(error.localizedDescription)")
+                            // 状态查询接口被 403 时不再让用户对着重试
+                            // 发呆：两次失败自动转官方 ptlogin 登录页
+                            // （扫码/账号/二次验证都在官方页完成）。
+                            if failures >= 2 {
+                                self.statusLabel.text = String(localized: "扫码状态查询被平台拒绝（\(error.localizedDescription)），已自动打开 QQ 官方登录页")
+                                self.openOfficialWebLogin()
+                                return
+                            }
+                            self.statusLabel.text = String(localized: "状态查询重试中（\(failures)/2）：\(error.localizedDescription)")
                             continue
                         }
                         switch state {
@@ -525,13 +532,32 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// 官方真登录页（2026-12-12 逐个 HTTP 探测标题核实）：
+    /// QQ = xui.ptlogin2 官方 xlogin（扫码/账号/二次验证）；
+    /// 汽水与抖音同账号体系，www.qishui.com 只是宣传落地页，
+    /// 真登录页是抖音 SSO（sso.douyin.com，标题「登录抖音」）；
+    /// 酷狗 = login-user.kugou.com 统一登录页；
+    /// 波点无独立网页登录页（bodian.kuwo.cn/login 404、
+    /// passport.kuwo.cn 502），开酷我官网点右上角登录，
+    /// 扫码仍是主通道；网易云 = music.163.com/login。
+    /// 喜马拉雅走独立页 m.ximalaya.com/login（已实测）。
     private var loginURL: URL {
         switch platform {
         case .qq: return URL(string: "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&daid=383&pt_3rd_aid=100497308&s_url=https%3A%2F%2Fy.qq.com%2F")!
-        case .qishui: return URL(string: "https://www.qishui.com/")!
-        case .kugou: return URL(string: "https://www.kugou.com/")!
-        case .bodian: return URL(string: "https://bodian.kuwo.cn/")!
-        case .netease: return URL(string: "https://music.163.com/")!
+        case .qishui: return URL(string: "https://sso.douyin.com/")!
+        case .kugou: return URL(string: "https://login-user.kugou.com/login/")!
+        case .bodian: return URL(string: "https://www.kuwo.cn/")!
+        case .netease: return URL(string: "https://music.163.com/login")!
+        }
+    }
+
+    private var desktopUserAgent: String? {
+        switch platform {
+        case .qq, .kugou, .netease:
+            return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        case .qishui, .bodian:
+            return nil
         }
     }
 
@@ -551,8 +577,8 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
         }
         let loggedIn: Bool
         switch platform {
-        case .qq: loggedIn = jar["uin"] != nil && (jar["skey"] != nil || jar["p_skey"] != nil)
-        case .qishui: loggedIn = jar["sessionid"] != nil || jar["sid_tt"] != nil
+        case .qq: loggedIn = jar["uin"] != nil && (jar["qm_keyst"] != nil || jar["p_skey"] != nil || jar["skey"] != nil)
+        case .qishui: loggedIn = jar["sessionid"] != nil || jar["sessionid_ss"] != nil || jar["sid_tt"] != nil
         case .kugou: loggedIn = jar["KuGoo"] != nil || jar["KugooID"] != nil || jar["userid"] != nil
         case .bodian: loggedIn = jar["userid"] != nil && jar["token"] != nil
         case .netease: loggedIn = jar["MUSIC_U"] != nil
@@ -593,6 +619,8 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,
             primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        webView.customUserAgent = desktopUserAgent
+        RunLog.info(.login, "\(platform.shortName) 打开官方登录页 \(loginURL.host ?? "")")
         webView.load(URLRequest(url: loginURL))
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.checkCookies() }
@@ -622,13 +650,24 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
         Task { @MainActor in await checkCookies() }
     }
 
+    private var qishuiSyncHopDone = false
+
     private func checkCookies() async {
         guard !finished else { return }
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
         guard let credential = credential(from: cookies) else { return }
+        // 汽水：抖音 SSO 登录后先跳一次 api.qishui.com，让汽水域
+        // 会话 Cookie 落盘再收集（同账号体系，sessionid 通用）。
+        if platform == .qishui && !qishuiSyncHopDone {
+            qishuiSyncHopDone = true
+            statusLabel.text = String(localized: "抖音账号已登录，正在同步汽水音乐会话…")
+            RunLog.info(.login, "汽水 SSO 登录命中，跳 api.qishui.com 同步会话")
+            webView.load(URLRequest(url: URL(string: "https://api.qishui.com/")!))
+            return
+        }
         finished = true
         timer?.invalidate()
-        RunLog.info(.login, "\(platform.shortName) 官方网页登录成功，会话已同步")
+        RunLog.info(.login, "\(platform.shortName) 官方网页登录成功，会话已同步（Cookie 字段：\(credential.cookies.keys.sorted().joined(separator: ","))）")
         dismiss(animated: true) { [onSuccess] in onSuccess(credential) }
     }
 }

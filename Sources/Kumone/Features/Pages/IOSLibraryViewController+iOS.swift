@@ -39,6 +39,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         installGlassBackdrop(inNavigationBar: true) // 与齿轮并排
 
         var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+        configuration.backgroundColor = .clear // 分组灰底盖住定制背景的根因
         configuration.headerMode = .supplementary
         configuration.showsSeparators = false // 行自带细亮边框
         let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in

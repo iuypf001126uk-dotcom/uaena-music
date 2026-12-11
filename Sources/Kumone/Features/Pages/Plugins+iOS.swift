@@ -1050,6 +1050,8 @@ final class PluginManagerViewController: UIViewController {
         tableView.register(PluginActionCell.self, forCellReuseIdentifier: "action")
         tableView.register(PluginEmptyCell.self, forCellReuseIdentifier: "empty")
         tableView.register(PluginInfoCell.self, forCellReuseIdentifier: "info")
+        tableView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
         tableView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -1550,6 +1552,8 @@ private final class PluginSourcePluginsViewController: UIViewController {
         tableView.estimatedRowHeight = 88
         tableView.register(PluginActionCell.self, forCellReuseIdentifier: "action")
         tableView.register(PluginInfoCell.self, forCellReuseIdentifier: "info")
+        tableView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
         tableView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -1698,6 +1702,8 @@ private final class PluginDetailViewController: UIViewController {
             background.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             background.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
+        scrollView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        scrollView.verticalScrollIndicatorInsets.bottom = scrollView.contentInset.bottom
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
         NSLayoutConstraint.activate([

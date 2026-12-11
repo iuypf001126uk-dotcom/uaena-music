@@ -119,6 +119,8 @@ final class TrackListController: UIViewController, UICollectionViewDelegate {
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: makeLayout())
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.backgroundColor = .clear
+        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
+        collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.keyboardDismissMode = .interactive

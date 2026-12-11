@@ -1356,16 +1356,9 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
     /// 表头放显眼的喜马拉雅登录入口，表尾放加载按钮与说明文字，
     /// 都随列表滚动，不固定悬浮裁切卡片。
     private func installTableHeaderFooter() {
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 60))
-        loginButton.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(loginButton)
-        NSLayoutConstraint.activate([
-            loginButton.topAnchor.constraint(equalTo: header.topAnchor, constant: 6),
-            loginButton.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -6),
-            loginButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
-            loginButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
-        ])
-        tableView.tableHeaderView = header
+        // 顶部不挂登录提示条（用户要求去掉）；未登录时导航栏小按钮入口，
+        // 已登录状态只在账号管理里看。
+        tableView.tableHeaderView = nil
 
         let footer = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 120))
         loadMoreButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1384,13 +1377,17 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
     }
 
     private func refreshLoginButton() {
-        var config = loginButton.configuration
-        if let nickname = XimalayaAccountStore.nickname, !nickname.isEmpty {
-            config?.title = "喜马拉雅已登录：\(nickname)"
-        } else {
-            config?.title = "登录喜马拉雅账号（手机登录）"
+        let loggedIn = !(XimalayaAccountStore.nickname ?? "").isEmpty
+        var items = (navigationItem.rightBarButtonItems ?? [])
+            .filter { $0.accessibilityIdentifier != "ximalaya-login" }
+        if !loggedIn {
+            let item = UIBarButtonItem(
+                title: String(localized: "喜马拉雅登录"),
+                primaryAction: UIAction { [weak self] _ in self?.openLogin() })
+            item.accessibilityIdentifier = "ximalaya-login"
+            items.append(item)
         }
-        loginButton.configuration = config
+        navigationItem.rightBarButtonItems = items
     }
 
     private func openLogin() {

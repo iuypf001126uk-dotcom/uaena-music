@@ -170,9 +170,12 @@ enum PlatformLoginService {
             // 具体原因不再笼统：空响应/非 ptuiCB 格式分别明说，
             // 细节（HTTP 状态、字节数、脱敏片段）由 UI 记运行日志。
             throw PlatformLoginError.message(data.isEmpty
-                ? String(localized: "QQ 状态查询无响应（HTTP \(httpStatus)），网络可能拦截 ptlogin，可转平台官方登录")
-                : String(localized: "QQ 状态返回无法解析（HTTP \(httpStatus)，\(data.count) 字节），可转平台官方登录"))
+                ? String(localized: "QQ 状态查询无响应（HTTP \(httpStatus)），将自动打开官方登录页")
+                : String(localized: "QQ 状态查询被拒绝（HTTP \(httpStatus)，\(data.count) 字节），将自动打开官方登录页"))
         }
+        #if os(iOS)
+        RunLog.info(.login, "QQ 扫码轮询 HTTP \(httpStatus) 状态码 \(code)")
+        #endif
         switch code {
         case "66": return .waiting
         case "67": return .scanned
@@ -557,10 +560,20 @@ enum PlatformLoginService {
         request.httpBody = body.map {
             "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0.value)"
         }.joined(separator: "&").data(using: .utf8)
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw PlatformLoginError.message(String(localized: "接口返回异常"))
+            #if os(iOS)
+            RunLog.warning(.login, "passport 接口返回异常 HTTP \(httpStatus) \(data.count) 字节")
+            #endif
+            throw PlatformLoginError.message(String(localized: "接口返回异常（HTTP \(httpStatus)）"))
         }
+        let business = (object["error_code"] as? NSNumber)?.stringValue
+            ?? (object["code"] as? NSNumber)?.stringValue ?? "-"
+        let desc = (object["data"] as? [String: Any])?["description"] as? String ?? ""
+        #if os(iOS)
+        RunLog.info(.login, "passport 接口 HTTP \(httpStatus) 业务码 \(business) \(desc)")
+        #endif
         return object
     }
 

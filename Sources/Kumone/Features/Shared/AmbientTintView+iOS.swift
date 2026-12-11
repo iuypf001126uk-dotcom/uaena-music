@@ -1,6 +1,7 @@
 #if os(iOS)
 import Combine
 import PhotosUI
+import UniformTypeIdentifiers
 import UIKit
 
 /// Native `MainWindowAmbientBackground`: a non-interactive artwork tint laid
@@ -287,9 +288,9 @@ final class GlassBackdropView: UIView {
             // 浅色：微蓝灰/暖白低饱和，只带一点品牌色光晕衬玻璃，
             // 不要粉紫大面积高饱和（廉价感来源）。
             gradient.colors = [
-                UIColor(red: 0.93, green: 0.95, blue: 0.98, alpha: 1).cgColor,
-                UIColor(red: 0.96, green: 0.94, blue: 0.96, alpha: 1).cgColor,
-                UIColor(red: 0.90, green: 0.94, blue: 0.98, alpha: 1).cgColor,
+                UIColor(red: 0.84, green: 0.88, blue: 0.98, alpha: 1).cgColor,
+                UIColor(red: 0.93, green: 0.86, blue: 0.96, alpha: 1).cgColor,
+                UIColor(red: 0.82, green: 0.91, blue: 0.98, alpha: 1).cgColor,
             ]
             glow.colors = [UIColor(red: 0.62, green: 0.60, blue: 0.88, alpha: 0.16).cgColor,
                            UIColor(red: 0.62, green: 0.60, blue: 0.88, alpha: 0).cgColor]
@@ -576,19 +577,26 @@ final class BackgroundCustomizeViewController: UIViewController, PHPickerViewCon
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
-        guard let provider = results.first?.itemProvider,
-              provider.canLoadObject(ofClass: UIImage.self) else { return }
+        guard let provider = results.first?.itemProvider else { return }
         let key = key
         let onChange = onChange
-        provider.loadObject(ofClass: UIImage.self) { object, _ in
-            guard let image = object as? UIImage else { return }
+        statusLabel.text = String(localized: "正在应用背景图…")
+        // HEIC 等格式 loadObject(UIImage) 可能失败，改读原始数据解码。
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
+            let image = data.flatMap(UIImage.init(data:))
             DispatchQueue.main.async {
+                guard let image else {
+                    self?.statusLabel.text = String(localized: "这张图读不出来，请换一张再试")
+                    RunLog.warning(.exception, "背景选图解码失败")
+                    return
+                }
                 CustomBackgroundStore.save(image, for: key)
                 CustomBackgroundStore.setParams(
-                    CustomBackgroundStore.params(for: key)
-                        ?? ["opacity": 1.0, "blur": 0.12, "dim": 0.06,
-                            "glass": SettingsManager.shared.glassTransparency],
+                    ["opacity": 1.0, "blur": 0.12, "dim": 0.06,
+                     "glass": SettingsManager.shared.glassTransparency],
                     for: key)
+                self?.statusLabel.text = String(localized: "背景已应用到当前页面；拖滑杆实时调整，或点一键用到全局")
+                RunLog.info(.launch, "背景图已保存并应用（\(key)）")
                 onChange?()
             }
         }
