@@ -1,5 +1,6 @@
 #if os(iOS)
 import Combine
+import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
@@ -48,7 +49,7 @@ final class SettingsSheetController: UINavigationController {
     }
 }
 
-final class SettingsViewController: SettingsListController, UIDocumentPickerDelegate {
+final class SettingsViewController: SettingsListController, UIDocumentPickerDelegate, PHPickerViewControllerDelegate {
     private let settings = SettingsManager.shared
     private let account = AccountStore.shared
     private let sync = SyncService.shared
@@ -417,6 +418,21 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
                         kind: .button(destructive: false, busy: false) {
                             settings.glassTransparency = SettingsManager.defaultGlassTransparency
                         }),
+            SettingsRow(id: "customBackgroundPick",
+                        title: String(localized: settings.customBackgroundEnabled ? "更换自定义背景图" : "自定义背景图（从相册选择）"),
+                        kind: .button(destructive: false, busy: false) { [weak self] in
+                            self?.pickBackgroundImage()
+                        }),
+            caption("customBackgroundCaption",
+                    String(localized: "选一张图片作全 App 背景，只存本机不上报；下面三条滑杆实时预览，不满意可移除恢复默认渐变")),
+            backgroundSliderRow(.backgroundOpacity),
+            backgroundSliderRow(.backgroundBlur),
+            backgroundSliderRow(.backgroundDim),
+            SettingsRow(id: "customBackgroundRemove", title: String(localized: "移除自定义背景图"),
+                        kind: .button(destructive: true, busy: false) {
+                            CustomBackgroundStore.remove()
+                            SettingsManager.shared.customBackgroundEnabled = false
+                        }),
             toggle("bottomBarCollapse", String(localized: "底栏滚动收缩"), settings.bottomBarCollapseEnabled) {
                 settings.bottomBarCollapseEnabled = $0
             },
@@ -459,6 +475,45 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             update: { ($0 as? SettingsSliderView)?.update() }))
         row.extraSignature = "\(settings.glassTransparency)"
         return row
+    }
+
+    private func backgroundSliderRow(_ kind: SettingsSliderView.Kind) -> SettingsRow {
+        let id: String
+        switch kind {
+        case .backgroundOpacity: id = "backgroundOpacity"
+        case .backgroundBlur: id = "backgroundBlur"
+        case .backgroundDim: id = "backgroundDim"
+        default: id = "background"
+        }
+        var row = SettingsRow(id: id, title: kind.title, kind: .custom(
+            reuseKey: id,
+            make: { SettingsSliderView(kind: kind) },
+            update: { ($0 as? SettingsSliderView)?.update() }))
+        row.extraSignature = "\(settings.customBackgroundOpacity)-\(settings.customBackgroundBlur)-\(settings.customBackgroundDim)"
+        return row
+    }
+
+    private func pickBackgroundImage() {
+        var configuration = PHPickerConfiguration(photoLibrary: .shared())
+        configuration.filter = .images
+        configuration.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider,
+              provider.canLoadObject(ofClass: UIImage.self) else { return }
+        provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+            guard let image = object as? UIImage else { return }
+            DispatchQueue.main.async {
+                CustomBackgroundStore.save(image)
+                SettingsManager.shared.customBackgroundEnabled = true
+                self?.setNeedsRowsUpdate()
+            }
+        }
     }
 
     private func ambientIntensityRow() -> SettingsRow {
@@ -706,7 +761,20 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
 /// The slider rows: 歌词字号 with a live preview line (#187), and the ambient
 /// background 背景色强度 (50%–150%, step 10%).
 final class SettingsSliderView: UIView {
-    enum Kind { case lyricsFont, ambientIntensity, glassTransparency }
+    enum Kind {
+        case lyricsFont, ambientIntensity, glassTransparency
+        case backgroundOpacity, backgroundBlur, backgroundDim
+        var title: String {
+            switch self {
+            case .lyricsFont: return String(localized: "歌词字号")
+            case .ambientIntensity: return String(localized: "背景色强度")
+            case .glassTransparency: return String(localized: "全局透明度")
+            case .backgroundOpacity: return String(localized: "背景图透明度")
+            case .backgroundBlur: return String(localized: "背景图模糊")
+            case .backgroundDim: return String(localized: "背景图暗化")
+            }
+        }
+    }
 
     private let kind: Kind
     private let settings = SettingsManager.shared
@@ -765,6 +833,19 @@ final class SettingsSliderView: UIView {
             }
             let ends = UIStackView(arrangedSubviews: [low, UIView(), high])
             stack.addArrangedSubview(ends)
+        case .backgroundOpacity, .backgroundBlur, .backgroundDim:
+            titleLabel.text = kind.title
+            slider.minimumValue = 0
+            slider.maximumValue = 1
+            slider.accessibilityLabel = kind.title
+            let low = UILabel(), high = UILabel()
+            low.text = "0%"
+            high.text = "100%"
+            for label in [low, high] {
+                label.font = .preferredFont(forTextStyle: .caption1)
+                label.textColor = .secondaryLabel
+            }
+            stack.addArrangedSubview(UIStackView(arrangedSubviews: [low, UIView(), high]))
         case .ambientIntensity:
             titleLabel.text = String(localized: "背景色强度")
             let range = SettingsManager.mainWindowAmbientBackgroundIntensityRange
@@ -793,6 +874,9 @@ final class SettingsSliderView: UIView {
         case .lyricsFont: return settings.lyricsFontScale
         case .ambientIntensity: return settings.mainWindowAmbientBackgroundIntensity
         case .glassTransparency: return settings.glassTransparency
+        case .backgroundOpacity: return settings.customBackgroundOpacity
+        case .backgroundBlur: return settings.customBackgroundBlur
+        case .backgroundDim: return settings.customBackgroundDim
         }
     }
 
@@ -817,6 +901,12 @@ final class SettingsSliderView: UIView {
         case .glassTransparency:
             // 5% 步进，拖动时全 App 玻璃实时跟随。
             settings.glassTransparency = (Double(slider.value) * 20).rounded() / 20
+        case .backgroundOpacity:
+            settings.customBackgroundOpacity = (Double(slider.value) * 20).rounded() / 20
+        case .backgroundBlur:
+            settings.customBackgroundBlur = (Double(slider.value) * 20).rounded() / 20
+        case .backgroundDim:
+            settings.customBackgroundDim = (Double(slider.value) * 20).rounded() / 20
         }
         update()
     }

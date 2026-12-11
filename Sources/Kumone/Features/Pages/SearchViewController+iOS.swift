@@ -53,6 +53,11 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
     /// a platform shows that platform's own results or an honest status.
     private var selectedPlatform: MusicPlatform?
     private var platformSongs: [PlatformSong] = []
+    /// 同歌去重后被合并掉的其他来源（song.id -> 平台列表），行内标注。
+    private var alternateSources: [String: [MusicPlatform]] = [:]
+    /// 由五平台聚合单曲派生的歌手/专辑（负 id，点按改为搜索该名）。
+    private var derivedArtists: [ArtistSummary] = []
+    private var derivedAlbums: [AlbumSummary] = []
     private var platformStatus: String?
     private var platformLoading = false
     private var platformTask: Task<Void, Never>?
@@ -119,11 +124,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         collectionView.accessibilityIdentifier = "searchResults"
         // The last row keeps a breathing margin above the player chrome; the
         // shells inset the safe area for the chrome itself.
-        if #available(iOS 26.0, *) {
-            collectionView.contentInset.bottom = Theme.Layout.scrollBreathingMargin
-        } else {
-            collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.extraPadding
-        }
+        // 列表底部留足双层底栏（播放胶囊+导航胶囊）完整高度，
+        // 歌手等分区滚到底不被遮挡。
+        collectionView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance
         view.addSubview(collectionView)
         adoptContentScrollView(collectionView)
     }
@@ -298,12 +301,21 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                 // crashes snapshot apply. Keep the first copy.
                 var seenIDs = Set<String>()
                 let uniqueSongs = songs.filter { seenIDs.insert($0.id).inserted }
-                if uniqueSongs.count != songs.count {
-                    RunLog.warning(.search, "平台结果去重 \(songs.count - uniqueSongs.count) 条重复歌曲")
-                }
-                self.platformSongs = uniqueSongs.sorted {
-                    (enabled.firstIndex(of: $0.platform) ?? 99)
-                        < (enabled.firstIndex(of: $1.platform) ?? 99)
+                if selected == nil {
+                    // 综合真聚合：五平台结果合并、按歌名+主歌手去重
+                    // （保留平台优先级高的一条，其余来源行内标注）、
+                    // 相关度排序。旧逻辑网易云分区在顶部、其他平台排在
+                    // 歌手/专辑之后，所以看起来「综合还是网易云搜的」。
+                    let ranked = Self.rankAggregated(uniqueSongs, query: query, enabled: enabled)
+                    self.platformSongs = ranked.songs
+                    self.alternateSources = ranked.alternates
+                    self.derivedArtists = Self.deriveArtists(from: ranked.songs, query: query)
+                    self.derivedAlbums = Self.deriveAlbums(from: ranked.songs, query: query)
+                } else {
+                    self.platformSongs = uniqueSongs
+                    self.alternateSources = [:]
+                    self.derivedArtists = []
+                    self.derivedAlbums = []
                 }
                 self.platformStatus = status
                 self.platformLoading = loading
@@ -338,8 +350,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                 // 哪个先回先显示，不等最慢者。
                 var songs: [PlatformSong] = []
                 var failures: [String] = []
+                var counts: [MusicPlatform: Int] = [:]
                 await withTaskGroup(of: (platform: MusicPlatform, songs: [PlatformSong], error: String?).self) { group in
-                    for platform in enabled where platform != .netease {
+                    for platform in enabled {
                         group.addTask {
                             let result = await search(platform)
                             return (platform, result.songs, result.error)
@@ -347,17 +360,135 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                     }
                     for await result in group {
                         songs += result.songs
+                        counts[result.platform] = result.songs.count
                         if let error = result.error {
                             failures.append("\(result.platform.shortName)：\(error)")
                         }
                         publish(songs, status: nil, loading: true)
                     }
                 }
+                let summary = MusicPlatform.allCases
+                    .map { "\($0.shortName)\(counts[$0] ?? 0)" }.joined(separator: "/")
+                RunLog.info(.search, "综合聚合 词长\(query.count) 各平台结果 \(summary) 合并去重后 \(self.platformSongs.count) 首条 \(self.platformSongs.first.map { "\($0.title)·\($0.platform.shortName)" } ?? "无")")
                 publish(songs, status: songs.isEmpty && !failures.isEmpty
                     ? String(localized: "其他平台搜索失败（\(failures.joined(separator: "；"))）。点此重试")
                     : nil, loading: false)
             }
         }
+    }
+
+    // MARK: 综合聚合排序与派生分区
+
+    /// 五平台合并：同歌名+主歌手去重（平台优先级 QQ>酷狗>波点>汽水>
+    /// 网易云，代表作在这些平台排序更好），相关度排序——歌手精确匹配
+    /// 与平台内名次加分，Live/合唱/翻唱等降权。
+    private static func rankAggregated(_ songs: [PlatformSong], query: String,
+                                       enabled: [MusicPlatform])
+        -> (songs: [PlatformSong], alternates: [String: [MusicPlatform]]) {
+        let priority: [MusicPlatform: Int] = [.qq: 0, .kugou: 1, .bodian: 2, .qishui: 3, .netease: 4]
+        var rankInPlatform: [String: Int] = [:]
+        var counters: [MusicPlatform: Int] = [:]
+        for song in songs {
+            rankInPlatform[song.id] = counters[song.platform, default: 0]
+            counters[song.platform, default: 0] += 1
+        }
+        func primaryArtist(_ artist: String) -> String {
+            artist.components(separatedBy: "/").first?
+                .trimmingCharacters(in: .whitespaces) ?? artist
+        }
+        func normalize(_ text: String) -> String {
+            text.lowercased().filter { !$0.isWhitespace && !"（）()【】[]·-—_".contains($0) }
+        }
+        let q = normalize(query)
+        func score(_ song: PlatformSong) -> Int {
+            var value = 0
+            let artist = normalize(song.artist)
+            let primary = normalize(primaryArtist(song.artist))
+            let title = normalize(song.title)
+            if primary == q { value += 120 }
+            else if artist.contains(q) { value += 70 }
+            if title == q { value += 80 }
+            else if title.contains(q) { value += 45 }
+            if !song.artist.contains("/") { value += 25 }
+            value += max(0, 30 - (rankInPlatform[song.id] ?? 30)) * 2
+            value -= (priority[song.platform] ?? 5) * 3
+            let lowered = song.title.lowercased()
+            for marker in ["live", "现场", "合唱", "翻唱", "伴奏", "dj", "remix", "消音", "片段"] {
+                if lowered.contains(marker) { value -= 55 }
+            }
+            if song.title.contains("(") || song.title.contains("（") { value -= 12 }
+            return value
+        }
+        var groups: [String: [PlatformSong]] = [:]
+        for song in songs {
+            let key = normalize(song.title) + "|" + normalize(primaryArtist(song.artist))
+            groups[key, default: []].append(song)
+        }
+        var kept: [PlatformSong] = []
+        var alternates: [String: [MusicPlatform]] = [:]
+        for group in groups.values {
+            let sorted = group.sorted {
+                (priority[$0.platform] ?? 5) < (priority[$1.platform] ?? 5)
+            }
+            guard let first = sorted.first else { continue }
+            kept.append(first)
+            let others = sorted.dropFirst().map(\.platform)
+            if !others.isEmpty { alternates[first.id] = others }
+        }
+        kept.sort {
+            let a = score($0), b = score($1)
+            if a != b { return a > b }
+            return (priority[$0.platform] ?? 5) < (priority[$1.platform] ?? 5)
+        }
+        return (kept, alternates)
+    }
+
+    private static func negativeID(_ key: String) -> Int {
+        var hash: UInt64 = 1469598103934665603
+        for byte in key.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        return -Int(hash % 2_000_000_000) - 1
+    }
+
+    private static func deriveArtists(from songs: [PlatformSong], query: String) -> [ArtistSummary] {
+        var order: [String] = []
+        var covers: [String: String?] = [:]
+        var counts: [String: Int] = [:]
+        for song in songs {
+            let name = song.artist.components(separatedBy: "/").first?
+                .trimmingCharacters(in: .whitespaces) ?? song.artist
+            guard !name.isEmpty else { continue }
+            if counts[name] == nil { order.append(name); covers[name] = song.coverURL?.absoluteString }
+            counts[name, default: 0] += 1
+        }
+        let sorted = order.sorted {
+            let a = ($0 == query ? 1000 : 0) + (counts[$0] ?? 0)
+            let b = ($1 == query ? 1000 : 0) + (counts[$1] ?? 0)
+            return a > b
+        }
+        return sorted.prefix(12).compactMap { name in
+            let object: [String: Any] = ["id": negativeID("artist:" + name), "name": name,
+                                         "picUrl": covers[name] ?? "", "musicSize": counts[name] ?? 0]
+            guard let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+            return try? JSONDecoder().decode(ArtistSummary.self, from: data)
+        }
+    }
+
+    private static func deriveAlbums(from songs: [PlatformSong], query: String) -> [AlbumSummary] {
+        var seen = Set<String>()
+        var albums: [AlbumSummary] = []
+        for song in songs where !song.album.isEmpty {
+            let key = song.album + "|" + song.artist
+            guard seen.insert(key).inserted else { continue }
+            let object: [String: Any] = ["id": negativeID("album:" + key), "name": song.album,
+                                         "picUrl": song.coverURL?.absoluteString ?? "",
+                                         "artist": ["name": song.artist]]
+            if let data = try? JSONSerialization.data(withJSONObject: object),
+               let album = try? JSONDecoder().decode(AlbumSummary.self, from: data) {
+                albums.append(album)
+            }
+            if albums.count >= 12 { break }
+        }
+        return albums
     }
 
     /// Tapping a platform result plays it: the queue is the result list,
@@ -476,18 +607,26 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                     appendUnique(.status, [.platformStatus(platformStatus
                         ?? String(localized: "没有找到相关结果"))], to: &snapshot)
                 }
-            } else {
-                appendResults(to: &snapshot)
-                if selectedPlatform == nil {
-                    if platformLoading && platformSongs.isEmpty {
+            } else if selectedPlatform == nil, model.tab == .all || model.tab == .songs {
+                // 综合/单曲（全部平台）：五平台合并排序的统一单曲列表
+                // 在最顶部，每行标注来源；歌手/专辑为聚合派生分区。
+                if platformSongs.isEmpty {
+                    if platformLoading {
                         appendUnique(.status, [.loading], to: &snapshot)
-                    } else if let platformStatus, platformSongs.isEmpty {
+                    } else if let platformStatus {
                         appendUnique(.status, [.platformStatus(platformStatus)], to: &snapshot)
                     }
-                    if !platformSongs.isEmpty {
-                        appendUnique(.platformSongs, platformSongs.map { .platformSong($0.id) }, to: &snapshot)
-                    }
+                } else {
+                    let limit = model.tab == .all ? 12 : platformSongs.count
+                    appendUnique(.platformSongs,
+                                 platformSongs.prefix(limit).map { .platformSong($0.id) },
+                                 to: &snapshot)
                 }
+                if model.tab == .all {
+                    appendResults(to: &snapshot, includeSongs: false)
+                }
+            } else {
+                appendResults(to: &snapshot)
             }
         }
         snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { item in
@@ -499,7 +638,7 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         dataSource.apply(snapshot, animatingDifferences: animated && view.window != nil)
     }
 
-    private func appendResults(to snapshot: inout NSDiffableDataSourceSnapshot<Section, Item>) {
+    private func appendResults(to snapshot: inout NSDiffableDataSourceSnapshot<Section, Item>, includeSongs: Bool = true) {
         let tab = model.tab
         if model.isLoading && model.isEmpty(tab == .all ? .all : tab) {
             appendUnique(.status, [.loading], to: &snapshot)
@@ -511,15 +650,19 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         }
         switch tab {
         case .all:
-            let songs = unique(Array(model.songs.prefix(6)), id: \.id)
-            if !songs.isEmpty {
-                appendUnique(.songs, songs.map(Item.song), to: &snapshot)
+            if includeSongs {
+                let songs = unique(Array(model.songs.prefix(6)), id: \.id)
+                if !songs.isEmpty {
+                    appendUnique(.songs, songs.map(Item.song), to: &snapshot)
+                }
             }
-            let artists = unique(Array(model.artists.prefix(8)), id: \.id)
+            let artistSource = derivedArtists.isEmpty ? model.artists : derivedArtists
+            let artists = unique(Array(artistSource.prefix(8)), id: \.id)
             if !artists.isEmpty {
                 appendUnique(.artists, artists.map(Item.artist), to: &snapshot)
             }
-            let albums = unique(Array(model.albums.prefix(8)), id: \.id)
+            let albumSource = derivedAlbums.isEmpty ? model.albums : derivedAlbums
+            let albums = unique(Array(albumSource.prefix(8)), id: \.id)
             if !albums.isEmpty {
                 appendUnique(.albums, albums.map(Item.album), to: &snapshot)
             }
@@ -534,15 +677,18 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         case .songs:
             appendSection(.songs, unique(model.songs, id: \.id).map(Item.song), to: &snapshot)
         case .artists:
-            appendSection(.artists, unique(model.artists, id: \.id).map(Item.artist), to: &snapshot)
+            let source = derivedArtists.isEmpty ? model.artists : derivedArtists
+            appendSection(.artists, unique(source, id: \.id).map(Item.artist), to: &snapshot)
         case .albums:
-            appendSection(.albums, unique(model.albums, id: \.id).map(Item.album), to: &snapshot)
+            let source = derivedAlbums.isEmpty ? model.albums : derivedAlbums
+            appendSection(.albums, unique(source, id: \.id).map(Item.album), to: &snapshot)
         case .playlists:
             appendSection(.playlists, unique(model.playlists, id: \.id).map(Item.playlist), to: &snapshot)
         case .radios:
             appendSection(.radios, unique(model.radios, id: \.id).map(Item.radio), to: &snapshot)
         }
-        if model.isEmpty(tab), !model.isLoading, model.loadedTabs.contains(tab) {
+        if model.isEmpty(tab), !model.isLoading, model.loadedTabs.contains(tab),
+           platformSongs.isEmpty {
             appendUnique(.status, [.empty], to: &snapshot)
         }
     }
@@ -582,6 +728,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                 layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)]))
             layout.interGroupSpacing = 1
             layout.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
+            if model.tab == .all {
+                layout.boundarySupplementaryItems = [Self.header(spacing: Theme.Layout.sectionHeaderSpacing)]
+            }
             return layout
         case .picker:
             let layout = Self.fullWidth(estimatedHeight: 32)
@@ -718,7 +867,8 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             var card: CoverCardModel?
             switch item {
             case .album(let id):
-                guard let album = self.model.albums.first(where: { $0.id == id }) else { return }
+                guard let album = self.derivedAlbums.first(where: { $0.id == id })
+                    ?? self.model.albums.first(where: { $0.id == id }) else { return }
                 card = .album(album, subtitle: album.artistName, idPrefix: "search-album")
             case .playlist(let id):
                 guard let playlist = self.model.playlists.first(where: { $0.id == id }) else { return }
@@ -736,7 +886,8 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             cell.configure(with: card, cardWidth: fixedWidth)
         }
         let artistCell = UICollectionView.CellRegistration<ArtistCardCell, Int> { [weak self] cell, _, id in
-            guard let artist = self?.model.artists.first(where: { $0.id == id }) else { return }
+            guard let artist = self?.derivedArtists.first(where: { $0.id == id })
+                ?? self?.model.artists.first(where: { $0.id == id }) else { return }
             cell.configure(with: ArtistCardModel(artist), metrics: .collection)
         }
         let pickerCell = UICollectionView.CellRegistration<SearchTabPickerCell, Item> { [weak self] cell, _, _ in
@@ -756,7 +907,11 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             content.text = song.title
             let totalSeconds = max(0, song.durationSeconds)
             let minutes = totalSeconds / 60, seconds = totalSeconds % 60
-            content.secondaryText = "\(song.artist) · \(song.album) · \(song.platform.displayName) · \(minutes):\(String(format: "%02d", seconds))"
+            var secondary = "【\(song.platform.shortName)】\(song.artist) · \(song.album) · \(minutes):\(String(format: "%02d", seconds))"
+            if let alternates = self?.alternateSources[song.id], !alternates.isEmpty {
+                secondary += " · 另有" + alternates.map(\.shortName).joined(separator: "/")
+            }
+            content.secondaryText = secondary
             content.textProperties.numberOfLines = 1
             content.secondaryTextProperties.numberOfLines = 1
             content.imageProperties.maximumSize = CGSize(width: 44, height: 44)
@@ -828,6 +983,8 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         ) { [weak self] header, _, indexPath in
             guard let self, let section = self.dataSource.sectionIdentifier(for: indexPath.section) else { return }
             switch section {
+            case .platformSongs:
+                header.configure(title: String(localized: "单曲"), style: .shelf) { [weak self] in self?.model.tab = .songs }
             case .songs:
                 header.configure(title: String(localized: "单曲"), style: .shelf) { [weak self] in self?.model.tab = .songs }
             case .artists:
@@ -873,8 +1030,18 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         case .song(let id):
             guard let track = model.songs.first(where: { $0.id == id }) else { return }
             if playability(of: track) == .playable { model.play(track) }
-        case .artist(let id): AppRouter.shared.open(.artist(id))
-        case .album(let id): AppRouter.shared.open(.album(id))
+        case .artist(let id):
+            if id < 0, let artist = derivedArtists.first(where: { $0.id == id }) {
+                submit(artist.name)
+            } else {
+                AppRouter.shared.open(.artist(id))
+            }
+        case .album(let id):
+            if id < 0, let album = derivedAlbums.first(where: { $0.id == id }) {
+                submit(album.name)
+            } else {
+                AppRouter.shared.open(.album(id))
+            }
         case .playlist(let id): AppRouter.shared.open(.playlist(id))
         case .radio(let id): AppRouter.shared.open(.radio(id))
         case .history(let query), .hot(let query): submit(query)

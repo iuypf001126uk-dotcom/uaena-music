@@ -43,6 +43,8 @@
             </array>
         </dict>
     </array>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>从相册选择一张图片作为 App 自定义背景，图片只保存在本机</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>用于把分享的评论卡片保存到相册。</string>
     <key>NSMicrophoneUsageDescription</key>

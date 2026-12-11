@@ -228,6 +228,10 @@ final class SettingsManager: ObservableObject {
         static let lyricsOffset = "settings.lyricsOffsetSeconds"
         static let glassRipple = "settings.glassRippleEnabled"
         static let glassTransparency = "settings.glassTransparency"
+        static let customBackground = "settings.customBackgroundEnabled"
+        static let customBackgroundOpacity = "settings.customBackgroundOpacity"
+        static let customBackgroundBlur = "settings.customBackgroundBlur"
+        static let customBackgroundDim = "settings.customBackgroundDim"
         static let bottomBarCollapse = "settings.bottomBarCollapseEnabled"
         static let bottomBarMarquee = "settings.bottomBarMarqueeEnabled"
         static let volume = "settings.volume"
@@ -462,6 +466,23 @@ final class SettingsManager: ObservableObject {
             }
             UserDefaults.standard.set(glassTransparency, forKey: Keys.glassTransparency)
         }
+    }
+
+    /// 自定义背景图（相册选图，图片文件只存本地 Documents）。
+    @Published var customBackgroundEnabled: Bool {
+        didSet { UserDefaults.standard.set(customBackgroundEnabled, forKey: Keys.customBackground) }
+    }
+    /// 背景图不透明度 0...1，默认 0.85。
+    @Published var customBackgroundOpacity: Double {
+        didSet { UserDefaults.standard.set(min(max(customBackgroundOpacity, 0), 1), forKey: Keys.customBackgroundOpacity) }
+    }
+    /// 背景图模糊程度 0...1，默认 0.35。
+    @Published var customBackgroundBlur: Double {
+        didSet { UserDefaults.standard.set(min(max(customBackgroundBlur, 0), 1), forKey: Keys.customBackgroundBlur) }
+    }
+    /// 背景图暗化/遮罩程度 0...1，默认 0.18（文字可读保底）。
+    @Published var customBackgroundDim: Double {
+        didSet { UserDefaults.standard.set(min(max(customBackgroundDim, 0), 1), forKey: Keys.customBackgroundDim) }
     }
 
     /// 底栏滚动收缩（Safari 式三段收缩态），默认开。
@@ -755,6 +776,10 @@ final class SettingsManager: ObservableObject {
         glassRippleEnabled = defaults.flag(Keys.glassRipple, default: true)
         glassTransparency = Self.normalizedGlassTransparency(
             defaults.object(forKey: Keys.glassTransparency) as? Double ?? Self.defaultGlassTransparency)
+        customBackgroundEnabled = defaults.flag(Keys.customBackground, default: false)
+        customBackgroundOpacity = defaults.object(forKey: Keys.customBackgroundOpacity) as? Double ?? 0.85
+        customBackgroundBlur = defaults.object(forKey: Keys.customBackgroundBlur) as? Double ?? 0.35
+        customBackgroundDim = defaults.object(forKey: Keys.customBackgroundDim) as? Double ?? 0.18
         bottomBarCollapseEnabled = defaults.flag(Keys.bottomBarCollapse, default: true)
         bottomBarMarqueeEnabled = defaults.flag(Keys.bottomBarMarquee, default: true)
         enableUnblock = defaults.flag(Keys.unblock, default: false)

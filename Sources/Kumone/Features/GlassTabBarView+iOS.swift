@@ -21,14 +21,14 @@ final class GlassTabBarView: UIView {
         let icon: String
     }
 
-    static let contentHeight: CGFloat = 68
-    static let innerInset: CGFloat = 6
+    static let contentHeight: CGFloat = 64
+    static let innerInset: CGFloat = 5
     static let horizontalMargin: CGFloat = 12
     /// 收缩态总高（单胶囊 + 搜索圆钮同高带）。
-    static let collapsedHeight: CGFloat = 64
+    static let collapsedHeight: CGFloat = 60
     /// 收缩态左右圆形按钮直径（主页 / 搜索）。
-    static let circleDiameter: CGFloat = 60
-    private static let circleGap: CGFloat = 10
+    static let circleDiameter: CGFloat = 54
+    private static let circleGap: CGFloat = 8
 
     var onSelect: ((IOSTab) -> Void)?
     var onReselect: ((IOSTab) -> Void)?
@@ -393,11 +393,11 @@ final class GlassTabBarView: UIView {
 
     private func applyPillColors() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        let alpha: CGFloat = dark ? 0.52 : 0.42
+        let alpha: CGFloat = dark ? 0.40 : 0.30
         pillGradient.colors = [
-            UIColor(red: 0.62, green: 0.45, blue: 0.98, alpha: alpha).cgColor,
-            UIColor(red: 0.93, green: 0.38, blue: 0.62, alpha: alpha).cgColor,
-            UIColor(red: 0.98, green: 0.50, blue: 0.55, alpha: alpha * 0.9).cgColor,
+            UIColor(red: 0.55, green: 0.50, blue: 0.88, alpha: alpha).cgColor,
+            UIColor(red: 0.85, green: 0.48, blue: 0.62, alpha: alpha).cgColor,
+            UIColor(red: 0.90, green: 0.56, blue: 0.58, alpha: alpha * 0.9).cgColor,
         ]
         pillGradient.locations = [0, 0.55, 1]
         pill.layer.borderColor = UIColor.white.withAlphaComponent(dark ? 0.55 : 0.85).cgColor

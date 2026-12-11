@@ -65,11 +65,11 @@ enum Theme {
         enum FloatingChrome {
             /// Total height of GlassTabBar: 68pt content + 2 * 6pt inset.
             /// 与 GlassTabBarView.contentHeight/innerInset 保持一致。
-            static let tabBarHeight: CGFloat = 80
+            static let tabBarHeight: CGFloat = 74
             /// 悬浮播放条高度（胶囊 68pt，上一首/下一首圆形玻璃 60pt 居中）。
-            static let miniPlayerHeight: CGFloat = 68
+            static let miniPlayerHeight: CGFloat = 64
             /// Spacing between mini player and tab bar in customTabInterface.
-            static let barSpacing: CGFloat = 10
+            static let barSpacing: CGFloat = 8
             /// Bottom padding under the tab bar.
             static let bottomMargin: CGFloat = 6
             /// Breathing margin ensuring content clears above the floating bars.

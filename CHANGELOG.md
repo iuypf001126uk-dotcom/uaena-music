@@ -7,6 +7,30 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## 0.5.6 - 2026-12-11
+
+### Fixed
+
+- **Aggregated search**: 综合 now merges all five platforms into one ranked song list at the top (deduped by title and primary artist, source tags and alternate sources on each row, live/cover versions down-ranked) instead of showing NetEase results first with other platforms below the shelves; artist and album shelves are derived from the aggregated songs.
+- **Bottom chrome**: previous/next buttons moved inside the mini-player capsule, bar metrics tightened (74pt nav capsule, 64pt player capsule, 8pt spacing), search list bottom inset clears both bars.
+- **Backdrop**: desaturated blue-grey/warm-white gradient with restrained glows instead of saturated pink-purple.
+
+### Added
+
+- **Custom background image**: pick a photo as the app background with opacity, blur and dim sliders, stored locally only, removable to restore the default gradient.
+
+---
+
+### 修复
+
+- **综合搜索**：综合改为五平台合并成一条相关度排序的单曲列表置顶（按歌名加主歌手去重、行内标注来源与其他来源、Live 与翻唱降权），不再网易云在前其他平台排在分区之后；歌手与专辑分区由聚合单曲派生。
+- **底栏**：上一首与下一首收进迷你播放胶囊内部，尺寸收紧（导航胶囊 74pt、播放胶囊 64pt、间距 8pt），搜索列表底部间距避开双层底栏。
+- **背板**：改低饱和微蓝灰与暖白渐变加克制光晕，不再粉紫高饱和。
+
+### 新增
+
+- **自定义背景图**：从相册选图作全 App 背景，配套透明度、模糊、暗化滑杆，只存本地，可移除恢复默认渐变。
+
 ## 0.5.5 - 2026-12-11
 
 ### Fixed
