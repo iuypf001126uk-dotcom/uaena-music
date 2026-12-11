@@ -54,11 +54,11 @@ enum AutoMixPlanning {
         var config = TransitionPlanner.Config.standard
         config.loudnessCompensation = loudnessCompensation
         // 用户 AutoMix 设置真实生效（2026-12-12）。
-        let user = SettingsManager.shared
-        config.tempoRampEnabled = user.automixTempoMatch
-        config.bpmConfidenceThreshold = user.automixConfidence
-        config.maxRateDeviation = user.automixMaxRate
-        config.rampLeadSeconds = Double(user.automixTransitionBars) * 1.6
+        let defaults = UserDefaults.standard
+        config.tempoRampEnabled = defaults.object(forKey: "settings.automixTempoMatch") as? Bool ?? true
+        config.bpmConfidenceThreshold = defaults.object(forKey: "settings.automixConfidence") as? Double ?? 0.6
+        config.maxRateDeviation = defaults.object(forKey: "settings.automixMaxRate") as? Double ?? 0.04
+        config.rampLeadSeconds = Double(defaults.object(forKey: "settings.automixTransitionBars") as? Int ?? 8) * 1.6
         return AutoMixDebugOverrides.plannerConfig(config, overrides: overrides)
     }
 
