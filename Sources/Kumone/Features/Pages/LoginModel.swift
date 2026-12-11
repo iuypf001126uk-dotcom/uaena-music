@@ -15,6 +15,9 @@ final class LoginModel: ObservableObject {
     enum Mode: CaseIterable {
         case qr, sms, cookie
 
+        /// 用户定版：二维码首选、手机号第二、不要 Cookie 入口。
+        static var allCases: [Mode] { [.qr, .sms] }
+
         var title: String {
             switch self {
             case .qr: return String(localized: "扫码登录")

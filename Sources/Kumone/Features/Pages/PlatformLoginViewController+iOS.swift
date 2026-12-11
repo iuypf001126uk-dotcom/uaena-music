@@ -69,6 +69,12 @@ final class PlatformLoginViewController: UIViewController {
 
         GlassStyle.styleSegmented(segment)
         segment.selectedSegmentIndex = 0
+        // QQ 无手机号登录通道：去掉假标签只留扫码（2026-12-11
+        // 装机反馈填完才报「请用扫码登录」）。网易云走独立登录页。
+        // 波点手机号接口实测 404 为假入口，同 QQ 只留扫码。
+        if platform == .qq || platform == .netease || platform == .bodian {
+            segment.isHidden = true
+        }
         segment.addAction(UIAction { [weak self] _ in self?.segmentChanged() }, for: .valueChanged)
         stack.addArrangedSubview(segment)
 

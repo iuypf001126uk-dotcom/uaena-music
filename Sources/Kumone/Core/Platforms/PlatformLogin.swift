@@ -56,6 +56,19 @@ enum PlatformLoginError: LocalizedError {
 }
 
 enum PlatformLoginService {
+    /// 手工带 Cookie 的请求必须关 URLSession 默认 Cookie 管理，
+    /// 否则手工 Cookie 头被自己的空存储覆盖（QQ 状态查询失败、
+    /// 喜马拉雅核实恒 401 同根因，2026-12-11 装机反馈）。
+    static func dataKeepingCookieHeader(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpCookieStorage = nil
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        return try await session.data(for: request)
+    }
+
     // MARK: QQ QR login (ptlogin2, verified live 2026-12-11: PNG + qrsig)
 
     struct QQQRSession {
@@ -107,8 +120,13 @@ enum PlatformLoginService {
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         request.setValue("https://xui.ptlogin2.qq.com/", forHTTPHeaderField: "Referer")
         request.setValue("qrsig=\(session.qrsig)", forHTTPHeaderField: "Cookie")
-        let (data, _) = try await URLSession.shared.data(for: request)
-        let text = String(data: data, encoding: .utf8) ?? ""
+        let (data, _) = try await dataKeepingCookieHeader(request)
+        // ptlogin 返回 GBK 编码，UTF-8 解码整串失败是「状态查询
+        // 失败重试」的根因；按 GB18030 解，失败再退 Latin-1 保字段。
+        let gb18030 = String.Encoding(rawValue:
+            CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x0632)))
+        let text = String(data: data, encoding: gb18030)
+            ?? String(data: data, encoding: .isoLatin1) ?? ""
         // ptuiCB('66','0','','0','二维码未失效。','')
         let fields = text.components(separatedBy: "'").enumerated()
             .filter { $0.offset % 2 == 1 }.map(\.element)
@@ -127,7 +145,7 @@ enum PlatformLoginService {
             }
             var follow = URLRequest(url: redirect, timeoutInterval: 15)
             follow.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-            let (_, response) = try await URLSession.shared.data(for: follow)
+            let (_, response) = try await dataKeepingCookieHeader(follow)
             var cookies: [String: String] = [:]
             if let http = response as? HTTPURLResponse, let finalURL = http.url {
                 for cookie in HTTPCookie.cookies(
@@ -208,9 +226,14 @@ enum PlatformLoginService {
         let cookieHeader: String
     }
 
-    private static let qishuiUA = "LunaPC/3.5.1(408871041)"
+    private static let qishuiUA = "LunaPC/3.7.0(408871041)"
+    // 版本口径对齐当前官方 PC 版 3.7.0（2026-12-11 装机反馈扫码
+    // 报「当前应用版本过低」：二维码端点此前没带 app/version/device
+    // 参数，服务端按旧版本判定）。所有 passport 端点统一带全。
     private static let qishuiPassportQuery =
         "passport_jssdk_version=2.4.13&passport_jssdk_type=normal&is_from_ttaccountsdk=1&aid=386088"
+        + "&app_name=luna_pc&version_code=30070000&version_name=3.7.0"
+        + "&device_platform=windows&os=windows&device_type=PC"
 
     private static func cookieHeader(from response: URLResponse) -> String {
         guard let http = response as? HTTPURLResponse, let url = http.url else { return "" }
@@ -240,7 +263,8 @@ enum PlatformLoginService {
               (object["message"] as? String) == "success",
               let payload = object["data"] as? [String: Any],
               let token = payload["token"] as? String, !token.isEmpty else {
-            throw PlatformLoginError.message(String(localized: "二维码获取失败，请重试"))
+            let desc = (object["data"] as? [String: Any])?["description"] as? String
+            throw PlatformLoginError.message(desc ?? String(localized: "二维码获取失败，请重试"))
         }
         var imageData = Data()
         if let qrcode = payload["qrcode"] as? String,
@@ -271,7 +295,7 @@ enum PlatformLoginService {
         }
         request.httpBody = "need_logo=false&need_short_url=false&is_frontier=true&token=\(session.token)&is_new_login=1&next=https%3A%2F%2Fapi.qishui.com"
             .data(using: .utf8)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await dataKeepingCookieHeader(request)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let payload = object["data"] as? [String: Any] else {
             throw PlatformLoginError.message(String(localized: "登录状态查询失败"))
@@ -312,7 +336,7 @@ enum PlatformLoginService {
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue(qishuiUA, forHTTPHeaderField: "User-Agent")
         request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
+        guard let (data, _) = try? await dataKeepingCookieHeader(request),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
         func findName(_ value: Any) -> String? {
@@ -502,10 +526,10 @@ enum PlatformLoginService {
     // without them send_code returns 4031 at any version_code, with them it
     // reaches the real rate-limit/business layer.
     private static var qishuiSMSURL: String {
-        "https://api.qishui.com/passport/web/send_code/?\(qishuiPassportQuery)&app_name=luna_pc&version_code=30050100&version_name=3.5.1&device_platform=windows"
+        "https://api.qishui.com/passport/web/send_code/?\(qishuiPassportQuery)"
     }
     private static var qishuiSMSLoginURL: String {
-        "https://api.qishui.com/passport/web/sms_login/?\(qishuiPassportQuery)&app_name=luna_pc&version_code=30050100&version_name=3.5.1&device_platform=windows"
+        "https://api.qishui.com/passport/web/sms_login/?\(qishuiPassportQuery)"
     }
 
     static func qishuiSendCode(phone: String) async throws {
