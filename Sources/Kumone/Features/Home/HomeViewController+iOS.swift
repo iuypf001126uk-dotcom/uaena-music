@@ -9,7 +9,7 @@ import UIKit
 
 @MainActor
 final class HomeViewController: UIViewController, UICollectionViewDelegate {
-    private enum Section: Hashable { case features, modes, playlists, radar, toplists, albums, artists }
+    private enum Section: Hashable { case features, modes, playlists, radar, toplists, albums, artists, platformShelf(Int) }
 
     /// 听歌模式彩色网格（参考 Coda/HAoMusic 推荐页格局）。
     enum Mode: Hashable, CaseIterable {
@@ -57,6 +57,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         case mode(Mode)
         case cover(CoverCardModel)
         case artist(ArtistCardModel)
+        case platformSong(PlatformSong)
     }
 
     private let model = HomeViewModel.shared
@@ -95,6 +96,10 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
 
         coalescedChanges(of: model) { [weak self] in self?.render() }.store(in: &bag)
         coalescedChanges(of: account) { [weak self] in self?.accountChanged() }.store(in: &bag)
+        // 账号排序/启用开关变化：推荐来源随第一位启用账号切换。
+        coalescedChanges(of: PlatformAccountStore.shared) { [weak self] in
+            self?.accountChanged(force: true)
+        }.store(in: &bag)
         SettingsManager.shared.$showHomeShazam.sinkDistinctOnMain { [weak self] _ in self?.applySnapshot() }.store(in: &bag)
         SettingsManager.shared.$showHomeStats.sinkDistinctOnMain { [weak self] _ in self?.applySnapshot() }.store(in: &bag)
         render()
@@ -103,20 +108,29 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
 
     deinit { loadTask?.cancel() }
 
-    private func accountChanged() {
+    /// 推荐来源 = 账号管理排最上面的启用账号（无启用时网易云）。
+    private var primaryPlatform: MusicPlatform {
+        PlatformAccountStore.shared.enabledInOrder.first ?? .netease
+    }
+
+    private func accountChanged(force: Bool = false) {
         let loggedIn = account.isLoggedIn
+        let platform = primaryPlatform
         if case .loaded = model.state { applySnapshot() }
-        guard loggedIn != lastLoggedIn else { return }
+        guard force || loggedIn != lastLoggedIn || model.loadedPlatform != platform else { return }
         lastLoggedIn = loggedIn
         loadTask?.cancel()
-        loadTask = Task { [weak self] in await self?.model.load(loggedIn: loggedIn) }
+        loadTask = Task { [weak self] in
+            await self?.model.load(loggedIn: loggedIn, platform: platform)
+        }
     }
 
     private func refresh() {
         let loggedIn = account.isLoggedIn
+        let platform = primaryPlatform
         loadTask?.cancel()
         loadTask = Task { [weak self] in
-            await self?.model.reload(loggedIn: loggedIn)
+            await self?.model.reload(loggedIn: loggedIn, platform: platform)
             self?.collectionView.refreshControl?.endRefreshing()
         }
     }
@@ -157,7 +171,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                 grid.boundarySupplementaryItems = [BrowseLayout.header()]
                 shelf = grid
                 shelf.contentInsets.top += 8
-            case .playlists, .radar, .toplists:
+            case .playlists, .radar, .toplists, .platformShelf:
                 shelf = BrowseLayout.shelf(itemWidth: Theme.Layout.cardSize,
                                            height: CoverCardView.rowHeight(for: covers)
                                                ?? CoverCardView.height(titleLines: lines, hasSubtitle: true))
@@ -219,6 +233,13 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                                                               for: indexPath) as! ArtistCardCell
                 cell.configure(with: artist, metrics: .standard)
                 return cell
+            case .platformSong(let song):
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CoverCardCell.reuseIdentifier,
+                                                              for: indexPath) as! CoverCardCell
+                cell.configure(with: CoverCardModel(
+                    id: "home-\(song.id)", coverURL: song.coverURL,
+                    title: song.title, subtitle: song.artist, titleLines: 2))
+                return cell
             }
         }
         dataSource.supplementaryViewProvider = { [weak self] collectionView, kind, indexPath in
@@ -232,6 +253,11 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             case .toplists: header.configure(title: String(localized: "排行榜"))
             case .albums: header.configure(title: String(localized: "新碟上架"))
             case .artists: header.configure(title: String(localized: "推荐歌手"))
+            case .platformShelf(let index):
+                let shelf = self?.model.platformShelves[safe: index]
+                header.configure(title: shelf.map {
+                    "\(self?.model.sourcePlatform.shortName ?? "") · \($0.title)"
+                } ?? "")
             default: header.configure(title: "")
             }
             return header
@@ -278,11 +304,17 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             snapshot.appendSections([section])
             snapshot.appendItems(items, toSection: section)
         }
-        add(.features, [
-            .feature(FeatureCardModel(kind: .daily, coverURL: model.dailyFirstCover?.resizedImageURL(512))),
-            .feature(FeatureCardModel(kind: .fm)),
-            .feature(FeatureCardModel(kind: .heartbeat)),
-        ])
+        navigationItem.prompt = model.sourceNote
+        if model.sourcePlatform == .netease {
+            add(.features, [
+                .feature(FeatureCardModel(kind: .daily, coverURL: model.dailyFirstCover?.resizedImageURL(512))),
+                .feature(FeatureCardModel(kind: .fm)),
+                .feature(FeatureCardModel(kind: .heartbeat)),
+            ])
+        }
+        for (index, shelf) in model.platformShelves.enumerated() {
+            add(.platformShelf(index), shelf.songs.map(Item.platformSong))
+        }
         let settings = SettingsManager.shared
         add(.modes, Mode.allCases.filter {
             ($0 != .shazam || settings.showHomeShazam) && ($0 != .stats || settings.showHomeStats)
@@ -324,6 +356,11 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             }
         case .cover(let card): card.destination.map { AppRouter.shared.open($0) }
         case .artist(let artist): AppRouter.shared.open(artist.destination)
+        case .platformSong(let song):
+            let queue = model.platformShelves.flatMap(\.songs)
+            PlatformTrackRegistry.register(queue)
+            PlayerService.shared.play(tracks: queue.map(\.asTrack),
+                                      source: .none, startAt: song.asTrack)
         case nil: break
         }
     }

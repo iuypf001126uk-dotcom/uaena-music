@@ -271,6 +271,7 @@ final class PlatformLoginViewController: UIViewController {
     }
 
     private func finish(_ credential: PlatformCredential) {
+        qqRetryRound = 0
         pollTask?.cancel()
         PlatformCredentialStore.save(credential, for: platform)
         PlatformAccountStore.shared.refreshLoginState()
@@ -326,6 +327,10 @@ final class PlatformLoginViewController: UIViewController {
         }
     }
 
+    /// QQ 原生扫码连续失败轮数：换新码重试，不自动跳官方页
+    /// （官方页移动 UA 下二维码直接失效破图，2026-12-12 截图）。
+    private var qqRetryRound = 0
+
     private func startQR() {
         pollTask?.cancel()
         refreshPlatformSelection()
@@ -367,12 +372,21 @@ final class PlatformLoginViewController: UIViewController {
                         } catch {
                             failures += 1
                             RunLog.warning(.login, "\(platform.shortName) 扫码状态查询失败（第 \(failures) 次）：\(error.localizedDescription)")
-                            // 状态查询接口被 403 时不再让用户对着重试
-                            // 发呆：两次失败自动转官方 ptlogin 登录页
-                            // （扫码/账号/二次验证都在官方页完成）。
+                            // 状态查询被拒（多为 qrsig/login_sig
+                            // 会话失效）：换一张全新二维码重试，
+                            // 不自动跳官方页（移动 UA 官方页二维码
+                            // 直接失效破图）；官方页保留手动入口。
                             if failures >= 2 {
-                                self.statusLabel.text = String(localized: "扫码状态查询被平台拒绝（\(error.localizedDescription)），已自动打开 QQ 官方登录页")
-                                self.openOfficialWebLogin()
+                                self.qqRetryRound += 1
+                                if self.qqRetryRound <= 3 {
+                                    RunLog.warning(.login, "QQ 状态查询连续失败，换新码重试第 \(self.qqRetryRound) 轮")
+                                    self.statusLabel.text = String(localized: "状态查询被平台拒绝，正在换一张新二维码重试（第 \(self.qqRetryRound)/3 轮）…")
+                                    self.startQR()
+                                } else {
+                                    self.qqRetryRound = 0
+                                    self.statusLabel.textColor = .systemRed
+                                    self.statusLabel.text = String(localized: "QQ 状态查询多次被拒绝（\(error.localizedDescription)）。请点「刷新二维码」重试，或点「转平台官方登录（网页）」")
+                                }
                                 return
                             }
                             self.statusLabel.text = String(localized: "状态查询重试中（\(failures)/2）：\(error.localizedDescription)")
@@ -694,9 +708,12 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
         case .kugou, .netease:
             return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                 + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-        case .qq, .qishui, .bodian:
-            // QQ 用移动 UA：桌面 UA 使 ptlogin 桌面版缩小渲染、
-            // 二维码极小（2026-12-12 截图）。
+        case .qq:
+            // QQ 必须桌面 UA：移动 UA 下 ptlogin 快捷登录页二维码
+            // 打开即失效且图片破图（2026-12-12 截图）；桌面版
+            // 缩小问题用 pageZoom 放大解决（见 viewDidLoad）。
+            return PlatformLoginService.qqDesktopUA
+        case .qishui, .bodian:
             return nil
         }
     }
@@ -765,6 +782,11 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
             systemItem: .refresh,
             primaryAction: UIAction { [weak self] _ in self?.webView.reload() })
         webView.customUserAgent = desktopUserAgent
+        if platform == .qq {
+            // 桌面版 ptlogin 在手机上缩小渲染：整页放大，
+            // 二维码回到可扫尺寸。
+            webView.pageZoom = 1.7
+        }
         RunLog.info(.login, "\(platform.shortName) 打开官方登录页 \(loginURL.host ?? "")")
         webView.load(URLRequest(url: loginURL))
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
@@ -791,10 +813,54 @@ final class OfficialWebLoginViewController: UIViewController, WKNavigationDelega
         statusLabel.text = String(localized: "官方登录页加载中断：\(error.localizedDescription)")
     }
 
+    private var qqQRRefreshRounds = 0
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // 脱敏记录最终域名，下次跳转异常可定位（不记参数/凭据）。
         RunLog.info(.login, "\(platform.shortName) 官方页已加载 \(webView.url?.host ?? "?")")
         Task { @MainActor in await checkCookies() }
+        if platform == .qq { scheduleQQQRCheck() }
+    }
+
+    /// 官方页二维码失效/破图自动刷新：检测「二维码失效」文案或
+    /// ptqrshow 图片加载失败，自动点刷新区/换新图，不让用户手动碰运气。
+    private func scheduleQQQRCheck() {
+        guard qqQRRefreshRounds < 5 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self, self.view.window != nil else { return }
+            let script = """
+            (function(){
+              var text = document.body ? document.body.innerText : '';
+              var img = document.querySelector('img[src*="ptqrshow"]');
+              var broken = img && img.complete && img.naturalWidth === 0;
+              if (text.indexOf('二维码失效') >= 0 || broken) {
+                if (img) {
+                  var src = img.src.split('&t=')[0];
+                  img.src = src + '&t=' + Date.now();
+                  if (img.parentElement) img.parentElement.click();
+                } else {
+                  var els = document.querySelectorAll('*');
+                  for (var i=0;i<els.length;i++){
+                    if (els[i].children.length===0 && els[i].textContent.indexOf('二维码失效')>=0){
+                      els[i].click(); break;
+                    }
+                  }
+                }
+                return 'refreshed';
+              }
+              return img ? 'ok' : 'noimg';
+            })()
+            """
+            self.webView.evaluateJavaScript(script) { [weak self] result, _ in
+                guard let self else { return }
+                if (result as? String) == "refreshed" {
+                    self.qqQRRefreshRounds += 1
+                    RunLog.warning(.login, "QQ 官方页二维码失效，已自动刷新第 \(self.qqQRRefreshRounds) 次")
+                    self.statusLabel.text = String(localized: "二维码已自动刷新，请用手机 QQ 扫码登录")
+                    self.scheduleQQQRCheck()
+                }
+            }
+        }
     }
 
     private var qishuiSyncHopDone = false

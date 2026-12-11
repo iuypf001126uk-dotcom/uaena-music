@@ -34,18 +34,39 @@ final class HomeViewModel: ObservableObject {
     @Published var newAlbums: [AlbumSummary] = []
     @Published var topArtists: [ArtistSummary] = []
     @Published var dailyFirstCover: String?
+    /// 推荐来源平台：账号管理排最上面的启用账号决定（2026-12-12
+    /// 用户定版）。非网易云时内容为该平台热门/新歌货架。
+    @Published var sourcePlatform: MusicPlatform = .netease
+    /// 来源说明/回退提示，推荐页明示。
+    @Published var sourceNote: String?
+    struct PlatformShelf: Identifiable, Hashable {
+        let title: String
+        let songs: [PlatformSong]
+        var id: String { title }
+    }
+    @Published var platformShelves: [PlatformShelf] = []
+    private(set) var loadedPlatform: MusicPlatform?
     /// The login state the loaded page was built for: a login or logout
     /// rebuilds the page (feature cards, radar playlists, personal picks).
     private(set) var loadedLoggedIn: Bool?
     private var loadGeneration = 0
 
-    /// Loads the page unless it is already loaded for this login state.
-    func load(loggedIn: Bool) async {
-        if case .loaded = state, loadedLoggedIn == loggedIn { return }
-        if case .loading = state, loadedLoggedIn == loggedIn { return }
+    /// Loads the page unless already loaded for this login state + platform.
+    /// platform = 账号管理第一位启用账号；排序/开关变化即切换来源。
+    func load(loggedIn: Bool, platform: MusicPlatform = .netease) async {
+        if case .loaded = state, loadedLoggedIn == loggedIn, loadedPlatform == platform { return }
+        if case .loading = state, loadedLoggedIn == loggedIn, loadedPlatform == platform { return }
         loadGeneration += 1
         let generation = loadGeneration
         loadedLoggedIn = loggedIn
+        loadedPlatform = platform
+        if platform != .netease {
+            await loadPlatform(platform, generation: generation)
+            return
+        }
+        sourcePlatform = .netease
+        sourceNote = nil
+        platformShelves = []
         // A login or logout refreshes a loaded page in place, without the skeleton.
         if case .loaded = state {} else { state = .loading }
 
@@ -80,10 +101,50 @@ final class HomeViewModel: ObservableObject {
         state = playlists.isEmpty && albums.isEmpty ? .error(String(localized: "网络连接失败")) : .loaded
     }
 
-    func reload(loggedIn: Bool) async {
+    func reload(loggedIn: Bool, platform: MusicPlatform = .netease) async {
         state = .idle
         loadedLoggedIn = nil
-        await load(loggedIn: loggedIn)
+        loadedPlatform = nil
+        await load(loggedIn: loggedIn, platform: platform)
+    }
+
+    /// 非网易云平台推荐：该平台官方搜索接口按热门/新歌等关键词
+    /// 组货架（免登录公开数据）；接口全空时回退网易云并明示。
+    private func loadPlatform(_ platform: MusicPlatform, generation: Int) async {
+        if case .loaded = state {} else { state = .loading }
+        let adapter = PlatformAdapters.adapter(for: platform)
+        let queries = [(String(localized: "热门歌曲"), "热门歌曲"),
+                       (String(localized: "新歌推荐"), "新歌"),
+                       (String(localized: "华语流行"), "华语流行"),
+                       (String(localized: "经典老歌"), "经典老歌")]
+        var shelves: [PlatformShelf] = []
+        for (title, keyword) in queries {
+            let songs = (try? await adapter.searchSongs(keyword, limit: 12)) ?? []
+            var seen = Set<String>()
+            let unique = songs.filter { seen.insert($0.id).inserted }
+            if !unique.isEmpty { shelves.append(PlatformShelf(title: title, songs: unique)) }
+        }
+        guard generation == loadGeneration else { return }
+        if shelves.isEmpty {
+            // 回退：明示来源，不拿网易云内容冒充该平台。
+            loadedPlatform = nil
+            await load(loggedIn: loadedLoggedIn ?? false, platform: .netease)
+            sourceNote = String(localized: "\(platform.displayName)推荐接口暂无数据，已回退网易云推荐")
+            return
+        }
+        sourcePlatform = platform
+        platformShelves = shelves
+        recommendPlaylists = []
+        radarPlaylists = []
+        toplists = []
+        newAlbums = []
+        topArtists = []
+        dailyFirstCover = nil
+        let loggedIn = PlatformAccountStore.shared.isLoggedIn(platform)
+        sourceNote = loggedIn
+            ? String(localized: "推荐来源：\(platform.displayName)（账号管理第一位）")
+            : String(localized: "推荐来源：\(platform.displayName)公开热门（未登录，登录后更贴合账号）")
+        state = .loaded
     }
 
     private func loadRadarPlaylists() async -> [RadarPlaylist] {

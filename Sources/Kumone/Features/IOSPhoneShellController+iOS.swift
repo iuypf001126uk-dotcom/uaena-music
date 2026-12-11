@@ -605,6 +605,11 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
             bottom += chrome.miniPlayerHeight + chrome.barSpacing
         }
         tabController.additionalSafeAreaInsets.bottom = bottom
+        // 同时下发到每个导航栈：只设 tabController 时推入页
+        // （账号管理等）真机上没吃到，内容钻到迷你条/底栏下。
+        for stack in stacks.values {
+            stack.additionalSafeAreaInsets.bottom = bottom
+        }
     }
 
     // MARK: UITabBarControllerDelegate

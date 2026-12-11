@@ -35,15 +35,15 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 76
-        tableView.sectionHeaderHeight = UITableView.automaticDimension
-        tableView.estimatedSectionHeaderHeight = 44
-        tableView.sectionFooterHeight = UITableView.automaticDimension
-        tableView.estimatedSectionFooterHeight = 56
+        // 表头/表尾高度显式按文字计算（见 heightForHeader/Footer）：
+        // automaticDimension + estimated 在真机上把两行说明压成
+        // 一行高，文字溢出与首行/迷你条重叠（2026-12-12 截图）。
+        tableView.estimatedSectionHeaderHeight = 64
+        tableView.estimatedSectionFooterHeight = 120
         // 悬浮播放条 + 标签栏会盖住列表底部（截图反馈）：按新尺寸
         // （播放条 68 + 间距 10 + 底栏 80）留足安全间距，滚到底最后一行完整露出。
-        let clearance: CGFloat = 16
-        tableView.contentInset.bottom = clearance
-        tableView.verticalScrollIndicatorInsets.bottom = clearance
+        tableView.contentInset.bottom = 16
+        tableView.verticalScrollIndicatorInsets.bottom = 16
         coalescedChanges(of: store, account) { [weak self] in self?.tableView.reloadData() }
             .store(in: &bag)
         // 全局透明度变化时行填充同步（延后一拍读新值）。
@@ -59,6 +59,43 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.setEditing(editing, animated: animated)
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 底部避让兜底：壳层 additionalSafeAreaInsets 若没传到本页，
+        // adjustedContentInset 不足迷你条+底栏高度时补齐差额，
+        // 保证滚到底「导出登录数据」完整露出、不被底栏截断；
+        // 已传到时不重复叠加（此前双重计算叠加约 350pt）。
+        let chrome = Theme.Layout.FloatingChrome.fullChromeClearance
+        let deficit = chrome - tableView.adjustedContentInset.bottom
+        if deficit > 1 {
+            tableView.contentInset.bottom += deficit
+            tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
+        }
+    }
+
+    private func headerText(_ section: Int) -> String {
+        section == 0
+            ? String(localized: "六个账户（音乐平台可拖动排序，喜马拉雅为相声账户）· 排最上面的启用账号决定推荐页来源")
+            : String(localized: "登录数据")
+    }
+
+    private func footerText(_ section: Int) -> String {
+        section == 0
+            ? String(localized: "五音乐平台搜索全部免登录接入（探索页可切换/聚合），登录只用于账号歌单与会员音质，关闭的平台不参与聚合搜索。喜马拉雅走手机登录（官方移动登录页手机号验证码，PC 扫码备选），官方未开放时长上报，听相声只做本地统计。")
+            : String(localized: "导出内容包含网易云登录凭据，请勿分享给他人。")
+    }
+
+    /// 按可用宽度实测文字高度，表头/表尾不再靠估算。
+    private func textHeight(_ text: String, top: CGFloat, bottom: CGFloat) -> CGFloat {
+        let width = max(tableView.bounds.width - 56, 200)
+        let rect = (text as NSString).boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: UIFont.preferredFont(forTextStyle: .footnote)],
+            context: nil)
+        return ceil(rect.height) + top + bottom
+    }
+
     // MARK: Table
 
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
@@ -72,9 +109,7 @@ final class PlatformAccountsViewController: UITableViewController {
         // overlapped the first row （汽水音乐） when its height was estimated.
         let header = UIView()
         let label = UILabel()
-        label.text = section == 0
-            ? String(localized: "六个账户（音乐平台可拖动排序，喜马拉雅为相声账户）")
-            : String(localized: "登录数据")
+        label.text = headerText(section)
         label.font = .preferredFont(forTextStyle: .footnote)
         label.textColor = .secondaryLabel
         label.numberOfLines = 0
@@ -90,13 +125,29 @@ final class PlatformAccountsViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        UITableView.automaticDimension
+        textHeight(headerText(section), top: 18, bottom: 8)
     }
 
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 0
-            ? String(localized: "五音乐平台搜索全部免登录接入（探索页可切换/聚合），登录只用于账号歌单与会员音质，关闭的平台不参与聚合搜索。喜马拉雅走手机登录（官方移动登录页手机号验证码，PC 扫码备选），官方未开放时长上报，听相声只做本地统计。")
-            : String(localized: "导出内容包含网易云登录凭据，请勿分享给他人。")
+    override func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
+        let footer = UIView()
+        let label = UILabel()
+        label.text = footerText(section)
+        label.font = .preferredFont(forTextStyle: .footnote)
+        label.textColor = .secondaryLabel
+        label.numberOfLines = 0
+        label.translatesAutoresizingMaskIntoConstraints = false
+        footer.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 36),
+            label.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -20),
+            label.topAnchor.constraint(equalTo: footer.topAnchor, constant: 8),
+            label.bottomAnchor.constraint(equalTo: footer.bottomAnchor, constant: -14),
+        ])
+        return footer
+    }
+
+    override func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
+        textHeight(footerText(section), top: 8, bottom: 14)
     }
 
     override func tableView(_ tableView: UITableView,
