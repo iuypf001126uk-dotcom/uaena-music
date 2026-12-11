@@ -245,7 +245,8 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         if !reload.isEmpty { snapshot.reloadSections(reload) }
         sectionsBefore = Dictionary(uniqueKeysWithValues: newSections.map { ($0.id, $0) })
         dataSource.apply(snapshot, animatingDifferences: animated)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
             guard collapseChanged, let self else { return }
             // 只刷新可见分组头箭头，不整段 reload 免动画重叠闪烁。
             for (index, section) in self.sections.enumerated() {
