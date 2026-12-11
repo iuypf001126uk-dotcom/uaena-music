@@ -1,209 +1,70 @@
-> [!IMPORTANT]
-> This repository has no affiliation with NetEase Cloud Music, and contains none of its domains or API addresses.
+# Uaena音乐
 
-<div align="right">
+个人自用的 iOS 原生聚合音乐播放器。界面信息架构参考用户提供的参考视频布局
+（推荐 / 探索 / 音乐库三标签 + 悬浮播放条），代码基于开源项目
+[missuo/kumone](https://github.com/missuo/kumone) 改造，界面与功能逐步按
+目标布局重排；不使用任何第三方闭源 App 的代码与素材。
 
-**English** | [简体中文](README_CN.md)
+> 本仓库为私有仓库，仅供个人开发与自用，不分发安装包。
 
-</div>
+## 功能清单（目标）
 
-<div align="center">
+- **推荐**：专属精选推荐横滑卡片（按平台分）、听歌模式卡片网格、
+  推荐歌曲 / 新歌速递列表（带平台标识）
+- **探索**：聚合搜索（综合 / 各平台筛选）、排行榜、分类歌单
+- **音乐库**：按平台分区的歌单、收藏、下载、右上角设置入口
+- **悬浮播放条**：液态玻璃标签栏 + 迷你播放器，点开沉浸式播放页
+  （封面取色、同步歌词）
+- **账号管理**：多平台账号卡片（启用/关闭、拖动排序决定优先级）、
+  登录数据导入/导出
+- **LX 音源导入**：从文件 / 链接 / 剪贴板导入用户自备的 LX Music
+  自定义音源脚本；音源列表显示名称、版本、作者、成功率、延迟、
+  支持平台、最高音质与开关；多音源并行竞速、失败自动切换；
+  GitHub 音源仓库订阅与定时更新（规划中）
 
-<img src="docs/icon.png" width="140" alt="Kumone" />
+## 当前完成度（第一里程碑）
 
-# Kumone
+- [x] 应用显示名改为「Uaena音乐」，Bundle ID 改为 `app.uaena.music`
+- [x] iPhone 标签栏固定为 推荐 / 探索 / 音乐库 三标签 + 悬浮播放条；
+      探索页导航栏带搜索入口
+- [x] 内置灰歌解锁源（pyncmd / 酷狗 / 酷我）**默认关闭**；
+      只有用户自己导入的 LX 音源会参与解析
+- [x] LX 自定义音源模块（基座自带）：JavaScriptCore 沙盒运行时、
+      脚本头元数据解析（名称/版本/作者）、文件/链接/粘贴导入界面
+      —— 已有实现，后续按目标设置页结构补成功率/延迟统计与仓库订阅
+- [ ] 推荐页按平台卡片 + 听歌模式网格重排（当前为基座的推荐卡片与货架）
+- [ ] 多平台账号卡片与聚合搜索（当前仅网易云单平台）
+- [ ] GitHub 音源仓库订阅、音源成功率/延迟统计与智能排序
 
-**雲の音 — A native music player for macOS and iOS**
+## 合规声明
 
-Built with AppKit & UIKit · No third-party server · Sparkle auto-updates
+- 本体**不内置任何音源、不预置任何订阅仓库**；导入的脚本及其访问的
+  服务由使用者自行选择并承担责任。
+- 不绕过付费/VIP/试听限制的内置机制：内置第三方解析源默认关闭，
+  播放优先使用使用者自己账号有权播放的地址。
+- 不分发 IPA、不使用各音乐平台商标做宣传，应用名避开平台字样。
 
-[![Platform](https://img.shields.io/badge/platform-macOS%2015%2B-blue?logo=apple)](#building)
-[![Swift](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)](Package.swift)
-[![License](https://img.shields.io/badge/license-LGPL--3.0--only-orange)](LICENSE)
+## 上游与许可证
 
-<table>
-  <tr>
-    <td><img src="docs/screenshot-home.png" alt="Home" /></td>
-    <td><img src="docs/screenshot-nowplaying.png" alt="Now Playing" /></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshot-daily.png" alt="Daily Recommendations" /></td>
-    <td><img src="docs/screenshot-lyrics.png" alt="Lyrics Panel" /></td>
-  </tr>
-</table>
+本项目基于 [missuo/kumone](https://github.com/missuo/kumone)
+（原生 SwiftUI 网易云音乐客户端）改造，感谢原作者。
+上游以 **LGPL-3.0** 授权，仓库内保留 `LICENSE` 与 `COPYING` 及原作者
+版权声明；上游原始说明见 `README_UPSTREAM.md` / `README_UPSTREAM_CN.md`。
 
-</div>
+## 源码同步工作流
 
-## About the Name
+源码以本私有 GitHub 仓库为准，每次更新都同步：
 
-**Kumone** comes from the Japanese **雲の音** (*kumo no ne*, "the sound of clouds"), contracted into one word — **雲音** (くもね, *kumone*). The music drifting down to you from the cloud.
+1. 本地修改（`~/workspace/uaena-player/`）
+2. `git commit` 并 `git push` 到私有仓库 `uaena-music`
+3. 需要安装包时，手动触发 GitHub Actions 的
+   **iOS unsigned IPA** workflow（私有仓库 macOS 构建分钟有限，
+   故设为手动触发，不随每次推送自动构建），产物为无签名 IPA，
+   用 SideStore 自签安装
 
-## Features
+## 构建
 
-- 🔐 **QR code login** — scan with the official app; cookies are persisted locally and auto-refreshed
-- 🏠 **Home** — daily recommendations, Personal FM, Heartbeat Mode, recommended playlists, radar playlists (Personal Radar family, personalized per account), charts, new albums, recommended artists
-- 🧭 **Explore** — category playlists (curated / official / charts / mood) with infinite scrolling
-- 🎵 **Playback** — AVPlayer engine, Standard to Hi-Res quality (lossless with 黑胶 VIP, automatic fallback), shuffle / repeat one / repeat all, play-next queue, gray track detection
-- 🚗 **CarPlay (iOS, opt-in)** — Now Playing, tabbed library, queue, and search templates ship in the binary; activation requires an [Apple CarPlay audio entitlement](https://developer.apple.com/contact/carplay/), which is not granted to most accounts. Build defaults to disabled so the source tree stays open-source-friendly; see [Enabling CarPlay](#enabling-carplay-ios) below
-- 🔓 **Gray track unblocking** — native implementation of the common unblock sources (pyncmd / Kuwo / Kugou); unavailable or trial-only tracks automatically resolve from third-party sources
-- 🖼 **Immersive now-playing page** — artwork-tinted gradient backdrop, large artwork, big synced lyrics (click the player-bar artwork to open, Esc to close)
-- 📻 **Personal FM** — immersive roaming page with trash / skip
-- 📝 **Lyrics** — glass side panel with line-synced lyrics + translation, click to seek
-- 🪟 **Desktop lyrics** — LyricsX-style floating always-on-top lyric line with translation; draggable, persisted position, visible across Spaces and full-screen apps
-- 📚 **Library** — liked songs, created / subscribed playlists, saved albums, followed artists, recently played, cloud disk
-- ✏️ **Playlist management** — create / delete / subscribe playlists, add / remove tracks, heart songs
-- 🔍 **Search** — aggregate / songs / artists / albums / playlists, trending keyword placeholder
-- ⌨️ **System integration** — media keys / Control Center (Now Playing), scrobbling, playback queue restored across launches
-- ☁️ **iCloud Sync** — hand off playback progress and queues between Mac and iPhone, sync preferences, and share sign-in sessions; works via iCloud Drive shared folders and natively supports sideloaded builds without central servers (see [documentation](docs/icloud-sync/icloud-sync.md))
-- 🌐 **Localization** — English and Simplified Chinese, following the system language; bilingual release notes in Sparkle updates
-
-## Installation
-
-Requires macOS 15+ (Universal: Apple Silicon and Intel).
-
-### Homebrew
-
-```bash
-brew install owo-network/brew/kumone --cask
-```
-
-### Manual download
-
-Download the latest `Kumone-x.y.z.zip` from
-[Releases](https://github.com/missuo/kumone/releases/latest), unzip, and drag
-it into Applications.
-
-The app is signed with a Developer ID certificate and notarized by Apple, with
-built-in Sparkle automatic updates (menu bar: Kumone → Check for Updates…).
-
-### iOS / iPadOS (sideload)
-
-Every release ships an **unsigned** `Kumone-iOS-x.y.z.ipa` (iOS 16+). Kumone
-is an unofficial client and will not be on the App Store or TestFlight, so
-install it with a sideloading tool that signs the IPA with your own Apple ID —
-[AltStore](https://altstore.io), [SideStore](https://sidestore.io),
-[Sideloadly](https://sideloadly.io) or Xcode all work. On iOS 26+ the tab bar is the system’s native Liquid Glass; on iOS 16–25 it falls back to a simulated glass bar.
-
-Updating: iOS apps can't replace themselves. Settings → About → **Check for
-Updates** tells you when a newer release exists and links to it; download the
-new IPA and reinstall with the same tool — sign-in state and settings are kept.
-AltStore / SideStore can also track the release automatically: add the source
-<https://github.com/missuo/kumone/releases/latest/download/altstore.json> and
-new versions show up in their update list on their own.
-
-#### In-app auto-update (TrollStore only)
-
-On a device with **[TrollStore](https://github.com/opa334/TrollStore)** (巨魔),
-Kumone updates itself: Settings → About → **Check for Updates** (it also checks
-on launch) downloads the new IPA with a progress ring and hands it to TrollStore
-via `apple-magnifier://install?url=…` for a one-tap, fully automatic install —
-the same mechanism Dopamine uses. This works **only under TrollStore**: a plain
-AltStore/SideStore sideload is signed with a personal certificate and has no way
-to install an IPA on-device, so there it degrades to opening the release page
-for a manual re-sideload.
-
-### Enabling CarPlay (iOS)
-
-CarPlay support is fully implemented in `Sources/Kumone/Core/CarPlay/`, but the
-**default build ships none of it**: no `com.apple.developer.carplay-audio`
-entitlement, no `UISupportsCarPlay`, and no CarPlay scene declaration. Apple
-only grants that entitlement after you submit a CarPlay audio app
-[application](https://developer.apple.com/contact/carplay/), and building with
-it unapproved fails to sign with:
-
-> Entitlement com.apple.developer.carplay-audio not found and could not be
-> included in profile.
-
-So CarPlay is a one-command opt-in instead:
-
-```bash
-make configure-carplay   # enable
-make configure           # back to the default, CarPlay-free build
-```
-
-`make configure-carplay` derives a CarPlay copy of `Config/Info.plist` and
-`Config/KumoneIOS.entitlements` into `ios/Config/Generated/`, then writes
-`ios/Config/CarPlay.local.xcconfig` to point the build at them. All three files
-are untracked, and the Xcode project itself is never modified — so enabling
-CarPlay leaves `git status` clean and produces nothing to review.
-
-Once your developer account has the entitlement approved:
-
-1. Apply for and obtain the **CarPlay (Audio)** capability for your App ID in
-   [Apple Developer → Identifiers](https://developer.apple.com/account/resources/identifiers/list).
-2. Regenerate the provisioning profile so it carries the new capability.
-3. Run `make configure-carplay`.
-4. `Cmd + Shift + K` and rebuild on a device.
-
-To test without a car, use the CarPlay Simulator: Xcode ▸ Open Developer Tool ▸
-Simulator, then I/O ▸ External Displays ▸ CarPlay.
-
-### TestFlight (iOS)
-
-The sideload build updates itself from GitHub releases (TrollStore hand-off or
-an IPA download), which App Review does not allow. Builds for App Store Connect
-therefore use the `TestFlight` configuration: Release plus
-`ios/Config/TestFlight.xcconfig`, which writes `KumoneDistribution = testflight`
-into Info.plist. `DistributionChannel` reads it at launch and hides the
-in-app updater; everything else is the same binary. Debug and Release are
-untouched, so CI and contributors keep the sideload build.
-
-```bash
-export KUMONE_TEAM_ID=XXXXXXXXXX          # or DEVELOPMENT_TEAM in ios/Config/TestFlight.local.xcconfig
-make testflight                           # archive + export .build/testflight/export/KumoneIOS.ipa
-make testflight UPLOAD=1                  # archive + upload to App Store Connect
-make testflight UPLOAD=1 CARPLAY=1        # once the carplay-audio entitlement is approved
-```
-
-The version comes from the latest `v*` tag and the build number from the commit
-count, the same as the release workflow; override with
-`Scripts/testflight.sh --version 0.4.0 --build 1234`. Set `ASC_KEY_ID`,
-`ASC_ISSUER_ID` and `ASC_KEY_PATH` to an App Store Connect API key for
-unattended provisioning and upload; without them Xcode's signed-in account is
-used. `CARPLAY=1` goes through the same `make configure-carplay` overlay as a
-device build, so it fails to sign until the App ID has the capability.
-
-
-## Building
-
-Requires macOS 15+ and Xcode 26+.
-
-```bash
-swift build                    # compile
-Scripts/build-app.sh           # package the .app (outputs .build/app/Kumone.app)
-Scripts/compile_and_run.sh     # kill → repackage → relaunch
-```
-
-## Architecture
-
-```
-Sources/Kumone/
-├── Core/
-│   ├── API/            # RequestCrypto (weapi/eapi encryption), MusicClient (transport + cookies), MusicAPI (~50 endpoints)
-│   ├── Models/         # unified Track model (tolerates both JSON shapes), lyrics parser
-│   ├── Player/         # PlayerService (queue / shuffle / repeat / FM / URL resolution), UnblockService, NowPlayingManager
-│   ├── Storage/        # AccountStore, SettingsManager, two-tier image cache
-│   └── Sync/           # SyncService (cross-device playback handoff, preferences & login sync via iCloud Drive)
-├── DesignSystem/       # design tokens, button styles (hover scale / row highlight / chips), skeletons, cards, marquee, artwork palette
-└── Features/           # pages + player bar + immersive now-playing + lyrics/queue panels
-```
-
-No third-party API server involved: weapi (double AES-CBC + RSA) and eapi
-(AES-ECB + MD5 digest) encryption are implemented natively in Swift.
-
-## Credits
-
-Kumone is written from scratch in Swift. No code was copied from the projects
-below, but their design and implementation ideas were referenced extensively:
-
-- [YesPlayMusic](https://github.com/qier222/YesPlayMusic) (MIT, © qier222) — feature design, and a reference for their API design conventions
-- [kaset](https://github.com/sozercan/kaset) (MIT, © sozercan) — UI design system, motion, and SwiftPM packaging approach
-- The open-source gray-track unblock server project (LGPL-3.0-only) — a reference for their API design conventions and source matching strategy (`UnblockService.swift` is an independent Swift reimplementation)
-- [LyricsX](https://github.com/ddddxxx/LyricsX) (MPL-2.0, © ddddxxx) — desktop lyrics window design reference (window configuration, screen-factor positioning; `DesktopLyrics.swift` is an independent AppKit implementation)
-
-## License
-
-Licensed under [LGPL-3.0-only](LICENSE) (the [GPL-3.0](COPYING) text is
-included alongside). For learning and personal use only — all music data and
-rights belong to their respective owners and source platforms. No
-downloading, no social features.
+- iOS：Xcode 打开 `ios/KumoneIOS.xcworkspace`，scheme `KumoneIOS`
+  （内部工程名沿用上游，显示名为 Uaena音乐）；或用上面的
+  GitHub Actions workflow 出无签名 IPA
+- macOS：`make app`（沿用上游构建脚本）

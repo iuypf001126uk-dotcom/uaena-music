@@ -1,5 +1,5 @@
 #if os(iOS)
-// 精选 — the native iOS explore page: a sideways row of category chips over
+// 探索 — the native iOS explore page: a sideways row of category chips over
 // a grid of playlists (paged as it scrolls), or toplist cards for 排行榜.
 // State lives in the shared `ExploreViewModel`.
 import Combine
@@ -24,7 +24,14 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        navigationItem.title = String(localized: "精选")
+        navigationItem.title = String(localized: "探索")
+        // 聚合搜索入口（视频布局：探索页顶部搜索）。当前接网易云搜索，
+        // 多平台聚合筛选随平台适配层在后续版本接入。
+        let search = UIBarButtonItem(image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
+            self?.navigationController?.pushDestination(.search(""))
+        })
+        search.accessibilityLabel = String(localized: "搜索歌曲、歌手、专辑、歌单")
+        navigationItem.rightBarButtonItem = search
         navigationItem.largeTitleDisplayMode = .always
         view.backgroundColor = .systemBackground
 

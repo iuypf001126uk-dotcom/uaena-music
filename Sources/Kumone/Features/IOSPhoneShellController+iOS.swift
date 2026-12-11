@@ -10,10 +10,10 @@ enum IOSTab: String, Hashable, CaseIterable {
     var title: String {
         switch self {
         case .home: return String(localized: "推荐")
-        case .explore: return String(localized: "精选")
+        case .explore: return String(localized: "探索")
         case .fm: return String(localized: "漫游")
         case .search: return String(localized: "搜索")
-        case .library: return String(localized: "我的")
+        case .library: return String(localized: "音乐库")
         }
     }
 
@@ -21,10 +21,10 @@ enum IOSTab: String, Hashable, CaseIterable {
     var systemImage: String {
         switch self {
         case .home: return "house"
-        case .explore: return "square.grid.2x2"
+        case .explore: return "safari"
         case .fm: return "wave.3.right.circle"
         case .search: return "magnifyingglass"
-        case .library: return "person.crop.circle"
+        case .library: return "music.note.list"
         }
     }
 
@@ -199,17 +199,12 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
 
     // MARK: Tab customization (#110)
 
-    /// 推荐 and 我的 always show; search keeps its place before 我的 (after it
-    /// on iOS 26, where it is the system search tab).
+    /// Uaena音乐信息架构（参考用户视频布局）：固定三标签
+    /// 推荐 / 探索 / 音乐库 + 悬浮播放条。漫游与搜索不再占标签位：
+    /// 搜索入口在推荐与探索页的导航栏，漫游从推荐页卡片进入。
+    /// 旧的标签开关设置保留但不再影响标签栏。
     private static func tabs(explore: Bool, fm: Bool, search: Bool) -> [IOSTab] {
-        IOSTab.allCases.filter { tab in
-            switch tab {
-            case .explore: return explore
-            case .fm: return fm
-            case .search: return search
-            case .home, .library: return true
-            }
-        }
+        [.home, .explore, .library]
     }
 
     /// The tab whose stack is selected now.

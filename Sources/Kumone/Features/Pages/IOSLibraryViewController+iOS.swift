@@ -29,7 +29,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        navigationItem.title = String(localized: "我的")
+        navigationItem.title = String(localized: "音乐库")
         navigationItem.largeTitleDisplayMode = .always
         let settings = UIBarButtonItem(image: UIImage(systemName: "gearshape"), style: .plain,
                                        target: self, action: #selector(openSettings))

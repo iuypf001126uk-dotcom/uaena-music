@@ -7,16 +7,6 @@ name: Build cache
 # one, which keeps GitHub from evicting it after seven idle days.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - Package.swift
-      - Package.resolved
-      - Scripts/build-app.sh
-      - Scripts/fetch-mlx-metallib.sh
-      - .github/workflows/build-cache.yml
-  schedule:
-    - cron: "17 3 * * 1"
   workflow_dispatch:
 
 permissions:

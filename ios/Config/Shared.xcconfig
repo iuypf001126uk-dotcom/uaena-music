@@ -7,10 +7,10 @@
 // Project Identity
 // ==========================================
 PRODUCT_NAME = KumoneIOS
-PRODUCT_BUNDLE_IDENTIFIER = sb.moe.kumone-ios
+PRODUCT_BUNDLE_IDENTIFIER = app.uaena.music
 // PRODUCT_DISPLAY_NAME is not a real build setting; the Home Screen
 // name comes from CFBundleDisplayName.
-INFOPLIST_KEY_CFBundleDisplayName = Kumone
+INFOPLIST_KEY_CFBundleDisplayName = Uaena音乐
 MARKETING_VERSION = 0.1.0
 CURRENT_PROJECT_VERSION = 10
 DEVELOPMENT_TEAM =
