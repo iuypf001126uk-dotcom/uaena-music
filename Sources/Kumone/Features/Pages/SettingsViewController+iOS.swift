@@ -200,6 +200,30 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
         })
         sortRow.image = "arrow.up.arrow.down"
         rows.append(sortRow)
+        // 远程更新：小改动（公告/开关/订阅列表/推荐词）远程下发免重装，
+        // 只拉用户自己仓库的配置，不执行远程代码，可关闭。
+        let remote = RemoteConfigStore.shared
+        var remoteRow = toggle("remoteConfig", String(localized: "远程更新（小改动免重装）"),
+                               remote.isEnabled) { RemoteConfigStore.shared.isEnabled = $0 }
+        remoteRow.subtitle = remote.lastCheckedAt.map {
+            String(localized: "上次检查 \($0.formatted(date: .abbreviated, time: .shortened))")
+                + (remote.config.notice.map { " · \($0)" } ?? "")
+        } ?? String(localized: "尚未检查 · 来源：自己的 GitHub 仓库配置")
+        rows.append(remoteRow)
+        var remoteCheckRow = SettingsRow(id: "remoteConfigCheck", title: String(localized: "立即检查远程更新"),
+                                         kind: .button(destructive: false, busy: false) {
+            Task { @MainActor in
+                await RemoteConfigStore.shared.refresh()
+                if let error = RemoteConfigStore.shared.lastError {
+                    ToastCenter.shared.show(String(localized: "远程更新检查失败：\(error)"))
+                } else {
+                    ToastCenter.shared.show(RemoteConfigStore.shared.config.notice
+                        ?? String(localized: "远程配置已是最新"))
+                }
+            }
+        })
+        remoteCheckRow.image = "cloud.arrow.down"
+        rows.append(remoteCheckRow)
         return SettingsSection(id: "sources", header: String(localized: "音源"),
                                footer: CustomSourceImport.footer, rows: rows)
     }
