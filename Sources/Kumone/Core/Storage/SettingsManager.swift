@@ -730,12 +730,6 @@ final class SettingsManager: ObservableObject {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
         sourceMode = defaults.string(forKey: Keys.sourceMode).flatMap(SourceMode.init) ?? .auto
-        // 双网络期望首次缺省时以既有 audioQuality 为种子，升级不改用户档位。
-        wifiQuality = defaults.string(forKey: Keys.wifiQuality)
-            .flatMap(SourceQualityPreference.init) ?? SourceQualityPreference(audioQuality)
-        cellularQuality = defaults.string(forKey: Keys.cellularQuality)
-            .flatMap(SourceQualityPreference.init) ?? SourceQualityPreference(audioQuality)
-        preferAtmos = defaults.flag(Keys.preferAtmos, default: false)
         enableAudioCache = defaults.flag(Keys.enableAudioCache, default: true)
         // A size somebody chose stays chosen; the untouched default becomes automatic.
         audioCacheAutomatic = defaults.object(forKey: Keys.audioCacheAutomatic) as? Bool
@@ -814,6 +808,12 @@ final class SettingsManager: ObservableObject {
         #endif
         // 网络类型变化时把 audioQuality 切到该网络的期望档位。回调先到
         // 主队列再进 MainActor，避免与设置写入竞态。
+        // 双网络期望首次缺省时以既有 audioQuality 为种子，升级不改用户档位。
+        wifiQuality = defaults.string(forKey: Keys.wifiQuality)
+            .flatMap(SourceQualityPreference.init) ?? SourceQualityPreference(audioQuality)
+        cellularQuality = defaults.string(forKey: Keys.cellularQuality)
+            .flatMap(SourceQualityPreference.init) ?? SourceQualityPreference(audioQuality)
+        preferAtmos = defaults.flag(Keys.preferAtmos, default: false)
         networkMonitor.pathUpdateHandler = { [weak self] path in
             let cellular = path.usesInterfaceType(.cellular)
             Task { @MainActor [weak self] in
