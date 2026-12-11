@@ -25,7 +25,7 @@ final class FeatureCardView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.cornerRadius = 16 // 大圆角卡片
+        layer.cornerRadius = 20 // 大圆角卡片
         layer.cornerCurve = .continuous
         clipsToBounds = true
         layer.addSublayer(gradient)
@@ -44,7 +44,7 @@ final class FeatureCardView: UIView {
         dateLabel.font = .systemFont(ofSize: 11, weight: .bold)
         dateLabel.textColor = .white
         dateLabel.textAlignment = .center
-        titleLabel.font = .systemFont(ofSize: 17, weight: .bold)
+        titleLabel.font = .systemFont(ofSize: 20, weight: .bold)
         titleLabel.textColor = .white
         subtitleLabel.font = .systemFont(ofSize: 12.5)
         subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.75)

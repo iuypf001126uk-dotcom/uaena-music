@@ -63,56 +63,93 @@ final class DetailHeaderView: UIView {
     // MARK: Compact
 
     private func makeCompact(download: UIView) -> UIView {
-        let cover = Self.cover(url: content.coverURL?.resizedImageURL(384), side: 120, radius: Theme.Radius.standard,
-                               shadowOpacity: 0.2, shadowRadius: 10, shadowY: 4)
+        // 参考视频效果：封面全幅头图 + 底部渐隐 + 居中标题 + 白色播放胶囊，
+        // 两侧圆形玻璃按钮（下载 / 收藏·心动）。高透明适配：头图圆角卡片，
+        // 渐隐到透明与页面玻璃底融合，不做整页深色。
+        let hero = UIView()
+        hero.layer.cornerRadius = 24
+        hero.layer.cornerCurve = .continuous
+        hero.clipsToBounds = true
+        hero.heightAnchor.constraint(equalToConstant: 320).isActive = true
+        let artwork = ArtworkImageView()
+        artwork.shape = .rect
+        artwork.setURL(content.coverURL?.resizedImageURL(768))
+        hero.addPinnedSubview(artwork)
+        let shade = HeroShadeView()
+        hero.addPinnedSubview(shade)
+
         let title = UILabel()
         title.text = content.compactTitle
-        title.font = .systemFont(ofSize: 16, weight: .bold)
-        title.numberOfLines = 3
+        title.font = .systemFont(ofSize: 22, weight: .bold)
+        title.textColor = .white
+        title.textAlignment = .center
+        title.numberOfLines = 2
         let meta = UILabel()
         meta.text = content.compactMeta
-        meta.font = .systemFont(ofSize: 11)
-        meta.textColor = .secondaryLabel
+        meta.font = .systemFont(ofSize: 12.5)
+        meta.textColor = UIColor.white.withAlphaComponent(0.78)
+        meta.textAlignment = .center
         meta.numberOfLines = 2
         let info = UIStackView(arrangedSubviews: [title])
         info.axis = .vertical
-        info.alignment = .leading
-        info.spacing = 6
-        if let byline = bylineView(content.compactByline, compact: true) { info.addArrangedSubview(byline) }
-        info.addArrangedSubview(meta)
-        let top = UIStackView(arrangedSubviews: [cover, info])
-        top.alignment = .top
-        top.spacing = 14
-
-        let stack = UIStackView(arrangedSubviews: [top])
-        stack.axis = .vertical
-        stack.spacing = 14
-        if let description = content.description, !description.isEmpty {
-            stack.addArrangedSubview(descriptionButton(description, compact: true))
+        info.alignment = .center
+        info.spacing = 5
+        switch content.compactByline {
+        case .none: break
+        case .creator(let name, _), .artist(let name, _):
+            let byline = UILabel()
+            byline.text = name
+            byline.font = .systemFont(ofSize: 13, weight: .medium)
+            byline.textColor = UIColor.white.withAlphaComponent(0.88)
+            byline.textAlignment = .center
+            info.addArrangedSubview(byline)
         }
+        info.addArrangedSubview(meta)
 
-        let play = CapsuleButton(title: content.compactPlayTitle, symbol: "play.fill", kind: .accent,
-                                 verticalPadding: 9, fillsWidth: true)
+        let play = CapsuleButton(title: content.compactPlayTitle, symbol: "play.fill", kind: .secondary,
+                                 fontSize: 15, horizontalPadding: 34, verticalPadding: 11)
         play.isEnabled = content.playEnabled
         play.addAction(UIAction { [weak self] _ in self?.onPlay?() }, for: .touchUpInside)
-        let actions = UIStackView(arrangedSubviews: [play, download])
-        actions.spacing = 10
+        let actions = UIStackView(arrangedSubviews: [download, play])
+        actions.spacing = 16
         actions.alignment = .center
         switch content.secondary {
         case .none: break
         case .heartbeat:
-            let heart = CircleIconButton(symbol: "heart.circle.fill", pointSize: 18, weight: .regular, tint: NativeTheme.accent)
+            let heart = CircleIconButton(symbol: "heart.circle.fill", pointSize: 18, weight: .regular, tint: .white)
             heart.accessibilityLabel = String(localized: "心动模式")
             heart.addAction(UIAction { [weak self] _ in self?.onSecondary?() }, for: .touchUpInside)
             actions.addArrangedSubview(heart)
         case .subscribe(let subscribed):
-            let button = CircleIconButton(symbol: subscribed ? "checkmark" : "plus", pointSize: 14,
-                                          tint: subscribed ? NativeTheme.accent : .label)
+            let button = CircleIconButton(symbol: subscribed ? "star.fill" : "star", pointSize: 15,
+                                          tint: subscribed ? NativeTheme.accent : .white)
             button.accessibilityLabel = subscribed ? String(localized: "已收藏") : String(localized: "收藏")
             button.addAction(UIAction { [weak self] _ in self?.onSecondary?() }, for: .touchUpInside)
             actions.addArrangedSubview(button)
         }
-        stack.addArrangedSubview(actions)
+        let bottom = UIStackView(arrangedSubviews: [info, actions])
+        bottom.axis = .vertical
+        bottom.alignment = .center
+        bottom.spacing = 14
+        bottom.translatesAutoresizingMaskIntoConstraints = false
+        hero.addSubview(bottom)
+        NSLayoutConstraint.activate([
+            bottom.leadingAnchor.constraint(equalTo: hero.leadingAnchor, constant: 20),
+            bottom.trailingAnchor.constraint(equalTo: hero.trailingAnchor, constant: -20),
+            bottom.bottomAnchor.constraint(equalTo: hero.bottomAnchor, constant: -18),
+        ])
+        for label in [title, meta] {
+            label.layer.shadowColor = UIColor.black.cgColor
+            label.layer.shadowOpacity = 0.45
+            label.layer.shadowRadius = 3
+            label.layer.shadowOffset = CGSize(width: 0, height: 1)
+        }
+        let stack = UIStackView(arrangedSubviews: [hero])
+        stack.axis = .vertical
+        stack.spacing = 12
+        if let description = content.description, !description.isEmpty {
+            stack.addArrangedSubview(descriptionButton(description, compact: true))
+        }
         return stack
     }
 
@@ -259,6 +296,22 @@ final class DetailHeaderView: UIView {
         container.heightAnchor.constraint(equalToConstant: side).isActive = true
         return container
     }
+}
+
+/// 头图底部渐隐：透明 → 深色罩，标题压在渐隐区上。
+private final class HeroShadeView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        let gradient = layer as! CAGradientLayer
+        gradient.colors = [UIColor.black.withAlphaComponent(0).cgColor,
+                           UIColor.black.withAlphaComponent(0.18).cgColor,
+                           UIColor.black.withAlphaComponent(0.62).cgColor]
+        gradient.locations = [0.32, 0.62, 1]
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 /// Loading placeholder: the cover block and three text bars.

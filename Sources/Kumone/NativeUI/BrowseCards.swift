@@ -134,7 +134,7 @@ struct FeatureCardModel: Hashable {
     /// 每日推荐 draws today's date inside its calendar glyph.
     var showsDate: Bool { kind == .daily }
 
-    static let size = CGSize(width: 230, height: 132)
+    static let size = CGSize(width: 262, height: 172)
 }
 
 /// What the cards do when used; one implementation for both platforms.

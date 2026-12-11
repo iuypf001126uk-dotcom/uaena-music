@@ -10,6 +10,9 @@ final class NowPlayingBackdropView: UIView {
     private let base = CAGradientLayer()
     private let glow = CAGradientLayer()
     private let shade = CAGradientLayer()
+    private let artworkLayer = CALayer()
+    private var artworkKey: ObjectIdentifier?
+    private var blurTask: Task<Void, Never>?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -21,7 +24,9 @@ final class NowPlayingBackdropView: UIView {
         glow.startPoint = CGPoint(x: 0.5, y: 0.5)
         glow.endPoint = CGPoint(x: 1, y: 1)
         shade.colors = [UIColor.white.withAlphaComponent(0.10).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
-        for layer in [base, glow, shade] { self.layer.addSublayer(layer) }
+        artworkLayer.contentsGravity = .resizeAspectFill
+        artworkLayer.opacity = 0.5
+        for layer in [base, artworkLayer, glow, shade] { self.layer.addSublayer(layer) }
         setColors(.fallback, animated: false)
     }
 
@@ -33,6 +38,7 @@ final class NowPlayingBackdropView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         base.frame = bounds
+        artworkLayer.frame = bounds.insetBy(dx: -bounds.width * 0.1, dy: -bounds.height * 0.1)
         glow.frame = CGRect(x: -700, y: -700, width: 1400, height: 1400)
         shade.frame = bounds
         CATransaction.commit()
@@ -52,6 +58,29 @@ final class NowPlayingBackdropView: UIView {
         return UIColor(red: r * 0.72 + 0.72 * 0.28,
                        green: g * 0.72 + 0.62 * 0.28,
                        blue: bl * 0.72 + 0.95 * 0.28, alpha: 0.30) // 取色罩层大幅降不透明度，自定义图透出
+    }
+
+    /// 参考视频播放页：封面大图模糊铺满整页作氛围底，取色渐变叠其上，
+    /// 切歌交叉淡入。高透明适配：模糊层半透明，自定义背景仍透出。
+    func setArtwork(_ image: UIImage?) {
+        let key = image.map(ObjectIdentifier.init)
+        guard key != artworkKey else { return }
+        artworkKey = key
+        blurTask?.cancel()
+        guard let image, let cgImage = image.cgImage else {
+            artworkLayer.contents = nil
+            return
+        }
+        blurTask = Task.detached(priority: .utility) { [weak self] in
+            let blurred = NowPlayingKaraokeBackdropView.blur(cgImage)
+            await MainActor.run {
+                guard let self, !Task.isCancelled, self.artworkKey == key else { return }
+                let fade = CATransition()
+                fade.duration = 0.6
+                self.artworkLayer.add(fade, forKey: "contents")
+                self.artworkLayer.contents = blurred
+            }
+        }
     }
 
     func setColors(_ colors: ArtworkColors, animated: Bool) {
@@ -163,7 +192,7 @@ final class NowPlayingKaraokeBackdropView: UIView {
         }
     }
 
-    private nonisolated static func blur(_ image: CGImage) -> CGImage? {
+    nonisolated static func blur(_ image: CGImage) -> CGImage? {
         let input = CIImage(cgImage: image)
         let scale = 160 / max(input.extent.width, 1)
         let small = input.transformed(by: CGAffineTransform(scaleX: scale, y: scale))

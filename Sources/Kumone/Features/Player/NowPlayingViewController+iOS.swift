@@ -453,6 +453,7 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
             backdrop.setColors(colors, animated: animated)
             karaokeBackdrop.setColors(colors)
         }
+        backdrop.setArtwork(image)
         karaokeBackdrop.setArtwork(image)
         layoutView?.applyArtwork(image, colors: colors, animated: animated)
     }
