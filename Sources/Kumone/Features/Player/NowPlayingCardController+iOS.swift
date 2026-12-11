@@ -38,6 +38,11 @@ final class NowPlayingCardController: UIViewController, UIGestureRecognizerDeleg
 
     private var verticalPan: UIPanGestureRecognizer!
     private var edgePan: UIScreenEdgePanGestureRecognizer!
+    /// 左右滑切歌（左滑下一首、右滑上一首）。此前播放页只有下拉关闭
+    /// 与左边缘返回，没有横滑切歌，用户真机反馈左右切歌没效果
+    /// （2026-12-12 05:43）；黑胶舞台自带横滑，命中它时本手势不启动。
+    private var skipPan: UIPanGestureRecognizer!
+    private var skipCrossedThreshold = false
     private var animator: UIViewPropertyAnimator?
 
     private enum Axis { case vertical, horizontal }
@@ -109,6 +114,11 @@ final class NowPlayingCardController: UIViewController, UIGestureRecognizerDeleg
         edgePan.edges = .left
         edgePan.delegate = self
         cardView.addGestureRecognizer(edgePan)
+
+        skipPan = UIPanGestureRecognizer(target: self, action: #selector(handleSkipPan(_:)))
+        skipPan.delegate = self
+        skipPan.maximumNumberOfTouches = 1
+        cardView.addGestureRecognizer(skipPan)
 
         settings.$nowPlayingMode
             .sinkDistinctOnMain { [weak self] _ in DispatchQueue.main.async { self?.updateIndicator() } }
@@ -346,6 +356,45 @@ final class NowPlayingCardController: UIViewController, UIGestureRecognizerDeleg
         }
     }
 
+    /// 左右滑切歌：页面跟手小幅位移，过阈值震动提示，松手切歌并
+    /// 弹簧回正。方向判定与启动条件在 delegate 里（横向占优、非
+    /// 滑杆/进度条/横向分页/黑胶舞台/左边缘）。
+    @objc private func handleSkipPan(_ pan: UIPanGestureRecognizer) {
+        let translation = pan.translation(in: cardView)
+        switch pan.state {
+        case .began:
+            skipCrossedThreshold = false
+            Haptics.prepare()
+        case .changed:
+            let clamped = min(max(translation.x * 0.35, -56), 56)
+            page.view.transform = CGAffineTransform(translationX: clamped, y: 0)
+            let crossed = abs(translation.x) > 64
+            if crossed != skipCrossedThreshold {
+                skipCrossedThreshold = crossed
+                if crossed { Haptics.light(intensity: 0.8) }
+            }
+        case .ended, .cancelled, .failed:
+            let velocity = pan.velocity(in: cardView).x
+            let shouldSkip = pan.state == .ended
+                && abs(translation.x) > abs(translation.y)
+                && (abs(translation.x) > 64 || abs(velocity) > 500)
+            UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.72,
+                           initialSpringVelocity: 0.4,
+                           options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.page.view.transform = .identity
+            }
+            guard shouldSkip else { return }
+            Haptics.selection()
+            if translation.x < 0 || (abs(translation.x) <= 64 && velocity < 0) {
+                player.next()
+            } else {
+                player.previous()
+            }
+        default:
+            break
+        }
+    }
+
     // MARK: Alerts
 
     /// Offline playback issues and metered-download prompts, over the page.
@@ -377,6 +426,31 @@ final class NowPlayingCardController: UIViewController, UIGestureRecognizerDeleg
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard phase != .dismissed else { return false }
+        if gestureRecognizer === skipPan {
+            let velocity = skipPan.velocity(in: cardView)
+            guard abs(velocity.x) > abs(velocity.y) else { return false }
+            let location = skipPan.location(in: cardView)
+            let translation = skipPan.translation(in: cardView)
+            let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+            // 左边缘留给返回手势。
+            guard start.x > 24 else { return false }
+            guard let hit = cardView.hitTest(start, with: nil) else { return true }
+            var view: UIView? = hit
+            while let current = view, current !== cardView {
+                if current is UISlider || current is UISwitch || current is UITextField
+                    || current is UITextView || current is NowPlayingDragExclusive
+                    || current is TurntableView {
+                    return false
+                }
+                // 横向分页（歌词左滑看评论等）自理，不抢。
+                if let scrollView = current as? UIScrollView, scrollView.isScrollEnabled,
+                   scrollView.contentSize.width > scrollView.bounds.width + 1 {
+                    return false
+                }
+                view = current.superview
+            }
+            return true
+        }
         guard gestureRecognizer === verticalPan else { return true }
         let velocity = verticalPan.velocity(in: cardView)
         guard velocity.y > 0, velocity.y > abs(velocity.x) else { return false }
@@ -402,7 +476,8 @@ final class NowPlayingCardController: UIViewController, UIGestureRecognizerDeleg
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        if other === verticalPan || other === edgePan { return false }
+        if other === verticalPan || other === edgePan || other === skipPan { return false }
+        if gestureRecognizer === skipPan { return false }
         // The page's own gestures keep running; a scroll view under the
         // finger is stopped once the pull takes over (`stopScrollViews`).
         return gestureRecognizer === verticalPan

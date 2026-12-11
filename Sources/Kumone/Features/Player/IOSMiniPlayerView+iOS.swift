@@ -73,8 +73,11 @@ final class IOSMiniPlayerView: UIView {
         playButton.addAction(UIAction { [weak self] _ in self?.player.togglePlayPause(); self?.burstAtPlayButton() }, for: .touchUpInside)
         nextButton.addAction(UIAction { [weak self] _ in self?.player.next() }, for: .touchUpInside)
 
+        // 上滑展开 + 左右滑切歌。cancelsTouchesInView=true：滑动成立后
+        // 不再触发点按进播放页/按钮（此前 false，横滑也只判纵向，
+        // 迷你条左右滑切歌没效果，2026-12-12 05:43 反馈）。
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.cancelsTouchesInView = false
+        pan.cancelsTouchesInView = true
         addGestureRecognizer(pan)
         // Finger trail across the glass + beat rain while playing.
         let trail = UIPanGestureRecognizer(target: self, action: #selector(handleTrail(_:)))
@@ -223,14 +226,40 @@ final class IOSMiniPlayerView: UIView {
     }
 
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .ended else { return }
-        let translation = pan.translation(in: self).y
-        let velocity = pan.velocity(in: self).y
-        if NowPlayingPresentationMetrics.shouldExpandFromMiniPlayer(
-            translation: translation,
-            predictedTranslation: translation + NowPlayingGestureMath.projection(velocity: velocity)
-        ) {
-            expand()
+        let translation = pan.translation(in: self)
+        switch pan.state {
+        case .changed:
+            // 横滑跟手小幅位移（纵向展开不位移，避免与上滑打架）。
+            if abs(translation.x) > abs(translation.y) {
+                let clamped = min(max(translation.x * 0.35, -36), 36)
+                row.transform = CGAffineTransform(translationX: clamped, y: 0)
+            }
+        case .ended, .cancelled, .failed:
+            UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.72,
+                           initialSpringVelocity: 0.4,
+                           options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.row.transform = .identity
+            }
+            guard pan.state == .ended else { return }
+            let velocity = pan.velocity(in: self)
+            if abs(translation.x) > abs(translation.y),
+               abs(translation.x) > 48 || abs(velocity.x) > 500 {
+                Haptics.selection()
+                if translation.x < 0 || (abs(translation.x) <= 48 && velocity.x < 0) {
+                    player.next()
+                } else {
+                    player.previous()
+                }
+                return
+            }
+            if NowPlayingPresentationMetrics.shouldExpandFromMiniPlayer(
+                translation: translation.y,
+                predictedTranslation: translation.y + NowPlayingGestureMath.projection(velocity: velocity.y)
+            ) {
+                expand()
+            }
+        default:
+            break
         }
     }
 }
