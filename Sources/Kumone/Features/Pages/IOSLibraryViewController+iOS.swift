@@ -165,6 +165,8 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
                 case .collections: navigationController?.pushDestination(.collections)
                 case .more:
                     navigationController?.pushViewController(PlatformAccountsViewController(), animated: true)
+                case .avatar:
+                    presentAccountSwitcher()
                 }
             }
             GlassStyle.applyCardBackground(to: cell)
@@ -276,6 +278,34 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         }
     }
 
+    /// 点头像直接切换账号（2026-12-12 用户要求）：最高层玻璃卡片
+    /// 列六平台，点选已登录平台即移到第一位启用、推荐跟随；
+    /// 未登录点选进登录；账号管理入口在卡片底部。
+    private func presentAccountSwitcher() {
+        let switcher = AccountSwitcherViewController()
+        switcher.onSelect = { [weak self] platform in
+            guard let self else { return }
+            let store = PlatformAccountStore.shared
+            if store.isLoggedIn(platform) {
+                store.moveToFront(platform)
+                ToastCenter.shared.show(String(localized: "已切换到\(platform.displayName)，推荐跟随该账号"))
+            } else if platform == .netease {
+                AppRouter.shared.openLogin()
+            } else {
+                let login = PlatformLoginViewController(platform: platform)
+                let nav = UINavigationController(rootViewController: login)
+                nav.modalPresentationStyle = .pageSheet
+                present(nav, animated: true)
+            }
+        }
+        switcher.onManage = { [weak self] in
+            self?.navigationController?.pushViewController(PlatformAccountsViewController(), animated: true)
+        }
+        switcher.modalPresentationStyle = .overFullScreen
+        switcher.modalTransitionStyle = .crossDissolve
+        present(switcher, animated: true)
+    }
+
     @objc private func openSettings() {
         AppRouter.shared.presentSettings()
     }
@@ -353,7 +383,7 @@ private final class PlaylistRowCell: UICollectionViewListCell {
 
 /// Signed-in header: 52pt avatar, nickname (+ VIP), signature.
 private final class ProfileRowCell: UICollectionViewListCell {
-    enum Action { case recents, downloads, collections, more }
+    enum Action { case recents, downloads, collections, more, avatar }
     var onAction: ((Action) -> Void)?
     private let avatar = ArtworkImageView()
     private let platformLabel = UILabel()
@@ -396,6 +426,11 @@ private final class ProfileRowCell: UICollectionViewListCell {
         let top = UIStackView(arrangedSubviews: [avatar, labels])
         top.spacing = 14
         top.alignment = .center
+        // 点头像/昵称区直接弹账号切换（不用点进账号管理）。
+        top.isUserInteractionEnabled = true
+        top.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(avatarTapped)))
+        avatar.accessibilityLabel = String(localized: "切换账号")
+        avatar.accessibilityTraits = .button
         let row = UIStackView(arrangedSubviews: [top, buttons])
         row.axis = .vertical
         row.alignment = .leading
@@ -415,6 +450,8 @@ private final class ProfileRowCell: UICollectionViewListCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func avatarTapped() { onAction?(.avatar) }
 
     func show(_ profile: UserProfile?) {
         platformLabel.text = MusicPlatform.netease.displayName
@@ -503,5 +540,77 @@ private final class SyncedLoginsCell: UICollectionViewListCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+}
+
+/// 头像账号切换弹窗：最高层高透明玻璃卡片，六平台账号列表，
+/// 当前第一位启用账号打勾，点选即切换并关闭。
+private final class AccountSwitcherViewController: UIViewController {
+    var onSelect: ((MusicPlatform) -> Void)?
+    var onManage: (() -> Void)?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        let catcher = UIControl()
+        catcher.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchUpInside)
+        view.addPinnedSubview(catcher)
+
+        let store = PlatformAccountStore.shared
+        let current = store.enabledInOrder.first
+        let card = GlassSurfaceView(shape: .rounded(28),
+                                    material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
+        card.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(card)
+
+        let title = UILabel()
+        title.text = String(localized: "切换账号")
+        title.font = .systemFont(ofSize: 18, weight: .bold)
+        let subtitle = UILabel()
+        subtitle.text = String(localized: "点选即切换，推荐跟随该账号")
+        subtitle.font = .preferredFont(forTextStyle: .caption1)
+        subtitle.textColor = .secondaryLabel
+
+        let stack = UIStackView(arrangedSubviews: [title, subtitle])
+        stack.axis = .vertical
+        stack.spacing = 4
+        for platform in store.order {
+            let row = UIButton(type: .custom)
+            var config = UIButton.Configuration.plain()
+            config.title = platform.displayName
+            config.subtitle = store.loginStateText(for: platform)
+                + (platform == current ? String(localized: " · 当前") : "")
+            config.image = UIImage(systemName: platform == current ? "checkmark.circle.fill" : "circle")
+            config.imagePlacement = .trailing
+            config.titleAlignment = .leading
+            config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+            row.configuration = config
+            row.tintColor = platform == current ? NativeTheme.accent : .secondaryLabel
+            row.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+            row.layer.cornerRadius = 16
+            row.layer.cornerCurve = .continuous
+            row.contentHorizontalAlignment = .leading
+            row.accessibilityLabel = "\(platform.displayName)，\(store.loginStateText(for: platform))"
+            row.addAction(UIAction { [weak self] _ in
+                self?.dismiss(animated: true) { self?.onSelect?(platform) }
+            }, for: .touchUpInside)
+            stack.addArrangedSubview(row)
+        }
+        let manage = UIButton(type: .system)
+        manage.setTitle(String(localized: "账号管理（登录/移除/排序）"), for: .normal)
+        manage.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        manage.addAction(UIAction { [weak self] _ in
+            self?.dismiss(animated: true) { self?.onManage?() }
+        }, for: .touchUpInside)
+        stack.addArrangedSubview(manage)
+        stack.setCustomSpacing(14, after: subtitle)
+        stack.setCustomSpacing(16, after: stack.arrangedSubviews[stack.arrangedSubviews.count - 2])
+
+        card.contentView.addPinnedSubview(stack, insets: UIEdgeInsets(top: 20, left: 20, bottom: 16, right: 20))
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            card.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            card.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+    }
 }
 #endif

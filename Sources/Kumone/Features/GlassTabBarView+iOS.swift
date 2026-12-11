@@ -638,7 +638,9 @@ final class MarqueeLabel: UIView {
             return
         }
         let distance = textWidth + gap
-        let key = "\(text ?? "")|\(Int(bounds.width))|\(Int(distance))"
+        // key 不含宽度：形变中宽度逐帧变化曾让跑马灯反复重启乱滚
+        // （2026-12-12 录屏），只在文本/距离变化时重启动画。
+        let key = "\(text ?? "")|\(Int(distance))"
         guard animationKey != key else { return }
         animationKey = key
         content.layer.removeAllAnimations()

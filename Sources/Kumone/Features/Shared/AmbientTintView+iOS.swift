@@ -193,16 +193,12 @@ final class GlassBackdropView: UIView {
         layer.addSublayer(glowBlue)
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
+        // 图片层不钉本视图边界：layoutSubviews 里按窗口全屏对齐，
+        // 页面区被壳层裁到悬浮条上方时，裁切仍与全屏背板一致，
+        // 底部悬浮区与页面背景同图同裁切连续（2026-12-12 录屏）。
         for sub in [imageView, blurView, dimView] {
             sub.isUserInteractionEnabled = false
-            sub.translatesAutoresizingMaskIntoConstraints = false
             addSubview(sub)
-            NSLayoutConstraint.activate([
-                sub.topAnchor.constraint(equalTo: topAnchor),
-                sub.bottomAnchor.constraint(equalTo: bottomAnchor),
-                sub.leadingAnchor.constraint(equalTo: leadingAnchor),
-                sub.trailingAnchor.constraint(equalTo: trailingAnchor),
-            ])
         }
         let settings = SettingsManager.shared
         settings.$customBackgroundEnabled.sinkDistinctOnMain { [weak self] _ in self?.applyBackgroundImage() }.store(in: &bag)
@@ -221,12 +217,23 @@ final class GlassBackdropView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // 图片/模糊/暗化层对齐窗口全屏（换算到本视图坐标，可超出
+        // bounds 向下延伸到悬浮条之后）；无窗口时退回 bounds。
+        let fullFrame: CGRect
+        if let window {
+            fullFrame = convert(window.bounds, from: window)
+        } else {
+            fullFrame = bounds
+        }
+        for sub in [imageView, blurView, dimView] where sub.frame != fullFrame {
+            sub.frame = fullFrame
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        gradient.frame = bounds
-        glow.frame = CGRect(x: bounds.maxX - 560, y: -560, width: 1120, height: 1120)
-        glowPink.frame = CGRect(x: -420, y: bounds.maxY - 620, width: 980, height: 980)
-        glowBlue.frame = CGRect(x: bounds.maxX - 480, y: bounds.maxY - 520, width: 900, height: 900)
+        gradient.frame = fullFrame
+        glow.frame = CGRect(x: fullFrame.maxX - 560, y: fullFrame.minY - 560, width: 1120, height: 1120)
+        glowPink.frame = CGRect(x: fullFrame.minX - 420, y: fullFrame.maxY - 620, width: 980, height: 980)
+        glowBlue.frame = CGRect(x: fullFrame.maxX - 480, y: fullFrame.maxY - 520, width: 900, height: 900)
         CATransaction.commit()
     }
 

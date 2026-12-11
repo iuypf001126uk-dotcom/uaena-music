@@ -73,8 +73,10 @@ extension UINavigationController {
         appearance.configureWithTransparentBackground()
         // 滚动后给导航栏一层高透明玻璃模糊：标题不再与滚到其下的
         // 列表文字叠字（2026-12-12 录屏），背景图仍透出。
-        appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
-        appearance.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        // 上下边缘模糊过重（2026-12-12 录屏）：去掉导航栏模糊层，
+        // 只留极淡底色，背景图与列表文字都清晰。
+        appearance.backgroundEffect = nil
+        appearance.backgroundColor = UIColor.white.withAlphaComponent(0.04)
         appearance.shadowColor = .clear
         navigation.navigationBar.standardAppearance = appearance
         navigation.navigationBar.compactAppearance = appearance
@@ -118,6 +120,11 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
 
     // iOS < 26 chrome
     private var glassBar: GlassTabBarView?
+    /// 全屏背板：key 跟随当前页，底部悬浮区透出的背景与页面同图
+    /// 同裁切（此前壳层固定 global、页面逐页定制，底部与页面不是
+    /// 同一张图，2026-12-12 录屏）。
+    private weak var shellBackdrop: GlassBackdropView?
+    private var lastChromeTransitionAt: Date = .distantPast
     private var chromeStack: UIStackView?
     /// 内容区底边约束：页面区域物理上结束在悬浮条上方，滚动内容
     /// 永远钻不到迷你条/底栏下面（只靠 contentInset 只能救滚到底，
@@ -168,7 +175,9 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         configureLegacyTabs()
         // Clear lilac backdrop behind the pages so the transparent glass
         // has something bright to refract (never a dark atmosphere).
-        view.addPinnedSubview(GlassBackdropView())
+        let shellBackdrop = GlassBackdropView()
+        self.shellBackdrop = shellBackdrop
+        view.addPinnedSubview(shellBackdrop)
         // 内容区裁到悬浮条上方：底边由 updateLegacySafeArea 按
         // 迷你条是否出现调整；背景背板仍全屏，玻璃条下透出背景。
         addChild(tabController)
@@ -497,6 +506,7 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
             return
         }
         chromeTransitioning = true
+        lastChromeTransitionAt = Date()
         isChromeCollapsed = collapsed
         accumulatedDown = 0
         accumulatedUp = 0
@@ -540,7 +550,17 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     private func scheduleChromeExpand() {
         expandWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.setChromeCollapsed(false, animated: true) }
+            MainActor.assumeIsolated {
+                guard let self, self.isChromeCollapsed else { return }
+                // 还在滑/惯性中不展开，顺延再查——此前收缩即排 2.5 秒
+                // 展开，滑动中途展开又被滑回收缩，迷你条反复乱动
+                // （2026-12-12 录屏）。
+                if let scroll = self.observedScrollView, scroll.isDragging || scroll.isDecelerating {
+                    self.scheduleChromeExpand()
+                    return
+                }
+                self.setChromeCollapsed(false, animated: true)
+            }
         }
         expandWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
@@ -618,18 +638,21 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
             return
         }
         guard scrollView.isDragging || scrollView.isDecelerating else { return }
-        if isChromeCollapsed, !scrollView.isDragging { scheduleChromeExpand() }
+        // 防抖迟滞（2026-12-12 录屏乱动）：形变后 0.9 秒内不再反向
+        // 触发；反向滑动只衰减累计不清零，阈值加大（收缩 150 /
+        // 展开 180），小幅上下抖动不切换。
+        guard Date().timeIntervalSince(lastChromeTransitionAt) > 0.9 else { return }
         if delta > 0 {
             accumulatedDown += delta
-            accumulatedUp = 0
-            if accumulatedDown > 90, offsetY > topOffset + 120 {
+            accumulatedUp = max(0, accumulatedUp - delta)
+            if !isChromeCollapsed, accumulatedDown > 150, offsetY > topOffset + 160 {
                 setChromeCollapsed(true, animated: true)
                 scheduleChromeExpand()
             }
         } else {
             accumulatedUp += -delta
-            accumulatedDown = 0
-            if accumulatedUp > 70 {
+            accumulatedDown = max(0, accumulatedDown + delta)
+            if isChromeCollapsed, accumulatedUp > 180 {
                 setChromeCollapsed(false, animated: true)
             }
         }
@@ -640,6 +663,7 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     func navigationController(_ navigationController: UINavigationController,
                               didShow viewController: UIViewController, animated: Bool) {
         guard navigationController === selectedNavigationController else { return }
+        shellBackdrop?.backgroundKey = String(describing: type(of: viewController))
         setChromeCollapsed(false, animated: true)
         DispatchQueue.main.async { [weak self] in self?.bindScrollObservation() }
     }
@@ -667,6 +691,9 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
         if let tab = stacks.first(where: { $0.value === viewController })?.key {
             glassBar?.setSelection(tab, animated: true)
+        }
+        if let top = (viewController as? UINavigationController)?.topViewController {
+            shellBackdrop?.backgroundKey = String(describing: type(of: top))
         }
         setChromeCollapsed(false, animated: true)
         DispatchQueue.main.async { [weak self] in self?.bindScrollObservation() }
