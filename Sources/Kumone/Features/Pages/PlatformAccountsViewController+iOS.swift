@@ -342,9 +342,16 @@ private final class PlatformCardCell: UITableViewCell {
     func configure(platform: MusicPlatform, stateText: String, isLoggedIn: Bool,
                    isEnabled: Bool, onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
-        // 无生硬白框：极淡玻璃填充、无描边，行间靠留白分隔。
+        // 单行高透玻璃卡：清玻璃填充 + 细高光描边 + 圆角，保留单行
+        // 列表层次感，背景图透过卡片看得见，不要生硬白框。
         backgroundColor = GlassStyle.cardFill()
-        layer.borderWidth = 0
+        layer.borderWidth = 0.5
+        layer.borderColor = GlassStyle.cardStroke().resolvedColor(with: traitCollection).cgColor
+        layer.cornerRadius = 16
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.08
+        layer.shadowRadius = 6
+        layer.shadowOffset = CGSize(width: 0, height: 2)
         layer.cornerRadius = 12
         layer.cornerCurve = .continuous
         clipsToBounds = true
@@ -358,6 +365,14 @@ private final class PlatformCardCell: UITableViewCell {
         toggle.isOn = isEnabled
         toggle.onTintColor = Self.brandColor(platform)
         accessoryType = .none
+    }
+
+    override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+        super.setHighlighted(highlighted, animated: animated)
+        UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.72,
+                       initialSpringVelocity: 0.4) {
+            self.transform = highlighted ? CGAffineTransform(scaleX: 0.98, y: 0.98) : .identity
+        }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

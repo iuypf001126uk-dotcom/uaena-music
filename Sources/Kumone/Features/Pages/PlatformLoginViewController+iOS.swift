@@ -20,6 +20,8 @@ final class PlatformLoginViewController: UIViewController {
     private let qrStack = UIStackView()
     private let phoneStack = UIStackView()
     private var pollTask: Task<Void, Never>?
+    /// 当前二维码的一次状态查询（「我已扫码」按钮立即查，不用干等轮询）。
+    private var manualPoll: (() async throws -> PlatformLoginService.QRLoginState)?
 
     init(platform: MusicPlatform) {
         self.platform = platform
@@ -86,6 +88,9 @@ final class PlatformLoginViewController: UIViewController {
         ])
         qrImageView.accessibilityLabel = String(localized: "\(platform.displayName)登录二维码")
         qrStack.addArrangedSubview(qrImageView)
+        qrStack.addArrangedSubview(makeButton(String(localized: "我已扫码，检查登录状态")) { [weak self] in
+            self?.checkLoginNow()
+        })
         qrStack.addArrangedSubview(makeButton(String(localized: "刷新二维码")) { [weak self] in
             self?.startQR()
         })
@@ -143,6 +148,7 @@ final class PlatformLoginViewController: UIViewController {
         qrStack.isHidden = !qr
         phoneStack.isHidden = qr
         if qr {
+            view.endEditing(true)  // 切扫码收键盘，不遮挡二维码
             startQR()
         } else {
             pollTask?.cancel()
@@ -225,6 +231,14 @@ final class PlatformLoginViewController: UIViewController {
                 switch self.platform {
                 case .qq:
                     let session = try await PlatformLoginService.qqQRSession()
+                    self.manualPoll = {
+                        switch try await PlatformLoginService.qqQRPoll(session) {
+                        case .waiting: return .waiting
+                        case .scanned: return .scanned
+                        case .expired: return .expired
+                        case .success(let credential): return .success(credential)
+                        }
+                    }
                     self.qrImageView.image = UIImage(data: session.imageData)
                     self.statusLabel.text = self.scanHint()
                     var failures = 0
@@ -263,16 +277,19 @@ final class PlatformLoginViewController: UIViewController {
                     }
                 case .qishui:
                     let session = try await PlatformLoginService.qishuiQRSession()
+                    self.manualPoll = { try await PlatformLoginService.qishuiQRPoll(session) }
                     self.qrImageView.image = UIImage(data: session.imageData)
                     self.statusLabel.text = self.scanHint()
                     try await self.pollLoop { try await PlatformLoginService.qishuiQRPoll(session) }
                 case .kugou:
                     let session = try await PlatformLoginService.kugouQRSession()
+                    self.manualPoll = { try await PlatformLoginService.kugouQRPoll(session) }
                     self.qrImageView.image = UIImage(data: session.imageData)
                     self.statusLabel.text = self.scanHint()
                     try await self.pollLoop { try await PlatformLoginService.kugouQRPoll(session) }
                 case .bodian:
                     let session = try await PlatformLoginService.bodianQRSession()
+                    self.manualPoll = { try await PlatformLoginService.bodianQRPoll(session) }
                     self.qrImageView.image = Self.qrImage(content: session.qrContent)
                     self.statusLabel.text = self.scanHint()
                     try await self.pollLoop { try await PlatformLoginService.bodianQRPoll(session) }
@@ -281,6 +298,35 @@ final class PlatformLoginViewController: UIViewController {
                 }
             } catch {
                 if !Task.isCancelled { self.showError(error) }
+            }
+        }
+    }
+
+    /// 「我已扫码，检查登录状态」：立即查一次并明说结果，不让用户干等。
+    private func checkLoginNow() {
+        guard let manualPoll else {
+            statusLabel.text = String(localized: "二维码还没生成，请稍等几秒再点")
+            return
+        }
+        statusLabel.textColor = .secondaryLabel
+        statusLabel.text = String(localized: "正在检查登录状态…")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                switch try await manualPoll() {
+                case .waiting:
+                    self.statusLabel.text = String(localized: "还没扫码：请先用对应 App 扫码（或保存到相册后从相册选图），扫完再点检查")
+                case .scanned:
+                    self.statusLabel.text = String(localized: "已扫码，请在手机上点确认登录，然后再点一次检查")
+                case .expired:
+                    self.statusLabel.text = String(localized: "二维码已失效，正在自动刷新，请扫新码")
+                    self.startQR()
+                case .success(let credential):
+                    self.finish(credential)
+                }
+            } catch {
+                self.statusLabel.textColor = .systemRed
+                self.statusLabel.text = String(localized: "检查失败：\(error.localizedDescription)。可再点一次检查，或刷新二维码重试")
             }
         }
     }
@@ -311,9 +357,10 @@ final class PlatformLoginViewController: UIViewController {
             }
             switch state {
             case .waiting:
-                continue
+                statusLabel.textColor = .secondaryLabel
+                statusLabel.text = String(localized: "等待扫码…（二维码 \(max(100 - elapsed, 0)) 秒后自动刷新，也可点「我已扫码」立即检查）")
             case .scanned:
-                statusLabel.text = String(localized: "已扫码，请在手机上确认")
+                statusLabel.text = String(localized: "已扫码，请在手机上确认登录")
             case .expired:
                 statusLabel.text = String(localized: "二维码已失效，正在自动刷新…")
                 startQR()
