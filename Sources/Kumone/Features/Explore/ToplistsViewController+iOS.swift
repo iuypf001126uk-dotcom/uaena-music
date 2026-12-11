@@ -24,7 +24,7 @@ final class ToplistsViewController: UIViewController, UICollectionViewDelegate {
         collectionView = ShelfCollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.contentInset.bottom = IOSPageMetrics.playerClearance
+        collectionView.contentInset.bottom = 16
         collectionView.register(ToplistCardCell.self, forCellWithReuseIdentifier: ToplistCardCell.reuseIdentifier)
         IOSPageMetrics.pinHorizontallyToSafeArea(collectionView, in: view)
         adoptContentScrollView(collectionView)

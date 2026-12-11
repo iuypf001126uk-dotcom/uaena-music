@@ -38,7 +38,7 @@ final class PodcastsViewController: UIViewController, UICollectionViewDelegate {
         collectionView = ShelfCollectionView(frame: .zero, collectionViewLayout: makeLayout())
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.contentInset.bottom = Theme.Layout.contentInset - 8 + IOSPageMetrics.playerClearance
+        collectionView.contentInset.bottom = 16
         collectionView.accessibilityIdentifier = "podcasts"
         collectionView.register(CoverCardCell.self, forCellWithReuseIdentifier: CoverCardCell.reuseIdentifier)
         collectionView.register(StateMessageCell.self, forCellWithReuseIdentifier: StateMessageCell.reuseIdentifier)

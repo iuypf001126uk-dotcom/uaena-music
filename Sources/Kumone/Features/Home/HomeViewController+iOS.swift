@@ -68,6 +68,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private var overlay: UIView?
+    private var lastShownSourceNote: String?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -304,7 +305,14 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             snapshot.appendSections([section])
             snapshot.appendItems(items, toSection: section)
         }
-        navigationItem.prompt = model.sourceNote
+        // 来源/回退说明走最高层规范提示条（实底大字、排队显示）：
+        // navigationItem.prompt 是状态栏下裸文字，无背景看不清层级
+        // （2026-12-12 截图）。同一说明只提示一次。
+        navigationItem.prompt = nil
+        if let note = model.sourceNote, note != lastShownSourceNote {
+            lastShownSourceNote = note
+            ToastCenter.shared.show(note)
+        }
         if model.sourcePlatform == .netease {
             add(.features, [
                 .feature(FeatureCardModel(kind: .daily, coverURL: model.dailyFirstCover?.resizedImageURL(512))),

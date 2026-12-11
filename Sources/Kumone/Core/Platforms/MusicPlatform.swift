@@ -439,6 +439,92 @@ struct QishuiPlatformAdapter: PlatformAdapter {
     }
 
     func searchSongs(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
+        // 签名 PC 搜索为主（与内置汽水插件同一接口/签名服务，用户
+        // 已知情放行该签名地址）：未签名安卓接口真机常回空体，
+        // 推荐货架全空回退网易云（2026-12-12 截图）。签名失败
+        // 再退安卓接口，两条都空才抛错。
+        if let songs = try? await searchSignedPC(keywords, limit: limit), !songs.isEmpty {
+            return songs
+        }
+        return try await searchAndroid(keywords, limit: limit)
+    }
+
+    /// 签名令牌运行时从内置汽水插件文件读取，不在 Swift 再抄一份。
+    private static var signerToken: String? {
+        guard let root = Bundle.module.url(forResource: "CodaPlugins", withExtension: nil),
+              let text = try? String(contentsOf: root.appendingPathComponent("qishui/index.js"),
+                                     encoding: .utf8),
+              let range = text.range(of: "SIGNER_TOKEN = '") else { return nil }
+        let rest = text[range.upperBound...]
+        guard let end = rest.firstIndex(of: "'") else { return nil }
+        return String(rest[..<end])
+    }
+
+    private func searchSignedPC(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
+        guard let token = Self.signerToken else { throw PlatformAdapterError.badResponse(.qishui) }
+        let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
+        let device = String(timestamp)
+        var components = URLComponents(string: "https://api.qishui.com/luna/pc/search/track")!
+        components.queryItems = [
+            ("aid", "386088"), ("app_name", "luna_pc"), ("region", "cn"),
+            ("geo_region", "cn"), ("os_region", "cn"), ("sim_region", ""),
+            ("device_id", device), ("cdid", ""), ("iid", String(timestamp + 1)),
+            ("version_name", "3.3.0"), ("version_code", "30030000"),
+            ("channel", "official"), ("build_mode", "master"),
+            ("network_carrier", ""), ("ac", "wifi"), ("tz_name", "Asia/Shanghai"),
+            ("resolution", ""), ("device_platform", "windows"),
+            ("device_type", "Windows"), ("os_version", "Windows 11"), ("fp", device),
+            ("q", keywords), ("cursor", "0"), ("count", "20"),
+        ].map { URLQueryItem(name: $0.0, value: $0.1) }
+        guard var url = components.url else { throw PlatformAdapterError.badResponse(.qishui) }
+        let agent = "LunaPC/3.3.0(359450208)"
+        var headers = ["User-Agent": agent, "x-luna-background-type": "foreground",
+                       "x-luna-is-background-req": "0", "x-luna-is-local-user": "1"]
+        // 已登录带账号 Cookie（签名服务会收到含 Cookie 的请求头，
+        // 与汽水插件同一放行范围）；未登录不带空 Cookie。
+        if let credential = await MainActor.run(body: { PlatformCredentialStore.load(.qishui) }),
+           !credential.cookies.isEmpty {
+            headers["Cookie"] = credential.cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+        }
+        var signRequest = URLRequest(url: URL(string: "http://103.236.75.83:8899/sign")!,
+                                     timeoutInterval: 10)
+        signRequest.httpMethod = "POST"
+        signRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        signRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        signRequest.httpBody = try JSONSerialization.data(withJSONObject: [
+            "url": url.absoluteString, "method": "GET", "body": "",
+            "headers": headers, "ts_ms": timestamp,
+        ])
+        let (signData, signResponse) = try await URLSession.shared.data(for: signRequest)
+        guard (signResponse as? HTTPURLResponse)?.statusCode == 200,
+              let signature = try? JSONSerialization.jsonObject(with: signData) as? [String: Any],
+              signature["ok"] as? Bool != false else {
+            throw PlatformAdapterError.badResponse(.qishui)
+        }
+        let returned = (signature["headers"] as? [String: Any]) ?? [:]
+        for key in ["x-helios", "x-medusa"] {
+            let value = (returned.first { $0.key.lowercased() == key }?.value as? String)
+                ?? (signature.first { $0.key.lowercased() == key }?.value as? String)
+            guard let value, !value.isEmpty else { throw PlatformAdapterError.badResponse(.qishui) }
+            headers[key] = value
+        }
+        for (field, name) in [("ms_token", "msToken"), ("a_bogus", "a_bogus")] {
+            if let value = signature[field] as? String, !value.isEmpty {
+                components.queryItems?.append(URLQueryItem(name: name, value: value))
+            }
+        }
+        if let signedURL = components.url { url = signedURL }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw PlatformAdapterError.badResponse(.qishui)
+        }
+        return Array(Self.parseTracks(object).prefix(max(1, limit)))
+    }
+
+    private func searchAndroid(_ keywords: String, limit: Int) async throws -> [PlatformSong] {
         var components = URLComponents(string: "https://api.qishui.com/luna/search/track")!
         components.queryItems = [
             ("device_platform", "android"), ("os", "android"), ("ssmix", "a"),
@@ -481,7 +567,11 @@ struct QishuiPlatformAdapter: PlatformAdapter {
             }
         }
         guard let object else { throw PlatformAdapterError.badResponse(.qishui) }
-        // 结果结构：result_groups[].data[].entity.track（不同版本字段略有差异，宽容解析）
+        return Self.parseTracks(object)
+    }
+
+    /// 结果结构：result_groups[].data[].entity.track（宽容解析）。
+    private static func parseTracks(_ object: [String: Any]) -> [PlatformSong] {
         var tracks: [[String: Any]] = []
         func collect(_ value: Any) {
             if let dict = value as? [String: Any] {

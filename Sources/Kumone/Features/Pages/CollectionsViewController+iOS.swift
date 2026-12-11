@@ -60,7 +60,7 @@ final class CollectionsViewController: UIViewController, UICollectionViewDelegat
         collectionView = ShelfCollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.contentInset.bottom = 20 + IOSPageMetrics.playerClearance
+        collectionView.contentInset.bottom = 16
         collectionView.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "picker")
         collectionView.register(StateMessageCell.self, forCellWithReuseIdentifier: StateMessageCell.reuseIdentifier)
         collectionView.register(CoverCardCell.self, forCellWithReuseIdentifier: CoverCardCell.reuseIdentifier)

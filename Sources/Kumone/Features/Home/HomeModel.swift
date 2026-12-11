@@ -136,12 +136,30 @@ final class HomeViewModel: ObservableObject {
                        (String(localized: "新歌推荐"), "新歌"),
                        (String(localized: "华语流行"), "华语流行"),
                        (String(localized: "经典老歌"), "经典老歌")]
+        // 四个货架并行取数（此前串行，汽水空响应重试叠加要等
+        // 一分钟才回退）；失败记运行日志便于真机定位。
+        let fetched = await withTaskGroup(of: (Int, [PlatformSong]).self) { group in
+            for (index, query) in queries.enumerated() {
+                group.addTask {
+                    do {
+                        return (index, try await adapter.searchSongs(query.1, limit: 12))
+                    } catch {
+                        #if os(iOS)
+                        RunLog.warning(.search, "\(platform.displayName) 推荐货架「\(query.0)」取数失败：\(error.localizedDescription)")
+                        #endif
+                        return (index, [])
+                    }
+                }
+            }
+            var byIndex: [Int: [PlatformSong]] = [:]
+            for await (index, songs) in group { byIndex[index] = songs }
+            return byIndex
+        }
         var shelves: [PlatformShelf] = []
-        for (title, keyword) in queries {
-            let songs = (try? await adapter.searchSongs(keyword, limit: 12)) ?? []
+        for (index, query) in queries.enumerated() {
             var seen = Set<String>()
-            let unique = songs.filter { seen.insert($0.id).inserted }
-            if !unique.isEmpty { shelves.append(PlatformShelf(title: title, songs: unique)) }
+            let unique = (fetched[index] ?? []).filter { seen.insert($0.id).inserted }
+            if !unique.isEmpty { shelves.append(PlatformShelf(title: query.0, songs: unique)) }
         }
         guard generation == loadGeneration else { return }
         if shelves.isEmpty {

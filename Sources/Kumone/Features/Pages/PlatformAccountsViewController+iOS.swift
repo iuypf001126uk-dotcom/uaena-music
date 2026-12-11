@@ -35,13 +35,16 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 76
-        // 表头/表尾高度显式按文字计算（见 heightForHeader/Footer）：
-        // automaticDimension + estimated 在真机上把两行说明压成
-        // 一行高，文字溢出与首行/迷你条重叠（2026-12-12 截图）。
-        tableView.estimatedSectionHeaderHeight = 64
-        tableView.estimatedSectionFooterHeight = 120
-        // 悬浮播放条 + 标签栏会盖住列表底部（截图反馈）：按新尺寸
-        // （播放条 68 + 间距 10 + 底栏 80）留足安全间距，滚到底最后一行完整露出。
+        // 表头/表尾用自定义视图 + automaticDimension 自适应高度：
+        // 0.5.15 手算 boundingRect 在真机仍少算一行（第三行压住
+        // 汽水行），手算宽度/字体与实际排版不一致。自适应按
+        // label 约束实测，宽度变化自动重排。
+        tableView.sectionHeaderHeight = UITableView.automaticDimension
+        tableView.sectionFooterHeight = UITableView.automaticDimension
+        tableView.estimatedSectionHeaderHeight = 72
+        tableView.estimatedSectionFooterHeight = 140
+        // 内容区已被壳层裁到悬浮条上方，这里只留呼吸边距，
+        // 不再叠加安全区（此前双重叠加约 350pt）。
         tableView.contentInset.bottom = 16
         tableView.verticalScrollIndicatorInsets.bottom = 16
         coalescedChanges(of: store, account) { [weak self] in self?.tableView.reloadData() }
@@ -59,20 +62,6 @@ final class PlatformAccountsViewController: UITableViewController {
         tableView.setEditing(editing, animated: animated)
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        // 底部避让兜底：壳层 additionalSafeAreaInsets 若没传到本页，
-        // adjustedContentInset 不足迷你条+底栏高度时补齐差额，
-        // 保证滚到底「导出登录数据」完整露出、不被底栏截断；
-        // 已传到时不重复叠加（此前双重计算叠加约 350pt）。
-        let chrome = Theme.Layout.FloatingChrome.fullChromeClearance
-        let deficit = chrome - tableView.adjustedContentInset.bottom
-        if deficit > 1 {
-            tableView.contentInset.bottom += deficit
-            tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
-        }
-    }
-
     private func headerText(_ section: Int) -> String {
         section == 0
             ? String(localized: "六个账户（音乐平台可拖动排序，喜马拉雅为相声账户）· 排最上面的启用账号决定推荐页来源")
@@ -83,17 +72,6 @@ final class PlatformAccountsViewController: UITableViewController {
         section == 0
             ? String(localized: "五音乐平台搜索全部免登录接入（探索页可切换/聚合），登录只用于账号歌单与会员音质，关闭的平台不参与聚合搜索。喜马拉雅走手机登录（官方移动登录页手机号验证码，PC 扫码备选），官方未开放时长上报，听相声只做本地统计。")
             : String(localized: "导出内容包含网易云登录凭据，请勿分享给他人。")
-    }
-
-    /// 按可用宽度实测文字高度，表头/表尾不再靠估算。
-    private func textHeight(_ text: String, top: CGFloat, bottom: CGFloat) -> CGFloat {
-        let width = max(tableView.bounds.width - 56, 200)
-        let rect = (text as NSString).boundingRect(
-            with: CGSize(width: width, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: UIFont.preferredFont(forTextStyle: .footnote)],
-            context: nil)
-        return ceil(rect.height) + top + bottom
     }
 
     // MARK: Table
@@ -113,6 +91,8 @@ final class PlatformAccountsViewController: UITableViewController {
         label.font = .preferredFont(forTextStyle: .footnote)
         label.textColor = .secondaryLabel
         label.numberOfLines = 0
+        label.adjustsFontForContentSizeCategory = true
+        label.setContentCompressionResistancePriority(.required, for: .vertical)
         label.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(label)
         NSLayoutConstraint.activate([
@@ -124,10 +104,6 @@ final class PlatformAccountsViewController: UITableViewController {
         return header
     }
 
-    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        textHeight(headerText(section), top: 18, bottom: 8)
-    }
-
     override func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
         let footer = UIView()
         let label = UILabel()
@@ -135,6 +111,8 @@ final class PlatformAccountsViewController: UITableViewController {
         label.font = .preferredFont(forTextStyle: .footnote)
         label.textColor = .secondaryLabel
         label.numberOfLines = 0
+        label.adjustsFontForContentSizeCategory = true
+        label.setContentCompressionResistancePriority(.required, for: .vertical)
         label.translatesAutoresizingMaskIntoConstraints = false
         footer.addSubview(label)
         NSLayoutConstraint.activate([
@@ -144,10 +122,6 @@ final class PlatformAccountsViewController: UITableViewController {
             label.bottomAnchor.constraint(equalTo: footer.bottomAnchor, constant: -14),
         ])
         return footer
-    }
-
-    override func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
-        textHeight(footerText(section), top: 8, bottom: 14)
     }
 
     override func tableView(_ tableView: UITableView,

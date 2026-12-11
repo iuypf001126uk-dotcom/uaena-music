@@ -119,6 +119,10 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     // iOS < 26 chrome
     private var glassBar: GlassTabBarView?
     private var chromeStack: UIStackView?
+    /// 内容区底边约束：页面区域物理上结束在悬浮条上方，滚动内容
+    /// 永远钻不到迷你条/底栏下面（只靠 contentInset 只能救滚到底，
+    /// 中途标题仍被压住，2026-12-12 截图反复投诉）。
+    private var tabBottomConstraint: NSLayoutConstraint?
     private var legacyMiniPlayer: IOSMiniPlayerView?
     private var legacyMiniContainer: UIView?
 
@@ -165,7 +169,21 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         // Clear lilac backdrop behind the pages so the transparent glass
         // has something bright to refract (never a dark atmosphere).
         view.addPinnedSubview(GlassBackdropView())
-        embed(tabController)
+        // 内容区裁到悬浮条上方：底边由 updateLegacySafeArea 按
+        // 迷你条是否出现调整；背景背板仍全屏，玻璃条下透出背景。
+        addChild(tabController)
+        tabController.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tabController.view)
+        let bottom = tabController.view.bottomAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -88)
+        tabBottomConstraint = bottom
+        NSLayoutConstraint.activate([
+            tabController.view.topAnchor.constraint(equalTo: view.topAnchor),
+            tabController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tabController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottom,
+        ])
+        tabController.didMove(toParent: self)
         installLegacyChrome()
         updateSearchButton()
         Publishers.CombineLatest3(settings.$showExploreTab, settings.$showFMTab, settings.$showSearchTab)
@@ -595,20 +613,21 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         DispatchQueue.main.async { [weak self] in self?.bindScrollObservation() }
     }
 
-    /// Pages clear the floating bars through their safe area.
+    /// 内容区底边 = 悬浮条顶部再留 8pt 呼吸边距。各页只需
+    /// contentInset.bottom = 16，不再叠加 additionalSafeAreaInsets
+    /// （此前 tabController 与每个导航栈各设一份、祖先链累加约
+    /// 350pt，且中途滚动内容照样钻到条下）。
     private func updateLegacySafeArea() {
         let chrome = Theme.Layout.FloatingChrome.self
-        // 收缩态只剩单胶囊高，列表底部间距随之收小；展开恢复完整高度。
         var bottom = (isChromeCollapsed ? GlassTabBarView.collapsedHeight : chrome.tabBarHeight)
-            + chrome.bottomMargin
+            + chrome.bottomMargin + 8
         if hasMiniPlayer, !isChromeCollapsed {
             bottom += chrome.miniPlayerHeight + chrome.barSpacing
         }
-        tabController.additionalSafeAreaInsets.bottom = bottom
-        // 同时下发到每个导航栈：只设 tabController 时推入页
-        // （账号管理等）真机上没吃到，内容钻到迷你条/底栏下。
+        tabBottomConstraint?.constant = -bottom
+        tabController.additionalSafeAreaInsets.bottom = 0
         for stack in stacks.values {
-            stack.additionalSafeAreaInsets.bottom = bottom
+            stack.additionalSafeAreaInsets.bottom = 0
         }
     }
 
