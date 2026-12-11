@@ -153,13 +153,26 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                                            height: CoverCardView.rowHeight(for: covers)
                                                ?? CoverCardView.height(titleLines: lines, hasSubtitle: true))
             case .albums:
+                // 新碟上架大封面双列网格（参考截图格局）。
+                let inset = Theme.Layout.contentInset
                 let width = environment.container.effectiveContentSize.width
-                let cardWidth = Theme.Layout.fittedShelfCardSize(availableWidth: width,
-                                                                 leadingInset: Theme.Layout.contentInset)
-                shelf = BrowseLayout.shelf(
-                    itemWidth: cardWidth,
-                    height: CoverCardView.rowHeight(for: covers, width: cardWidth) ?? Theme.Layout.coverShelfHeight,
-                    verticalPadding: 0)
+                let column = (width - inset * 2 - 16) / 2
+                let height = CoverCardView.rowHeight(for: covers, width: column)
+                    ?? CoverCardView.height(width: column, titleLines: 2, hasSubtitle: true)
+                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(0.5), heightDimension: .fractionalHeight(1)))
+                item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+                let group = NSCollectionLayoutGroup.horizontal(
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
+                                                       heightDimension: .absolute(height)),
+                    subitems: [item])
+                let grid = NSCollectionLayoutSection(group: group)
+                grid.interGroupSpacing = 20
+                grid.contentInsets = NSDirectionalEdgeInsets(
+                    top: Theme.Layout.sectionHeaderSpacing, leading: inset - 8,
+                    bottom: 0, trailing: inset - 8)
+                grid.boundarySupplementaryItems = [BrowseLayout.header()]
+                shelf = grid
             case .artists:
                 shelf = BrowseLayout.shelf(itemWidth: 140, height: ArtistCardView.Metrics.standard.height)
             }
@@ -271,7 +284,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                                   destination: .radarPlaylist(radar.id), play: .playlist(radar.id)))
         })
         add(.toplists, model.toplists.map { .cover(.toplist($0)) })
-        add(.albums, model.newAlbums.map {
+        add(.albums, model.newAlbums.prefix(6).map {
             .cover(.album($0, subtitle: $0.artistName, playable: true, titleLines: lines, idPrefix: "home-album"))
         })
         add(.artists, model.topArtists.map { .artist(ArtistCardModel($0)) })

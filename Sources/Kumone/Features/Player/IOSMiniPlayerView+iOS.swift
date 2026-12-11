@@ -36,22 +36,38 @@ final class IOSMiniPlayerView: UIView {
         self.presentation = presentation
         super.init(frame: .zero)
 
-        if presentation == .legacyOverlay {
-            let surface = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
-            surface.strokeColor = UIColor.label.withAlphaComponent(0.08)
-            surface.shadow = .init(color: UIColor.black.withAlphaComponent(0.12), radius: 10, offset: CGSize(width: 0, height: 4))
-            addPinnedSubview(surface)
-            self.surface = surface
-        }
-
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = 4
         row.addArrangedSubview(summary)
-        row.addArrangedSubview(previousButton)
         row.addArrangedSubview(playButton)
-        row.addArrangedSubview(nextButton)
-        (surface?.contentView ?? self).addPinnedSubview(row, insets: UIEdgeInsets(top: 4, left: 12, bottom: 4, right: 6))
+
+        if presentation == .legacyOverlay {
+            // Floating capsule (cover + title + play/pause) flanked by two
+            // separate circular glass buttons (previous / next).
+            let surface = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
+            surface.strokeColor = UIColor.white.withAlphaComponent(0.55)
+            surface.shadow = .init(color: UIColor.black.withAlphaComponent(0.12), radius: 10, offset: CGSize(width: 0, height: 4))
+            self.surface = surface
+            surface.contentView.addPinnedSubview(row, insets: UIEdgeInsets(top: 4, left: 14, bottom: 4, right: 8))
+            func circle(_ button: IconButton) -> GlassSurfaceView {
+                let glass = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
+                glass.strokeColor = UIColor.white.withAlphaComponent(0.55)
+                glass.shadow = .init(color: UIColor.black.withAlphaComponent(0.12), radius: 10, offset: CGSize(width: 0, height: 4))
+                glass.contentView.addPinnedSubview(button)
+                glass.widthAnchor.constraint(equalToConstant: 52).isActive = true
+                return glass
+            }
+            let outer = UIStackView(arrangedSubviews: [circle(previousButton), surface, circle(nextButton)])
+            outer.axis = .horizontal
+            outer.alignment = .fill
+            outer.spacing = 10
+            addPinnedSubview(outer)
+        } else {
+            row.addArrangedSubview(previousButton)
+            row.addArrangedSubview(nextButton)
+            addPinnedSubview(row, insets: UIEdgeInsets(top: 4, left: 12, bottom: 4, right: 6))
+        }
 
         summary.addTarget(self, action: #selector(expand), for: .touchUpInside)
         summary.accessibilityHint = String(localized: "打开正在播放")
