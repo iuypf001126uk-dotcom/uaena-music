@@ -236,6 +236,10 @@ final class SettingsManager: ObservableObject {
         static let bottomBarCollapse = "settings.bottomBarCollapseEnabled"
         static let toastEnabled = "settings.toastEnabled"
         static let lockScreenLyrics = "settings.lockScreenLyrics"
+        static let automixTempoMatch = "settings.automixTempoMatch"
+        static let automixBars = "settings.automixTransitionBars"
+        static let automixConfidence = "settings.automixConfidence"
+        static let automixMaxRate = "settings.automixMaxRate"
         static let bottomBarMarquee = "settings.bottomBarMarqueeEnabled"
         static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
@@ -516,6 +520,21 @@ final class SettingsManager: ObservableObject {
     /// 锁屏歌词（2026-12-12 用户要求），默认开。
     @Published var lockScreenLyrics: Bool {
         didSet { UserDefaults.standard.set(lockScreenLyrics, forKey: Keys.lockScreenLyrics) }
+    }
+
+    /// AutoMix 优化项（2026-12-12）：速度匹配/过渡小节/分析置信度/
+    /// 最大速度调整，真实写入 TransitionPlanner.Config。
+    @Published var automixTempoMatch: Bool {
+        didSet { UserDefaults.standard.set(automixTempoMatch, forKey: Keys.automixTempoMatch) }
+    }
+    @Published var automixTransitionBars: Int {
+        didSet { UserDefaults.standard.set(automixTransitionBars, forKey: Keys.automixBars) }
+    }
+    @Published var automixConfidence: Double {
+        didSet { UserDefaults.standard.set(automixConfidence, forKey: Keys.automixConfidence) }
+    }
+    @Published var automixMaxRate: Double {
+        didSet { UserDefaults.standard.set(automixMaxRate, forKey: Keys.automixMaxRate) }
     }
 
     @Published var bottomBarCollapseEnabled: Bool {
@@ -866,6 +885,10 @@ final class SettingsManager: ObservableObject {
         bottomBarCollapseEnabled = defaults.flag(Keys.bottomBarCollapse, default: true)
         toastEnabled = defaults.flag(Keys.toastEnabled, default: true)
         lockScreenLyrics = defaults.flag(Keys.lockScreenLyrics, default: true)
+        automixTempoMatch = defaults.flag(Keys.automixTempoMatch, default: true)
+        automixTransitionBars = defaults.object(forKey: Keys.automixBars) as? Int ?? 8
+        automixConfidence = defaults.object(forKey: Keys.automixConfidence) as? Double ?? 0.6
+        automixMaxRate = defaults.object(forKey: Keys.automixMaxRate) as? Double ?? 0.04
         bottomBarMarqueeEnabled = defaults.flag(Keys.bottomBarMarquee, default: true)
         enableUnblock = defaults.flag(Keys.unblock, default: false)
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {

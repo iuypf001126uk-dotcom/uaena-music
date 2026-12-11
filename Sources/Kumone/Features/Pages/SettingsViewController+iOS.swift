@@ -145,6 +145,18 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
                                settings.automixTransitionsEnabled) { settings.automixTransitionsEnabled = $0 })
             rows.append(toggle("loudness", String(localized: "响度均衡"),
                                settings.loudnessCompensationEnabled) { settings.loudnessCompensationEnabled = $0 })
+            rows.append(toggle("automixTempo", String(localized: "速度匹配"),
+                               settings.automixTempoMatch) { settings.automixTempoMatch = $0 })
+            rows.append(menu("automixBars", String(localized: "过渡长度"), [4, 8, 16],
+                             selected: settings.automixTransitionBars,
+                             name: { "\($0) 小节" }) { settings.automixTransitionBars = $0 })
+            rows.append(menu("automixConfidence", String(localized: "最低分析置信度"), [0.4, 0.6, 0.8],
+                             selected: settings.automixConfidence,
+                             name: { String(format: "%.0f%%", $0 * 100) }) { settings.automixConfidence = $0 })
+            rows.append(menu("automixMaxRate", String(localized: "最大速度调整"), [0.02, 0.04, 0.06],
+                             selected: settings.automixMaxRate,
+                             name: { String(format: "±%.0f%%", $0 * 100) }) { settings.automixMaxRate = $0 })
+            rows.append(caption("automixNote", String(localized: "混音方式为智能混音；提前结束、跳过安静开头由分析结果自动决定，不单独设置")))
         }
         return [SettingsSection(id: "automix", header: "AutoMix", rows: rows)]
     }
