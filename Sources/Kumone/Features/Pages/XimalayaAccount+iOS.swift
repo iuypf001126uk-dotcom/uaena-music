@@ -2,10 +2,14 @@
 import UIKit
 import WebKit
 
-/// 喜马拉雅第 6 个账户（2026-12-11 用户要求；手机端接口登录不通，
-/// 按用户指示走 PC 端）：App 内 WKWebView 打开喜马拉雅官方 PC 登录页
-/// （passport.ximalaya.com/page/web/login，桌面 UA），用户在官方页面
-/// 自己扫码/手机号登录，凭据不经 App 代码；会话只存 WebKit 本地
+/// 喜马拉雅第 6 个账户（2026-12-11 用户要求）：优先手机登录——
+/// App 内 WKWebView 打开喜马拉雅官方移动登录页（m.ximalaya.com/login
+/// 重定向 passport.ximalaya.com/page/m/login，手机 UA，手机号验证码
+/// 直接在本机完成；2026-12-11 本机实测 200 可达）。PC 网页登录
+/// （passport.ximalaya.com/page/web/login，桌面 UA 扫码）作备选切换；
+/// 此前只有 PC 页，桌面排版挤在手机屏且扫码需另一台设备，是
+/// 用户「无法登录」的主因。用户在官方页面自己登录，凭据不经 App
+/// 代码；会话只存 WebKit 本地
 /// 数据存储。登录状态用官方网页接口
 /// www.ximalaya.com/revision/my/getCurrentUserInfo 核实（未登录实测
 /// 返回 {"ret":401,"msg":"need login!"}，2026-12-11 本机验证）。
@@ -37,9 +41,9 @@ enum XimalayaAccountStore {
 
     static var stateText: String {
         if let nickname, !nickname.isEmpty {
-            return "\(nickname) · PC 网页登录 · 时长上报接口未开放（本地统计）"
+            return "\(nickname) · 手机登录 · 时长上报接口未开放（本地统计）"
         }
-        return "未登录 · 点按打开喜马拉雅 PC 登录页扫码"
+        return "未登录 · 点按打开喜马拉雅手机登录页"
     }
 
     /// 用 WebKit 会话 Cookie 调官方用户信息接口核实登录状态。
@@ -47,11 +51,20 @@ enum XimalayaAccountStore {
     static func verifyLogin() async -> String? {
         let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
             .filter { $0.domain.contains("ximalaya.com") }
-        guard !cookies.isEmpty,
-              let url = URL(string: "https://www.ximalaya.com/revision/my/getCurrentUserInfo")
+        guard !cookies.isEmpty else { return nil }
+        // 手机登录会话与 PC 会话同为 .ximalaya.com 域 Cookie；
+        // www 与 m 两个用户信息接口都试（未登录实测均 401）。
+        for host in ["www.ximalaya.com", "m.ximalaya.com"] {
+            if let name = await verifyLogin(host: host, cookies: cookies) { return name }
+        }
+        return nil
+    }
+
+    private static func verifyLogin(host: String, cookies: [HTTPCookie]) async -> String? {
+        guard let url = URL(string: "https://\(host)/revision/my/getCurrentUserInfo")
         else { return nil }
         var request = URLRequest(url: url)
-        request.setValue(Self.desktopUA, forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
         request.setValue(cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; "),
                          forHTTPHeaderField: "Cookie")
         do {
@@ -97,17 +110,23 @@ enum XimalayaAccountStore {
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: targets)
     }
 
+    static let mobileUA =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+        + "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
     static let desktopUA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
         + "(KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 }
 
-/// 喜马拉雅 PC 网页登录页：官方页面扫码/手机号登录，自动轮询核实，
-/// 「检查登录状态」立即查，成功自动关闭并刷新账号状态。
+/// 喜马拉雅登录页：默认手机登录（官方移动登录页，手机号验证码
+/// 本机完成），可切换 PC 网页扫码备选。自动轮询核实，
+/// 「检查登录状态」立即查，成功自动关闭并刷新账号状态；
+/// 页面加载失败中文写明卡在哪步并可重试。
 @MainActor
 final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate {
     private let webView: WKWebView
     private let statusLabel = UILabel()
+    private let modeControl = UISegmentedControl(items: ["手机登录", "PC 扫码备选"])
     private var pollTimer: Timer?
     private var finished = false
     var onLoginFinished: (() -> Void)?
@@ -115,6 +134,7 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
     init() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(nibName: nil, bundle: nil)
     }
@@ -124,13 +144,17 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "喜马拉雅登录（PC 网页）"
+        title = "喜马拉雅登录"
         view.backgroundColor = .systemBackground
-        webView.customUserAgent = XimalayaAccountStore.desktopUA
         webView.navigationDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
         webView.translatesAutoresizingMaskIntoConstraints = false
 
-        statusLabel.text = "在喜马拉雅官方页面扫码或手机号登录，登录后自动检测"
+        modeControl.selectedSegmentIndex = 0
+        modeControl.translatesAutoresizingMaskIntoConstraints = false
+        modeControl.addAction(UIAction { [weak self] _ in self?.loadLoginPage() },
+                              for: .valueChanged)
+
         statusLabel.font = .preferredFont(forTextStyle: .footnote)
         statusLabel.textColor = .secondaryLabel
         statusLabel.numberOfLines = 2
@@ -153,7 +177,14 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
             Task { @MainActor in await self?.checkLogin(manual: true) }
         }, for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [statusLabel, checkButton])
+        var reloadConfig = checkConfig
+        reloadConfig.title = "重新加载登录页"
+        let reloadButton = UIButton(configuration: reloadConfig)
+        reloadButton.translatesAutoresizingMaskIntoConstraints = false
+        reloadButton.addAction(UIAction { [weak self] _ in self?.loadLoginPage() },
+                               for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [modeControl, statusLabel, checkButton, reloadButton])
         stack.axis = .vertical
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -171,11 +202,46 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,
             primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
-        if let url = URL(string: "https://passport.ximalaya.com/page/web/login") {
-            webView.load(URLRequest(url: url))
-        }
+        loadLoginPage()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.checkLogin(manual: false) }
+        }
+    }
+
+    /// 手机登录走官方移动页（手机 UA、手机号验证码）；PC 备选走
+    /// 桌面页扫码（桌面 UA）。切换即换 UA 重新加载。
+    private func loadLoginPage() {
+        if modeControl.selectedSegmentIndex == 0 {
+            webView.customUserAgent = XimalayaAccountStore.mobileUA
+            statusLabel.text = "在喜马拉雅官方手机登录页用手机号验证码登录，登录后自动检测"
+            if let url = URL(string: "https://m.ximalaya.com/login") {
+                webView.load(URLRequest(url: url))
+            }
+        } else {
+            webView.customUserAgent = XimalayaAccountStore.desktopUA
+            statusLabel.text = "PC 备选：用喜马拉雅 App 扫上方二维码，或切回手机登录"
+            if let url = URL(string: "https://passport.ximalaya.com/page/web/login") {
+                webView.load(URLRequest(url: url))
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
+                 withError error: Error) {
+        statusLabel.text = "登录页加载失败：\(error.localizedDescription)，点「重新加载登录页」重试"
+        RunLog.info(.network, "喜马拉雅登录页加载失败：\(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        statusLabel.text = "登录页打不开：\(error.localizedDescription)，检查网络后点「重新加载登录页」"
+        RunLog.info(.network, "喜马拉雅登录页 provisional 失败：\(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // 登录成功后官方页通常跳回 m.ximalaya.com 首页，立刻核实一次。
+        if let host = webView.url?.host, host == "m.ximalaya.com" || host == "www.ximalaya.com" {
+            Task { @MainActor in await self.checkLogin(manual: false) }
         }
     }
 
@@ -195,7 +261,7 @@ final class XimalayaLoginViewController: UIViewController, WKNavigationDelegate 
                 self?.dismiss(animated: true)
             }
         } else if manual {
-            statusLabel.text = "还没检测到登录：先在上方官方页面完成扫码/手机号登录，再点检查"
+            statusLabel.text = "还没检测到登录：先在上方官方页面完成手机号验证码登录，再点检查；页面异常可重新加载或切 PC 备选"
         }
     }
 }

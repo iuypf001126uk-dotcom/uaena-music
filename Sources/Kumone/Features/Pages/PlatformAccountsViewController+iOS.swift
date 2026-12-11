@@ -95,7 +95,7 @@ final class PlatformAccountsViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         section == 0
-            ? String(localized: "五音乐平台搜索全部免登录接入（探索页可切换/聚合），登录只用于账号歌单与会员音质，关闭的平台不参与聚合搜索。喜马拉雅走 PC 网页登录（官方页面扫码），官方未开放时长上报，听相声只做本地统计。")
+            ? String(localized: "五音乐平台搜索全部免登录接入（探索页可切换/聚合），登录只用于账号歌单与会员音质，关闭的平台不参与聚合搜索。喜马拉雅走手机登录（官方移动登录页手机号验证码，PC 扫码备选），官方未开放时长上报，听相声只做本地统计。")
             : String(localized: "导出内容包含网易云登录凭据，请勿分享给他人。")
     }
 
@@ -116,7 +116,7 @@ final class PlatformAccountsViewController: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: PlatformCardCell.reuseIdentifier,
                                                  for: indexPath) as! PlatformCardCell
         if indexPath.row == store.order.count {
-            // 第 6 个账户：喜马拉雅（PC 网页登录，不参与音乐聚合搜索）。
+            // 第 6 个账户：喜马拉雅（手机登录优先，PC 扫码备选，不参与音乐聚合搜索）。
             cell.configure(name: String(localized: "喜马拉雅"),
                            tileText: "喜",
                            brand: UIColor(red: 0.98, green: 0.38, blue: 0.16, alpha: 1),

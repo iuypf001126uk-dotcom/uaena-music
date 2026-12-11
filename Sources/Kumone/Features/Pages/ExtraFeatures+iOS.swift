@@ -1290,7 +1290,7 @@ private struct XimalayaTrack {
 ///   revision/album/v1/getTracksList 需要登录，均不可用；
 /// - mobile.ximalaya.com/mobile/others/ca/album/track/{id}/true/{page}/{size}
 ///   可用，曲目含 playPathAacv224 / playUrl64 等免费地址（http 升级 https 后可播）。
-/// 账号走 PC 网页登录（XimalayaAccountStore）；官方未开放收听时长
+/// 账号手机登录优先、PC 扫码备选（XimalayaAccountStore）；官方未开放收听时长
 /// 上报接口，听相声只做本地统计，界面如实说明，不假装同步。
 /// 播放与音乐共用同一播放器/迷你条/播放页（直链进统一队列）。
 @MainActor
@@ -1299,8 +1299,9 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
     private let statusLabel = extraMakeLabel("正在加载相声专辑…", size: 14,
                                              color: .secondaryLabel, alignment: .center)
     private let noteLabel = extraMakeLabel(
-        "数据与播放源来自喜马拉雅官方接口；账号在「我的-账号管理」里 PC 网页登录。官方未开放收听时长上报，听相声只做本地统计。付费内容不提供播放。滚动到底自动加载更多。",
+        "数据与播放源来自喜马拉雅官方接口；点上方按钮用手机登录喜马拉雅账号。官方未开放收听时长上报，听相声只做本地统计。付费内容不提供播放。滚动到底自动加载更多。",
         size: 12, color: .secondaryLabel, alignment: .center)
+    private let loginButton = extraMakeButton("登录喜马拉雅账号", prominent: true)
     private let loadMoreButton = extraMakeButton("加载更多专辑", prominent: false)
 
     private var albums: [XimalayaAlbum] = []
@@ -1326,24 +1327,21 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
                                  for: .touchUpInside)
         // 滚动自动加载（不用点大按钮）；按钮默认隐藏，设置里可打开。
         loadMoreButton.isHidden = !SettingsManager.shared.showXimalayaLoadMoreButton
+        // 列表占满整屏：说明与加载按钮进表尾，不再固定在半屏处把
+        // 卡片裁成半截；顶部留白让首张卡片完整露出。
+        tableView.contentInset.top = 8
         tableView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
         tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
+        loginButton.addAction(UIAction { [weak self] _ in self?.openLogin() },
+                              for: .touchUpInside)
+        installTableHeaderFooter()
         view.addSubview(tableView)
         view.addSubview(statusLabel)
-        view.addSubview(noteLabel)
-        view.addSubview(loadMoreButton)
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: noteLabel.topAnchor, constant: -6),
-            loadMoreButton.bottomAnchor.constraint(equalTo: noteLabel.topAnchor, constant: -8),
-            loadMoreButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            noteLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            noteLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            noteLabel.bottomAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.bottomAnchor,
-                constant: -(Theme.Layout.FloatingChrome.fullChromeClearance + 8)),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             statusLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
@@ -1353,6 +1351,58 @@ final class XimalayaCrosstalkViewController: UIViewController, UITableViewDataSo
             UIBarButtonItem(title: "排序", primaryAction: UIAction { [weak self] _ in self?.cycleSort() }),
         ]
         loadAlbums(reset: true)
+    }
+
+    /// 表头放显眼的喜马拉雅登录入口，表尾放加载按钮与说明文字，
+    /// 都随列表滚动，不固定悬浮裁切卡片。
+    private func installTableHeaderFooter() {
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 60))
+        loginButton.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(loginButton)
+        NSLayoutConstraint.activate([
+            loginButton.topAnchor.constraint(equalTo: header.topAnchor, constant: 6),
+            loginButton.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -6),
+            loginButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            loginButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
+        ])
+        tableView.tableHeaderView = header
+
+        let footer = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 120))
+        loadMoreButton.translatesAutoresizingMaskIntoConstraints = false
+        noteLabel.translatesAutoresizingMaskIntoConstraints = false
+        footer.addSubview(loadMoreButton)
+        footer.addSubview(noteLabel)
+        NSLayoutConstraint.activate([
+            loadMoreButton.topAnchor.constraint(equalTo: footer.topAnchor, constant: 8),
+            loadMoreButton.centerXAnchor.constraint(equalTo: footer.centerXAnchor),
+            noteLabel.topAnchor.constraint(equalTo: loadMoreButton.bottomAnchor, constant: 10),
+            noteLabel.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 16),
+            noteLabel.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -16),
+            noteLabel.bottomAnchor.constraint(equalTo: footer.bottomAnchor, constant: -12),
+        ])
+        tableView.tableFooterView = footer
+    }
+
+    private func refreshLoginButton() {
+        var config = loginButton.configuration
+        if let nickname = XimalayaAccountStore.nickname, !nickname.isEmpty {
+            config?.title = "喜马拉雅已登录：\(nickname)"
+        } else {
+            config?.title = "登录喜马拉雅账号（手机登录）"
+        }
+        loginButton.configuration = config
+    }
+
+    private func openLogin() {
+        let login = XimalayaLoginViewController()
+        login.onLoginFinished = { [weak self] in self?.refreshLoginButton() }
+        let nav = UINavigationController(rootViewController: login)
+        present(nav, animated: true)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refreshLoginButton()
     }
 
     private var sortMode = 0  // 0 热度 1 年份 2 名称
@@ -1576,6 +1626,7 @@ private final class XimalayaAlbumTracksViewController: UIViewController,
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "track")
         tableView.rowHeight = 68
         tableView.translatesAutoresizingMaskIntoConstraints = false
+        tableView.contentInset.top = 8
         tableView.contentInset.bottom = Theme.Layout.FloatingChrome.fullChromeClearance + 16
         tableView.verticalScrollIndicatorInsets.bottom = tableView.contentInset.bottom
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1583,18 +1634,22 @@ private final class XimalayaAlbumTracksViewController: UIViewController,
         loadMoreButton.isHidden = !SettingsManager.shared.showXimalayaLoadMoreButton
         loadMoreButton.addAction(UIAction { [weak self] _ in self?.loadTracks(reset: false) },
                                  for: .touchUpInside)
+        // 加载按钮进表尾随滚动，不悬浮裁切曲目卡片。
+        let footer = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 64))
+        loadMoreButton.translatesAutoresizingMaskIntoConstraints = false
+        footer.addSubview(loadMoreButton)
+        NSLayoutConstraint.activate([
+            loadMoreButton.centerXAnchor.constraint(equalTo: footer.centerXAnchor),
+            loadMoreButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+        ])
+        tableView.tableFooterView = footer
         view.addSubview(tableView)
         view.addSubview(statusLabel)
-        view.addSubview(loadMoreButton)
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            loadMoreButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            loadMoreButton.bottomAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.bottomAnchor,
-                constant: -(Theme.Layout.FloatingChrome.fullChromeClearance + 8)),
             statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             statusLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
