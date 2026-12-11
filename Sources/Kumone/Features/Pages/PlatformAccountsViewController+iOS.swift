@@ -255,7 +255,7 @@ private final class PlatformCardCell: UITableViewCell {
     func configure(platform: MusicPlatform, stateText: String, isLoggedIn: Bool,
                    isEnabled: Bool, onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
-        tile.backgroundColor = Self.brandColor(platform).withAlphaComponent(isEnabled ? 0.82 : 0.30)
+        tile.backgroundColor = Self.brandColor(platform).withAlphaComponent(isEnabled ? 0.38 : 0.16)
         tile.layer.borderWidth = 0.5
         tile.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
         tileLabel.text = String(platform.shortName.prefix(1))

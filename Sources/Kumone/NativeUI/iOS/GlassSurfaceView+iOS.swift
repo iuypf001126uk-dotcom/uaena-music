@@ -85,9 +85,10 @@ final class GlassSurfaceView: UIView {
         switch material {
         case let .glass(interactive, fallback):
             if #available(iOS 26.0, *) {
-                let glass = UIGlassEffect()
+                // .clear style is the high-transparency glass; the default
+                // .regular style reads dark/frosted, which the user rejected.
+                let glass = UIGlassEffect(style: .clear)
                 glass.isInteractive = interactive
-                // High transparency: no tint wash over the glass.
                 glass.tintColor = UIColor.clear
                 return glass
             }
@@ -134,12 +135,12 @@ final class GlassSurfaceView: UIView {
         ring.path = UIBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius,
                                                 width: radius * 2, height: radius * 2)).cgPath
         ring.fillColor = nil
-        ring.strokeColor = UIColor.white.withAlphaComponent(0.55).cgColor
-        ring.lineWidth = 1.2
+        ring.strokeColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        ring.lineWidth = 1.8
         layer.addSublayer(ring)
         let scale = CABasicAnimation(keyPath: "transform.scale")
         scale.fromValue = 1
-        scale.toValue = 6
+        scale.toValue = 9
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0.8
         fade.toValue = 0
@@ -156,7 +157,7 @@ final class GlassSurfaceView: UIView {
     /// `intensity` (0...1); honours the ripple setting.
     func particleBurst(at point: CGPoint, intensity: Double = 0.6) {
         guard SettingsManager.shared.glassRippleEnabled, bounds.width > 0 else { return }
-        let count = Int(10 + 26 * min(1, max(0, intensity)))
+        let count = Int(16 + 34 * min(1, max(0, intensity)))
         for i in 0..<count {
             let dot = CAShapeLayer()
             let r: CGFloat = CGFloat.random(in: 1.2...2.6)
@@ -194,14 +195,14 @@ final class GlassSurfaceView: UIView {
         strokeLayer.strokeColor = strokeColor?.resolvedColor(with: traits).cgColor
         let dark = traits.userInterfaceStyle == .dark
         highlightLayer.colors = [
-            UIColor.white.withAlphaComponent(dark ? 0.20 : 0.38).cgColor,
+            UIColor.white.withAlphaComponent(dark ? 0.32 : 0.5).cgColor,
             UIColor.white.withAlphaComponent(dark ? 0.04 : 0.10).cgColor,
             UIColor.clear.cgColor,
         ]
         refractionLayer.colors = [
             UIColor.clear.cgColor,
             UIColor.clear.cgColor,
-            UIColor.white.withAlphaComponent(dark ? 0.10 : 0.18).cgColor,
+            UIColor.white.withAlphaComponent(dark ? 0.18 : 0.28).cgColor,
         ]
         if let shadow {
             layer.shadowColor = shadow.color.resolvedColor(with: traits).cgColor

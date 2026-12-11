@@ -11,8 +11,8 @@ PRODUCT_BUNDLE_IDENTIFIER = app.uaena.music
 // PRODUCT_DISPLAY_NAME is not a real build setting; the Home Screen
 // name comes from CFBundleDisplayName.
 INFOPLIST_KEY_CFBundleDisplayName = Uaena音乐
-MARKETING_VERSION = 0.1.0
-CURRENT_PROJECT_VERSION = 10
+MARKETING_VERSION = 0.2.0
+CURRENT_PROJECT_VERSION = 11
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
 

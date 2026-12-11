@@ -543,19 +543,19 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
     }
 
     private func versionSection() -> SettingsSection {
-        var row = SettingsRow(id: "version", title: "Kumone", kind: .custom(
+        var row = SettingsRow(id: "version", title: "Uaena音乐", kind: .custom(
             reuseKey: "version",
             make: {
                 let name = UILabel()
-                name.text = "Kumone"
-                name.font = .preferredFont(forTextStyle: .footnote)
+                name.text = "Uaena音乐"
+                name.font = .preferredFont(forTextStyle: .headline)
                 name.adjustsFontForContentSizeCategory = true
                 name.textColor = .secondaryLabel
                 let version = UILabel()
-                version.text = AppVersionInfo.versionAndBuild
+                version.text = "版本 " + AppVersionInfo.versionAndBuild
                 let caption2 = UIFont.preferredFont(forTextStyle: .caption2)
-                version.font = .monospacedDigitSystemFont(ofSize: caption2.pointSize, weight: .regular)
-                version.textColor = .tertiaryLabel
+                version.font = .monospacedDigitSystemFont(ofSize: caption2.pointSize + 3, weight: .semibold)
+                version.textColor = .secondaryLabel
                 let stack = UIStackView(arrangedSubviews: [name, version])
                 stack.axis = .vertical
                 stack.alignment = .center

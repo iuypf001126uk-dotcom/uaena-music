@@ -33,7 +33,7 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
         search.accessibilityLabel = String(localized: "搜索歌曲、歌手、专辑、歌单")
         navigationItem.rightBarButtonItem = search
         navigationItem.largeTitleDisplayMode = .always
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = .clear
 
         let configuration = UICollectionViewCompositionalLayoutConfiguration()
         configuration.interSectionSpacing = 20

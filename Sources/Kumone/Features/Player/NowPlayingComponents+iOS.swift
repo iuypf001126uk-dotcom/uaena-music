@@ -989,7 +989,7 @@ final class NowPlayingMiniLyricsView: UIControl {
 
 /// `CompactVolumePopover`: a vertical bar above the volume button.
 final class NowPlayingVolumePopover: UIView {
-    private let surface = GlassSurfaceView(shape: .rounded(20), material: .blur(.systemUltraThinMaterialDark))
+    private let surface = GlassSurfaceView(shape: .rounded(20), material: .glass(interactive: false, fallback: .systemUltraThinMaterial))
     private let topIcon = UIImageView()
     private let bottomIcon = UIImageView()
     private let bar = VolumeBar()

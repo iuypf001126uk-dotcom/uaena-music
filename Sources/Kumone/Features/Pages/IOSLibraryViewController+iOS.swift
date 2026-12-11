@@ -49,7 +49,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.delegate = self
-        collectionView.backgroundColor = .systemGroupedBackground
+        collectionView.backgroundColor = .clear
         // The last row keeps the breathing margin above the player chrome.
         collectionView.contentInset.bottom = Theme.Layout.scrollBreathingMargin
         view.addSubview(collectionView)

@@ -64,13 +64,13 @@ extension UINavigationController {
     static func shellStack(root: UIViewController) -> UINavigationController {
         let navigation = UINavigationController(rootViewController: root)
         navigation.navigationBar.prefersLargeTitles = true
-        navigation.view.backgroundColor = .systemBackground
-        // High-transparency liquid glass navigation bar: ultra-thin blur,
-        // near-clear wash, no separator line; content shows through.
+        navigation.view.backgroundColor = .clear
+        // High-transparency clear glass navigation bar: no dark wash, no
+        // separator; the lilac backdrop and content show through.
         let appearance = UINavigationBarAppearance()
-        appearance.configureWithDefaultBackground()
+        appearance.configureWithTransparentBackground()
         appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
-        appearance.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.08)
+        appearance.backgroundColor = .clear
         appearance.shadowColor = .clear
         navigation.navigationBar.standardAppearance = appearance
         navigation.navigationBar.compactAppearance = appearance
@@ -127,7 +127,7 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = .clear
 
         for tab in IOSTab.allCases {
             let root = Self.rootController(for: tab)
@@ -139,14 +139,15 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
 
         tabController.delegate = self
         visibleTabs = Self.tabs(explore: settings.showExploreTab, fm: settings.showFMTab, search: settings.showSearchTab)
-        if #available(iOS 26.0, *) {
-            configureSystemTabs()
-        } else {
-            configureLegacyTabs()
-        }
+        // Always the custom high-transparency clear-glass chrome, iOS 26
+        // included: the system tab bar / accessory use the darker regular
+        // glass and cannot host the ripple/particle effects.
+        configureLegacyTabs()
+        // Clear lilac backdrop behind the pages so the transparent glass
+        // has something bright to refract (never a dark atmosphere).
+        view.addPinnedSubview(GlassBackdropView())
         embed(tabController)
-
-        if #available(iOS 26.0, *) {} else { installLegacyChrome() }
+        installLegacyChrome()
         updateSearchButton()
         Publishers.CombineLatest3(settings.$showExploreTab, settings.$showFMTab, settings.$showSearchTab)
             .dropFirst()
@@ -238,14 +239,9 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         let previous = selectedTab ?? .home
         visibleTabs = tabs
         let selection = tabs.contains(previous) ? previous : .home
-        if #available(iOS 26.0, *) {
-            tabController.setTabs(systemTabList(), animated: view.window != nil)
-            if let tab = systemTabs[selection] as? UITab { tabController.selectedTab = tab }
-        } else {
-            tabController.setViewControllers(tabs.map { stacks[$0]! }, animated: false)
-            tabController.selectedViewController = stacks[selection]
-            rebuildGlassBar(selection: selection)
-        }
+        tabController.setViewControllers(tabs.map { stacks[$0]! }, animated: false)
+        tabController.selectedViewController = stacks[selection]
+        rebuildGlassBar(selection: selection)
         updateSearchButton()
     }
 
@@ -293,19 +289,7 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     private func updateMiniPlayer(hasTrack: Bool) {
         guard hasTrack != hasMiniPlayer else { return }
         hasMiniPlayer = hasTrack
-        if #available(iOS 26.0, *) {
-            // Attach the accessory only while something is loaded: an empty
-            // accessory still renders a translucent platter (#35).
-            if hasTrack {
-                let mini = accessoryMiniPlayer ?? IOSMiniPlayerView(presentation: .bottomAccessory)
-                accessoryMiniPlayer = mini
-                tabController.setBottomAccessory(UITabAccessory(contentView: mini), animated: view.window != nil)
-            } else {
-                tabController.setBottomAccessory(nil, animated: view.window != nil)
-            }
-        } else {
-            setLegacyMiniPlayerVisible(hasTrack, animated: view.window != nil)
-        }
+        setLegacyMiniPlayerVisible(hasTrack, animated: view.window != nil)
     }
 
     // MARK: Pre-26 floating chrome

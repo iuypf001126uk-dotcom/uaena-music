@@ -84,4 +84,69 @@ final class AmbientTintView: UIView {
         CATransaction.commit()
     }
 }
+
+/// Bright lilac backdrop behind the browse pages: the high-transparency
+/// clear glass needs something luminous to refract. Pastel in light mode,
+/// luminous lilac (never black/grey) in dark mode.
+final class GlassBackdropView: UIView {
+    private let gradient = CAGradientLayer()
+    private let glow = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        glow.type = .radial
+        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 1)
+        layer.addSublayer(gradient)
+        layer.addSublayer(glow)
+        apply()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.frame = bounds
+        glow.frame = CGRect(x: bounds.maxX - 560, y: -560, width: 1120, height: 1120)
+        CATransaction.commit()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            apply()
+        }
+    }
+
+    private func apply() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if dark {
+            gradient.colors = [
+                UIColor(red: 0.36, green: 0.24, blue: 0.58, alpha: 1).cgColor,
+                UIColor(red: 0.22, green: 0.16, blue: 0.44, alpha: 1).cgColor,
+                UIColor(red: 0.30, green: 0.18, blue: 0.40, alpha: 1).cgColor,
+            ]
+            glow.colors = [UIColor(red: 0.85, green: 0.55, blue: 0.95, alpha: 0.45).cgColor,
+                           UIColor(red: 0.85, green: 0.55, blue: 0.95, alpha: 0).cgColor]
+        } else {
+            gradient.colors = [
+                UIColor(red: 0.96, green: 0.92, blue: 1.00, alpha: 1).cgColor,
+                UIColor(red: 0.90, green: 0.86, blue: 1.00, alpha: 1).cgColor,
+                UIColor(red: 1.00, green: 0.90, blue: 0.96, alpha: 1).cgColor,
+            ]
+            glow.colors = [UIColor(red: 0.80, green: 0.62, blue: 1.00, alpha: 0.35).cgColor,
+                           UIColor(red: 0.80, green: 0.62, blue: 1.00, alpha: 0).cgColor]
+        }
+        gradient.locations = [0, 0.55, 1]
+        CATransaction.commit()
+    }
+}
 #endif

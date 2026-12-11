@@ -9,18 +9,52 @@ import UIKit
 
 @MainActor
 final class HomeViewController: UIViewController, UICollectionViewDelegate {
-    private enum Section: Hashable { case platforms, features, playlists, radar, toplists, albums, artists }
+    private enum Section: Hashable { case features, modes, playlists, radar, toplists, albums, artists }
+
+    /// 听歌模式彩色网格（参考 Coda/HAoMusic 推荐页格局）。
+    enum Mode: Hashable, CaseIterable {
+        case daily, fm, heartbeat, toplists, recents, collections
+        var title: String {
+            switch self {
+            case .daily: return String(localized: "每日推荐")
+            case .fm: return String(localized: "私人漫游")
+            case .heartbeat: return String(localized: "心动模式")
+            case .toplists: return String(localized: "排行榜")
+            case .recents: return String(localized: "最近播放")
+            case .collections: return String(localized: "我的收藏")
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .daily: return "calendar"
+            case .fm: return "wave.3.right.circle.fill"
+            case .heartbeat: return "heart.circle.fill"
+            case .toplists: return "chart.bar.fill"
+            case .recents: return "clock.arrow.circlepath"
+            case .collections: return "star.circle.fill"
+            }
+        }
+        var colors: (UIColor, UIColor) {
+            switch self {
+            case .daily: return (UIColor(red: 0.92, green: 0.30, blue: 0.35, alpha: 1), UIColor(red: 0.98, green: 0.55, blue: 0.40, alpha: 1))
+            case .fm: return (UIColor(red: 0.45, green: 0.35, blue: 0.95, alpha: 1), UIColor(red: 0.65, green: 0.45, blue: 1.00, alpha: 1))
+            case .heartbeat: return (UIColor(red: 0.95, green: 0.35, blue: 0.60, alpha: 1), UIColor(red: 1.00, green: 0.60, blue: 0.75, alpha: 1))
+            case .toplists: return (UIColor(red: 0.98, green: 0.60, blue: 0.20, alpha: 1), UIColor(red: 1.00, green: 0.78, blue: 0.35, alpha: 1))
+            case .recents: return (UIColor(red: 0.25, green: 0.60, blue: 0.98, alpha: 1), UIColor(red: 0.45, green: 0.80, blue: 1.00, alpha: 1))
+            case .collections: return (UIColor(red: 0.20, green: 0.78, blue: 0.55, alpha: 1), UIColor(red: 0.45, green: 0.92, blue: 0.70, alpha: 1))
+            }
+        }
+    }
 
     private enum Item: Hashable {
-        case platform(MusicPlatform)
         case feature(FeatureCardModel)
+        case mode(Mode)
         case cover(CoverCardModel)
         case artist(ArtistCardModel)
     }
 
     private let model = HomeViewModel.shared
     private let account = AccountStore.shared
-    private let platforms = PlatformAccountStore.shared
     private var bag = CancellableBag()
     private var loadTask: Task<Void, Never>?
     private var lastLoggedIn: Bool?
@@ -32,7 +66,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         super.viewDidLoad()
         navigationItem.title = String(localized: "推荐")
         navigationItem.largeTitleDisplayMode = .always
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = .clear
 
         collectionView = ShelfCollectionView(frame: .zero, collectionViewLayout: makeLayout())
         collectionView.backgroundColor = .clear
@@ -40,6 +74,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         collectionView.contentInset.bottom = Theme.Layout.sectionSpacing + Theme.Layout.contentInset - 8
             + IOSPageMetrics.playerClearance
         collectionView.register(FeatureCardCell.self, forCellWithReuseIdentifier: FeatureCardCell.reuseIdentifier)
+        collectionView.register(ModeTileCell.self, forCellWithReuseIdentifier: ModeTileCell.reuseIdentifier)
         collectionView.register(CoverCardCell.self, forCellWithReuseIdentifier: CoverCardCell.reuseIdentifier)
         collectionView.register(ArtistCardCell.self, forCellWithReuseIdentifier: ArtistCardCell.reuseIdentifier)
         collectionView.register(SectionHeaderView.self, forSupplementaryViewOfKind: BrowseLayout.headerKind,
@@ -53,9 +88,6 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
 
         coalescedChanges(of: model) { [weak self] in self?.render() }.store(in: &bag)
         coalescedChanges(of: account) { [weak self] in self?.accountChanged() }.store(in: &bag)
-        coalescedChanges(of: platforms) { [weak self] in
-            if case .loaded = self?.model.state { self?.applySnapshot() }
-        }.store(in: &bag)
         render()
         accountChanged()
     }
@@ -99,9 +131,24 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             switch section {
             case .features:
                 shelf = BrowseLayout.shelf(itemWidth: FeatureCardModel.size.width, height: FeatureCardModel.size.height,
-                                           hasHeader: false)
+                                           hasHeader: true)
+            case .modes:
+                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(0.5), heightDimension: .fractionalHeight(1)))
+                item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
+                let group = NSCollectionLayoutGroup.horizontal(
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
+                                                       heightDimension: .absolute(68)),
+                    subitems: [item])
+                let grid = NSCollectionLayoutSection(group: group)
+                grid.interGroupSpacing = 12
+                grid.contentInsets = NSDirectionalEdgeInsets(
+                    top: Theme.Layout.sectionHeaderSpacing, leading: Theme.Layout.contentInset - 6,
+                    bottom: 0, trailing: Theme.Layout.contentInset - 6)
+                grid.boundarySupplementaryItems = [BrowseLayout.header()]
+                shelf = grid
                 shelf.contentInsets.top += 8
-            case .platforms, .playlists, .radar, .toplists:
+            case .playlists, .radar, .toplists:
                 shelf = BrowseLayout.shelf(itemWidth: Theme.Layout.cardSize,
                                            height: CoverCardView.rowHeight(for: covers)
                                                ?? CoverCardView.height(titleLines: lines, hasSubtitle: true))
@@ -130,14 +177,10 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) {
             collectionView, indexPath, item in
             switch item {
-            case .platform(let platform):
-                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CoverCardCell.reuseIdentifier,
-                                                              for: indexPath) as! CoverCardCell
-                cell.configure(with: CoverCardModel(
-                    id: "platform-\(platform.rawValue)", coverURL: nil,
-                    title: platform.displayName,
-                    subtitle: PlatformAccountStore.shared.loginStateText(for: platform),
-                    titleLines: 1))
+            case .mode(let mode):
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ModeTileCell.reuseIdentifier,
+                                                              for: indexPath) as! ModeTileCell
+                cell.configure(mode: mode)
                 return cell
             case .feature(let feature):
                 let cell = collectionView.dequeueReusableCell(withReuseIdentifier: FeatureCardCell.reuseIdentifier,
@@ -160,7 +203,8 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             let header = collectionView.dequeueReusableSupplementaryView(
                 ofKind: kind, withReuseIdentifier: SectionHeaderView.reuseIdentifier, for: indexPath) as! SectionHeaderView
             switch self?.dataSource.sectionIdentifier(for: indexPath.section) {
-            case .platforms: header.configure(title: String(localized: "音乐平台"))
+            case .features: header.configure(title: String(localized: "专属精选"))
+            case .modes: header.configure(title: String(localized: "听歌模式"))
             case .playlists: header.configure(title: String(localized: "推荐歌单"))
             case .radar: header.configure(title: String(localized: "雷达歌单"))
             case .toplists: header.configure(title: String(localized: "排行榜"))
@@ -212,14 +256,12 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             snapshot.appendSections([section])
             snapshot.appendItems(items, toSection: section)
         }
-        add(.platforms, platforms.enabledInOrder.map(Item.platform))
-        if account.isLoggedIn {
-            add(.features, [
-                .feature(FeatureCardModel(kind: .daily, coverURL: model.dailyFirstCover?.resizedImageURL(512))),
-                .feature(FeatureCardModel(kind: .fm)),
-                .feature(FeatureCardModel(kind: .heartbeat)),
-            ])
-        }
+        add(.features, [
+            .feature(FeatureCardModel(kind: .daily, coverURL: model.dailyFirstCover?.resizedImageURL(512))),
+            .feature(FeatureCardModel(kind: .fm)),
+            .feature(FeatureCardModel(kind: .heartbeat)),
+        ])
+        add(.modes, Mode.allCases.map(Item.mode))
         add(.playlists, model.recommendPlaylists.prefix(12).map {
             .cover(.playlist($0, subtitle: $0.copywriter, titleLines: lines, idPrefix: "home-rec"))
         })
@@ -241,13 +283,16 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .platform(let platform):
-            if platform == .netease, !account.isLoggedIn {
-                AppRouter.shared.openLogin()
-            } else {
-                navigationController?.pushViewController(PlatformAccountsViewController(), animated: true)
-            }
         case .feature(let feature): CardActions.open(feature.kind)
+        case .mode(let mode):
+            switch mode {
+            case .daily: CardActions.open(.daily)
+            case .fm: CardActions.open(.fm)
+            case .heartbeat: CardActions.open(.heartbeat)
+            case .toplists: AppRouter.shared.open(.toplists)
+            case .recents: AppRouter.shared.open(.recents)
+            case .collections: AppRouter.shared.open(.collections)
+            }
         case .cover(let card): card.destination.map { AppRouter.shared.open($0) }
         case .artist(let artist): AppRouter.shared.open(artist.destination)
         case nil: break
@@ -296,6 +341,63 @@ private final class HomeSkeletonView: UIView {
             }
             y = top + Theme.Layout.coverShelfHeight + Theme.Layout.sectionSpacing
         }
+    }
+}
+
+/// 听歌模式彩色玻璃瓷砖：半透明彩色渐变 + 白色高光描边，透出背景。
+private final class ModeTileCell: UICollectionViewCell {
+    static let reuseIdentifier = "ModeTileCell"
+    private let gradient = CAGradientLayer()
+    private let icon = UIImageView()
+    private let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.layer.cornerRadius = 18
+        contentView.layer.cornerCurve = .continuous
+        contentView.clipsToBounds = true
+        contentView.layer.borderWidth = 0.5
+        contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        contentView.layer.addSublayer(gradient)
+        icon.tintColor = .white
+        icon.contentMode = .center
+        label.font = .systemFont(ofSize: 16, weight: .bold)
+        label.textColor = .white
+        let stack = UIStackView(arrangedSubviews: [icon, label])
+        stack.axis = .horizontal
+        stack.spacing = 10
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(mode: HomeViewController.Mode) {
+        // Translucent colour so the backdrop shows through the glass tile.
+        gradient.colors = [mode.colors.0.withAlphaComponent(0.72).cgColor,
+                           mode.colors.1.withAlphaComponent(0.72).cgColor]
+        icon.image = UIImage(systemName: mode.symbol,
+                             withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold))
+        label.text = mode.title
+        accessibilityLabel = mode.title
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.frame = contentView.bounds
+        CATransaction.commit()
     }
 }
 
