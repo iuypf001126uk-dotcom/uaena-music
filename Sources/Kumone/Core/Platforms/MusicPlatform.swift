@@ -41,7 +41,7 @@ enum MusicPlatform: String, CaseIterable, Codable, Hashable, Sendable {
     var searchConnected: Bool { true } // 五平台匿名搜索全部接入，免登录
 
     /// Whether account login is actually connected for this platform.
-    var loginConnected: Bool { self == .netease }
+    var loginConnected: Bool { true }
 }
 
 /// One song as a platform adapter returns it, before it becomes a `Track`.
@@ -570,13 +570,25 @@ final class PlatformAccountStore: ObservableObject {
             if let profile = AccountStore.shared.profile {
                 return profile.nickname
             }
-            return String(localized: "未登录")
+            return String(localized: "未登录 · 点按登录")
         case .kugou, .qishui, .qq, .bodian:
-            return String(localized: "免登录搜索 · 账号待接入")
+            if let credential = PlatformCredentialStore.load(platform) {
+                return credential.nickname
+            }
+            return platform == .qq
+                ? String(localized: "未登录 · 点按扫码登录")
+                : String(localized: "未登录 · 点按手机号登录")
         }
     }
 
     var isLoggedIn: (MusicPlatform) -> Bool {
-        { platform in platform == .netease && AccountStore.shared.isLoggedIn }
+        { platform in
+            platform == .netease
+                ? AccountStore.shared.isLoggedIn
+                : PlatformCredentialStore.load(platform) != nil
+        }
     }
+
+    /// Login/logout happened outside the store: republish so cards update.
+    func refreshLoginState() { objectWillChange.send() }
 }

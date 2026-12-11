@@ -13,6 +13,8 @@
 
 - **Accounts**: section header no longer overlaps the first platform row; subtitles wrap in full; the list bottom clears the floating player.
 - **Now Playing**: opens on the big-cover page (78% width, title/artist under the cover, lyric lines below); placeholder lyrics no longer block the multi-source fallback (same-song cross-platform, then LRCLIB); particle scrubber is visible; backdrop is a saturated clear-glass wash.
+- **Accounts**: QQ QR login, KuGou/Qishui/Bodian phone-code login and Cookie login for every platform, credentials in the local Keychain, logout included.
+- **Sources**: speed test now sorts by latest latency ascending, failures/untested last, persisted and reflected in the list and racing order.
 - **Search**: no more "not integrated" placeholder; a platform with no results falls back to the other enabled platforms, and the combined tab aggregates all platforms.
 
 ---
@@ -21,6 +23,8 @@
 
 - **账号管理**：分区标题不再与第一行重叠；副标题完整换行显示；列表底部留足悬浮播放条间距。
 - **播放页**：打开即大封面页（屏宽约 78%，歌名歌手在封面下，下方歌词行）；「暂无歌词」占位不再挡住多源取词兜底（同名曲跨平台、LRCLIB）；粒子进度条可见；背景为高饱和清透玻璃渐变。
+- **账号登录**：QQ 扫码、酷狗/汽水/波点手机号验证码、各平台 Cookie 登录，凭据存本机 Keychain，含退出登录。
+- **音源测速**：按最近测速延迟升序排序，失败/未测垫后，排序持久化且与竞速顺序一致。
 - **搜索**：去掉「尚未接入」占位；单平台无结果自动显示其他平台结果，综合标签聚合五平台。
 
 ## 0.4.0 - 2026-12-10

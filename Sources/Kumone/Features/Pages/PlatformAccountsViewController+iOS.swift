@@ -126,7 +126,10 @@ final class PlatformAccountsViewController: UITableViewController {
                 AppRouter.shared.openLogin()
             }
         case .kugou, .qishui, .qq, .bodian:
-            showMessage(String(localized: "\(platform.displayName)免登录搜索已接入（探索页搜索可切换）；播放优先官方地址，拿不到自动走已启用音源竞速。账号登录后续接入。"))
+            let login = PlatformLoginViewController(platform: platform)
+            let nav = UINavigationController(rootViewController: login)
+            nav.modalPresentationStyle = .pageSheet
+            present(nav, animated: true)
         }
     }
 
@@ -171,13 +174,18 @@ final class PlatformAccountsViewController: UITableViewController {
         /// in the footer says so, and nothing leaves the device except
         /// through the user's own clipboard action.
         var neteaseCookies: [String: String]?
+        /// QQ/酷狗/汽水/波点登录凭据（Keychain 本地存储，导出随剪贴板走）。
+        var platformCredentials: [String: PlatformCredential]?
     }
 
     private func exportLoginData() {
         let payload = LoginDataExport(
             platformOrder: store.order.map(\.rawValue),
             platformEnabled: store.enabled.map(\.rawValue).sorted(),
-            neteaseCookies: account.hasAuthCookie ? MusicClient.shared.authenticationCookies() : nil)
+            neteaseCookies: account.hasAuthCookie ? MusicClient.shared.authenticationCookies() : nil,
+            platformCredentials: Dictionary(uniqueKeysWithValues: MusicPlatform.allCases.compactMap { platform in
+                PlatformCredentialStore.load(platform).map { (platform.rawValue, $0) }
+            }))
         guard let data = try? JSONEncoder().encode(payload),
               let text = String(data: data, encoding: .utf8) else {
             showMessage(String(localized: "导出失败"))
@@ -207,6 +215,12 @@ final class PlatformAccountsViewController: UITableViewController {
                            toOffset: index > current ? index + 1 : index)
             }
         }
+        for (raw, credential) in payload.platformCredentials ?? [:] {
+            if let platform = MusicPlatform(rawValue: raw) {
+                PlatformCredentialStore.save(credential, for: platform)
+            }
+        }
+        store.refreshLoginState()
         if let cookies = payload.neteaseCookies, let musicU = cookies["MUSIC_U"], !musicU.isEmpty {
             Task {
                 do {

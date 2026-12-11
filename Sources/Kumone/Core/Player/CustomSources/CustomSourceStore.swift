@@ -317,6 +317,8 @@ final class CustomSourceStore: ObservableObject {
     @discardableResult
     func verify(id: String) async -> CustomSourceItem.Status {
         guard let record = records.first(where: { $0.id == id }) else { return .failed(CustomSourceError.notFound.localizedDescription) }
+        statuses[id] = .unknown // 测速中：列表实时显示状态，测完显示延迟
+        rebuildItems()
         await runtime.evict(id: id)
         let started = Date()
         do {
@@ -334,6 +336,30 @@ final class CustomSourceStore: ObservableObject {
         }
         rebuildItems()
         return statuses[id] ?? .unknown
+    }
+
+    /// 智能排序：按最近一次测速延迟升序（快→慢），失败/未测排最后，
+    /// 同延迟成功率高者靠前。一次性写入持久顺序（preferences +
+    /// records），列表与多源竞速共用 effectiveOrder，顺序一致。
+    func applySmartSort() {
+        let sorted = items.sorted { a, b in
+            let sa = SourceStats.entry(sourceID: a.id)
+            let sb = SourceStats.entry(sourceID: b.id)
+            let la = sa?.sortLatencyMS ?? .max
+            let lb = sb?.sortLatencyMS ?? .max
+            if la != lb { return la < lb }
+            let ra = sa?.successRate ?? -1, rb = sb?.successRate ?? -1
+            if ra != rb { return ra > rb }
+            return a.metadata.name < b.metadata.name
+        }
+        let customOrder = sorted.map(\.sourceID)
+        preferences.audioSourceOrder = AudioSourceOrdering.reorderingCustom(effectiveOrder, to: customOrder)
+        records.sort { lhs, rhs in
+            (customOrder.firstIndex(of: lhs.sourceID) ?? .max) < (customOrder.firstIndex(of: rhs.sourceID) ?? .max)
+        }
+        try? library.saveRecords(records)
+        rebuildItems()
+        objectWillChange.send()
     }
 
     // MARK: - Combined order

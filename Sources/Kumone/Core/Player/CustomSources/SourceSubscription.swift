@@ -181,8 +181,19 @@ enum SourceStats {
         var attempts = 0
         var successes = 0
         var totalLatencyMS = 0
+        /// Most recent test outcome: sorting/display use this, not the
+        /// cumulative average (which barely moved and ranked failures,
+        /// average 0, first).
+        var lastLatencyMS: Int?
+        var lastSuccess: Bool?
         var successRate: Double { attempts == 0 ? 0 : Double(successes) / Double(attempts) }
         var averageLatencyMS: Int { successes == 0 ? 0 : totalLatencyMS / successes }
+        /// Sort key: last successful latency; failures/untested last.
+        var sortLatencyMS: Int {
+            if lastSuccess == true, let lastLatencyMS { return lastLatencyMS }
+            if lastSuccess == nil, successes > 0 { return averageLatencyMS }
+            return .max
+        }
     }
 
     private static let key = "sourceStats.v1"
@@ -193,6 +204,8 @@ enum SourceStats {
         var all = load()
         var entry = all[sourceID] ?? Entry()
         entry.attempts += 1
+        entry.lastLatencyMS = max(0, latencyMS)
+        entry.lastSuccess = success
         if success {
             entry.successes += 1
             entry.totalLatencyMS += max(0, latencyMS)

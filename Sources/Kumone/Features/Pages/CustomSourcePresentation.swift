@@ -34,10 +34,16 @@ extension CustomSourceItem {
         if !metadata.author.isEmpty { parts.append(metadata.author) }
         parts.append(isEnabled ? status.summary : String(localized: "已关闭"))
         if let stats = SourceStats.entry(sourceID: id), stats.attempts > 0 {
-            parts.append(String(localized: "成功率 \(Int(stats.successRate * 100))% (\(stats.successes)/\(stats.attempts))"))
-            if stats.averageLatencyMS > 0 {
+            if stats.lastSuccess == true, let ms = stats.lastLatencyMS {
+                parts.append(String(localized: "延迟 \(ms) ms"))
+            } else if stats.lastSuccess == false {
+                parts.append(String(localized: "测速失败"))
+            } else if stats.averageLatencyMS > 0 {
                 parts.append(String(localized: "延迟 \(stats.averageLatencyMS) ms"))
             }
+            parts.append(String(localized: "成功率 \(Int(stats.successRate * 100))% (\(stats.successes)/\(stats.attempts))"))
+        } else if isEnabled {
+            parts.append(String(localized: "未测速"))
         }
         return parts.joined(separator: " · ")
     }

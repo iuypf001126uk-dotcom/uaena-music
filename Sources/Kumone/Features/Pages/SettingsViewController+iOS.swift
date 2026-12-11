@@ -335,29 +335,18 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
                     group.addTask { _ = await CustomSourceStore.shared.verify(id: item.id) }
                 }
             }
-            self?.smartSortSources()
-            ToastCenter.shared.show(String(localized: "测速完成，已按延迟排序"))
+            self?.sources.applySmartSort()
+            self?.setNeedsRowsUpdate()
+            ToastCenter.shared.show(String(localized: "测速完成，已按延迟从快到慢排序"))
         }
     }
 
-    /// 智能排序：成功率优先、均值延迟次之，无统计的排后面。
+    /// 智能排序：最近测速延迟升序、失败/未测垫后（store 一次性写入
+    /// 持久顺序），随后强制刷新列表，顺序肉眼可见变化。
     private func smartSortSources() {
-        let sorted = sources.items.sorted { a, b in
-            let sa = SourceStats.entry(sourceID: a.id)
-            let sb = SourceStats.entry(sourceID: b.id)
-            let ra = sa?.successRate ?? -1, rb = sb?.successRate ?? -1
-            if ra != rb { return ra > rb }
-            return (sa?.averageLatencyMS ?? .max) < (sb?.averageLatencyMS ?? .max)
-        }
-        let order = sorted.map(\.sourceID)
-        // Reorder via repeated moves to match the sorted custom order.
-        var current = sources.items.map(\.sourceID)
-        for (target, id) in order.enumerated() {
-            guard let from = current.firstIndex(of: id), from != target else { continue }
-            sources.move(fromOffsets: IndexSet(integer: from), toOffset: target > from ? target + 1 : target)
-            current.moveElements(fromOffsets: IndexSet(integer: from), toOffset: target > from ? target + 1 : target)
-        }
-        ToastCenter.shared.show(String(localized: "已按成功率与速度排序"))
+        sources.applySmartSort()
+        setNeedsRowsUpdate()
+        ToastCenter.shared.show(String(localized: "已按延迟从快到慢排序"))
     }
 
     // MARK: 外观
