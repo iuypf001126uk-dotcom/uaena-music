@@ -91,6 +91,8 @@ final class IOSMiniPlayerView: UIView {
         surface.ripple(at: gesture.location(in: surface))
     }
 
+
+
     /// Raindrops on the glass while music plays (about one per beat at
     /// a typical tempo); stops with playback and honours the setting.
     private func startBeatRain() {
@@ -246,12 +248,6 @@ private final class SummaryControl: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private var beatTimer: Timer?
-
-    @objc private func handleTrail(_ gesture: UIPanGestureRecognizer) {
-        guard let surface else { return }
-        surface.ripple(at: gesture.location(in: surface))
-    }
 
     /// Raindrops on the glass while music plays (about one per beat at
     /// a typical tempo); stops with playback and honours the setting.
