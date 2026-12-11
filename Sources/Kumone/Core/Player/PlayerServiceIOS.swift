@@ -307,7 +307,7 @@ final class PlayerService: ObservableObject {
         #endif
 
         timeObserver = engine.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main
+            forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main
         ) { [weak self] time in
             MainActor.assumeIsolated {
                 self?.handlePlaybackTick(time.seconds)
@@ -515,7 +515,7 @@ final class PlayerService: ObservableObject {
     /// Recomputes the current lyric line, publishing only on a change.
     /// The lead makes a line light up just before it is sung.
     private func updateLyricsCursor(at seconds: TimeInterval) {
-        let index = lyrics?.activeIndex(at: seconds + 0.2)
+        let index = lyrics?.activeIndex(at: seconds + 0.25 + SettingsManager.shared.lyricsOffsetSeconds)
         if index != lyricsCursor.activeIndex {
             lyricsCursor.activeIndex = index
         }

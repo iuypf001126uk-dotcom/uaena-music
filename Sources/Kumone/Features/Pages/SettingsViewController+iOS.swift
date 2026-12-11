@@ -343,6 +343,17 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             caption("annotationCaption",
                     String(localized: "罗马音在歌词上方另起一行，汉字读音把假名标在汉字正上方；缺少官方罗马音时自动生成读音")),
             lyricsFontRow(),
+            SettingsRow(id: "lyricsOffset", title: String(localized: "歌词偏移微调"),
+                        kind: .value(String(format: "%+.1f 秒", settings.lyricsOffsetSeconds))),
+            SettingsRow(id: "lyricsOffsetEarlier", title: String(localized: "歌词提前 0.1 秒"),
+                        kind: .button(destructive: false, busy: false) {
+                            settings.lyricsOffsetSeconds = min(2, settings.lyricsOffsetSeconds + 0.1)
+                        }),
+            SettingsRow(id: "lyricsOffsetLater", title: String(localized: "歌词延后 0.1 秒"),
+                        kind: .button(destructive: false, busy: false) {
+                            settings.lyricsOffsetSeconds = max(-2, settings.lyricsOffsetSeconds - 0.1)
+                        }),
+            caption("lyricsOffsetCaption", String(localized: "歌词比音乐慢时选「提前」，快时选「延后」")),
             toggle("hotSearch", String(localized: "显示热搜"), settings.showHotSearch) { settings.showHotSearch = $0 },
             caption("hotSearchCaption", String(localized: "在搜索页显示热搜榜")),
             toggle("ambient", String(localized: "主界面环境色"), settings.showMainWindowAmbientBackground) {

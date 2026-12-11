@@ -145,6 +145,7 @@ final class SettingsManager: ObservableObject {
         static let showRomaji = "settings.showLyricsRomaji"  // migrated to `annotation`
         static let annotation = "settings.lyricsAnnotation"
         static let verbatimLyrics = "settings.verbatimLyrics"
+        static let lyricsOffset = "settings.lyricsOffsetSeconds"
         static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
         static let unblock = "settings.enableUnblock"
@@ -278,6 +279,10 @@ final class SettingsManager: ObservableObject {
     /// characters.
     @Published var verbatimLyrics: Bool {
         didSet { UserDefaults.standard.set(verbatimLyrics, forKey: Keys.verbatimLyrics) }
+    }
+    /// User lyrics timing offset in seconds (positive = lyrics earlier).
+    @Published var lyricsOffsetSeconds: Double {
+        didSet { UserDefaults.standard.set(lyricsOffsetSeconds, forKey: Keys.lyricsOffset) }
     }
 
     /// Resolve gray tracks from third-party sources (unblock-style).
@@ -553,6 +558,7 @@ final class SettingsManager: ObservableObject {
         lyricsAnnotation = defaults.string(forKey: Keys.annotation).flatMap(LyricsAnnotation.init)
             ?? (defaults.bool(forKey: Keys.showRomaji) ? .romaji : .off)
         verbatimLyrics = defaults.flag(Keys.verbatimLyrics, default: true)
+        lyricsOffsetSeconds = defaults.double(forKey: Keys.lyricsOffset)
         enableUnblock = defaults.flag(Keys.unblock, default: true)
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {
             enabledAudioSourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init).filter(\.isBuiltIn))
