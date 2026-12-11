@@ -62,7 +62,7 @@ final class ArtistDetailViewController: UIViewController {
         headerStack.addArrangedSubview(songsHeader)
         headerSlot.onPlay = { [weak self] in self?.model.playHotSongs() }
         headerSlot.onShuffle = { [weak self] in
-            PlayerService.shared.setQueueOrder(.shuffled)
+            if !PlayerService.shared.shuffleEnabled { PlayerService.shared.toggleShuffle() }
             self?.model.playHotSongs()
         }
         headerSlot.onFollow = { [weak self] in self?.model.toggleFollow() }

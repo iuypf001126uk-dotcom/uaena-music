@@ -116,7 +116,7 @@ final class DetailHeaderView: UIView {
             guard let self else { return }
             if let onShuffle { onShuffle() }
             else {
-                PlayerService.shared.setQueueOrder(.shuffled)
+                if !PlayerService.shared.shuffleEnabled { PlayerService.shared.toggleShuffle() }
                 onPlay?()
             }
         }, for: .touchUpInside)
