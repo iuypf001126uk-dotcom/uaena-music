@@ -91,7 +91,7 @@ extension UINavigationController {
 /// the mini player as its bottom accessory; earlier systems hide the system
 /// bar and float the custom glass tab bar and mini player over the content,
 /// insetting the pages' safe area to clear them.
-final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegate {
+final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegate, UINavigationControllerDelegate {
     let tabController = UITabBarController()
     private var stacks: [IOSTab: UINavigationController] = [:]
     private let player = PlayerService.shared
@@ -121,6 +121,15 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     // iOS 26 accessory
     private var accessoryMiniPlayer: IOSMiniPlayerView?
 
+    // 底栏收缩（滚动联动）：KVO 监听当前页主 scrollView 的 contentOffset。
+    private var isChromeCollapsed = false
+    private var scrollObservation: NSKeyValueObservation?
+    private weak var observedScrollView: UIScrollView?
+    private var lastScrollOffsetY: CGFloat = 0
+    private var accumulatedDown: CGFloat = 0
+    private var accumulatedUp: CGFloat = 0
+    private var expandWorkItem: DispatchWorkItem?
+
     var selectedNavigationController: UINavigationController? {
         tabController.selectedViewController as? UINavigationController
     }
@@ -134,6 +143,8 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
             root.navigationItem.title = tab.title
             let stack = UINavigationController.shellStack(root: root)
             stack.tabBarItem = UITabBarItem(title: tab.title, image: UIImage(systemName: tab.systemImage), tag: 0)
+            // 推/退页后重绑当前页主 scrollView 并展开底栏。
+            stack.delegate = self
             stacks[tab] = stack
         }
 
@@ -165,9 +176,33 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
                 DispatchQueue.main.async { self?.updateMiniPlayer(hasTrack: hasTrack) }
             }
             .store(in: &bag)
+        // 收缩态胶囊内的封面/歌名/播放键与播放器同步。
+        Publishers.CombineLatest(player.$currentTrack, player.$isPlaying)
+            .sinkOnMain { [weak self] pair in
+                let (track, playing) = pair
+                self?.glassBar?.updateCollapsedMini(
+                    title: Self.collapsedTitle(for: track), isPlaying: playing, hasTrack: track != nil,
+                    artworkURL: track?.album.picUrl?.resizedImageURL(128))
+            }
+            .store(in: &bag)
+        // 底栏开关组：收缩行为关闭立即展开，跑马灯开关同步到胶囊。
+        settings.$bottomBarCollapseEnabled
+            .sinkOnMain { [weak self] enabled in
+                if !enabled { self?.setChromeCollapsed(false, animated: true) }
+            }
+            .store(in: &bag)
+        settings.$bottomBarMarqueeEnabled
+            .sinkOnMain { [weak self] enabled in self?.glassBar?.setMarqueeEnabled(enabled) }
+            .store(in: &bag)
+        DispatchQueue.main.async { [weak self] in self?.bindScrollObservation() }
         #if DEBUG
         DispatchQueue.main.async { [weak self] in self?.debugStart() }
         #endif
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        bindScrollObservation()
     }
 
     #if DEBUG
@@ -311,6 +346,35 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         let bar = GlassTabBarView(items: items, selection: selection)
         bar.onSelect = { [weak self] tab in self?.select(tab) }
         bar.onReselect = { [weak self] tab in self?.stacks[tab]?.popToRootViewController(animated: true) }
+        // 收缩态：搜索圆钮走现有搜索入口（当前栈推入搜索页），
+        // 播放键独立切换，点封面/歌名进播放页。
+        bar.onSearch = { [weak self] in
+            guard let self else { return }
+            self.setChromeCollapsed(false, animated: true)
+            self.selectedNavigationController?.pushDestination(.search(""))
+        }
+        bar.onTogglePlay = { [weak self] in self?.player.togglePlayPause() }
+        bar.onHome = { [weak self] in
+            guard let self else { return }
+            self.setChromeCollapsed(false, animated: true)
+            self.select(.home)
+            self.stacks[.home]?.popToRootViewController(animated: true)
+        }
+        bar.onNextTrack = { [weak self] in self?.player.next() }
+        bar.onPreviousTrack = { [weak self] in self?.player.previous() }
+        bar.setMarqueeEnabled(settings.bottomBarMarqueeEnabled)
+        bar.onOpenPlayer = { [weak self] in
+            guard let self, self.player.hasCurrentTrack else { return }
+            self.player.showNowPlaying = true
+        }
+        bar.updateCollapsedMini(title: Self.collapsedTitle(for: player.currentTrack), isPlaying: player.isPlaying,
+                                hasTrack: player.hasCurrentTrack,
+                                artworkURL: player.currentTrack?.album.picUrl?.resizedImageURL(128))
+        if isChromeCollapsed {
+            bar.prepareCollapsed(true)
+            bar.applyCollapsed(true)
+            bar.completeCollapsed(true)
+        }
         return bar
     }
 
@@ -355,9 +419,16 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
     private func select(_ tab: IOSTab) {
         guard let stack = stacks[tab] else { return }
         tabController.selectedViewController = stack
+        setChromeCollapsed(false, animated: true)
+        DispatchQueue.main.async { [weak self] in self?.bindScrollObservation() }
     }
 
     private func setLegacyMiniPlayerVisible(_ visible: Bool, animated: Bool) {
+        // 收缩态迷你播放条已缩进导航胶囊，独立播放条不出现。
+        applyMiniPlayerVisibility(visible && !isChromeCollapsed, animated: animated)
+    }
+
+    private func applyMiniPlayerVisibility(_ visible: Bool, animated: Bool) {
         guard let container = legacyMiniContainer else { return }
         let offset = Theme.Layout.FloatingChrome.miniPlayerHeight + Theme.Layout.FloatingChrome.barSpacing
         let changes = {
@@ -377,11 +448,166 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
                        animations: changes)
     }
 
+    // MARK: 底栏收缩（滚动联动）
+
+    /// 收缩态跑马灯文本：歌名 — 歌手。
+    private static func collapsedTitle(for track: Track?) -> String? {
+        guard let track else { return nil }
+        if let artist = track.playerSubtitle, !artist.isEmpty {
+            return "\(track.name) — \(artist)"
+        }
+        return track.name
+    }
+
+    /// 展开/收缩底栏：导航胶囊形变、迷你播放条收放、列表底部安全间距
+    /// 在同一个弹簧动画里完成，不生硬跳变。
+    private func setChromeCollapsed(_ collapsed: Bool, animated: Bool) {
+        guard collapsed != isChromeCollapsed, let bar = glassBar,
+              let container = legacyMiniContainer else { return }
+        isChromeCollapsed = collapsed
+        accumulatedDown = 0
+        accumulatedUp = 0
+        if !collapsed { expandWorkItem?.cancel(); expandWorkItem = nil }
+        bar.prepareCollapsed(collapsed)
+        let miniVisible = hasMiniPlayer && !collapsed
+        if miniVisible { container.isHidden = false }
+        let changes = {
+            bar.applyCollapsed(collapsed)
+            container.alpha = miniVisible ? 1 : 0
+            container.transform = miniVisible
+                ? .identity
+                : CGAffineTransform(translationX: 0, y: 14).scaledBy(x: 0.94, y: 0.94)
+            self.updateLegacySafeArea()
+            self.view.layoutIfNeeded()
+        }
+        let finish = {
+            bar.completeCollapsed(collapsed)
+            container.isHidden = !miniVisible
+        }
+        guard animated, !UIAccessibility.isReduceMotionEnabled else {
+            changes()
+            finish()
+            return
+        }
+        UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.78,
+                       initialSpringVelocity: 0.35,
+                       options: [.beginFromCurrentState, .allowUserInteraction],
+                       animations: changes, completion: { _ in finish() })
+    }
+
+    /// 停滚约 1.2 秒自动展开（每次滚动事件都重置计时）。
+    private func scheduleChromeExpand() {
+        expandWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.setChromeCollapsed(false, animated: true) }
+        }
+        expandWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+    }
+
+    /// 找当前页主 scrollView：面积最大的纵向滚动视图（排除横向轮播、
+    /// 文本视图与小尺寸内嵌滚动区）。拿不到则不收缩，底栏保持展开。
+    private func mainScrollView(in view: UIView) -> UIScrollView? {
+        var best: UIScrollView?
+        var bestArea: CGFloat = 0
+        func walk(_ candidate: UIView) {
+            if let scroll = candidate as? UIScrollView, !(scroll is UITextView),
+               scroll.bounds.width > 200, scroll.bounds.height > 200 {
+                let horizontalOnly = scroll.contentSize.width > scroll.bounds.width + 1
+                    && scroll.contentSize.height <= scroll.bounds.height + 1
+                let area = scroll.bounds.width * scroll.bounds.height
+                if !horizontalOnly, area > bestArea {
+                    best = scroll
+                    bestArea = area
+                }
+            }
+            for subview in candidate.subviews { walk(subview) }
+        }
+        walk(view)
+        return best
+    }
+
+    /// KVO 挂到当前 tab 顶层页的主 scrollView；切 tab / 推退页时重绑。
+    private func bindScrollObservation() {
+        guard isViewLoaded, view.window != nil || tabController.view.window != nil else { return }
+        guard let top = selectedNavigationController?.topViewController else { return }
+        top.loadViewIfNeeded()
+        guard let scroll = mainScrollView(in: top.view) else {
+            scrollObservation?.invalidate()
+            scrollObservation = nil
+            observedScrollView = nil
+            return
+        }
+        guard scroll !== observedScrollView else { return }
+        scrollObservation?.invalidate()
+        observedScrollView = scroll
+        lastScrollOffsetY = scroll.contentOffset.y
+        accumulatedDown = 0
+        accumulatedUp = 0
+        scrollObservation = scroll.observe(\.contentOffset, options: [.new]) { [weak self, weak scroll] _, change in
+            guard let offsetY = change.newValue?.y else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, let scroll, scroll === self.observedScrollView else { return }
+                    self.handleScroll(offsetY: offsetY, scrollView: scroll)
+                }
+            }
+        }
+    }
+
+    /// 向下滚动累计超过阈值收缩；向上滚动累计超过阈值或回到顶部展开；
+    /// 停滚 1.2 秒展开。只认手指拖动/惯性滚动，程序化跳变不触发收缩。
+    private func handleScroll(offsetY: CGFloat, scrollView: UIScrollView) {
+        guard settings.bottomBarCollapseEnabled else {
+            lastScrollOffsetY = offsetY
+            return
+        }
+        let delta = offsetY - lastScrollOffsetY
+        lastScrollOffsetY = offsetY
+        guard abs(delta) > 0.5 else { return }
+        let topOffset = -scrollView.adjustedContentInset.top
+        if offsetY <= topOffset + 4 {
+            accumulatedDown = 0
+            accumulatedUp = 0
+            setChromeCollapsed(false, animated: true)
+            return
+        }
+        guard scrollView.isDragging || scrollView.isDecelerating else { return }
+        if isChromeCollapsed { scheduleChromeExpand() }
+        if delta > 0 {
+            accumulatedDown += delta
+            accumulatedUp = 0
+            if accumulatedDown > 36, offsetY > topOffset + 80 {
+                setChromeCollapsed(true, animated: true)
+                scheduleChromeExpand()
+            }
+        } else {
+            accumulatedUp += -delta
+            accumulatedDown = 0
+            if accumulatedUp > 24 {
+                setChromeCollapsed(false, animated: true)
+            }
+        }
+    }
+
+    // MARK: UINavigationControllerDelegate
+
+    func navigationController(_ navigationController: UINavigationController,
+                              didShow viewController: UIViewController, animated: Bool) {
+        guard navigationController === selectedNavigationController else { return }
+        setChromeCollapsed(false, animated: true)
+        DispatchQueue.main.async { [weak self] in self?.bindScrollObservation() }
+    }
+
     /// Pages clear the floating bars through their safe area.
     private func updateLegacySafeArea() {
         let chrome = Theme.Layout.FloatingChrome.self
-        var bottom = chrome.tabBarHeight + chrome.bottomMargin
-        if hasMiniPlayer { bottom += chrome.miniPlayerHeight + chrome.barSpacing }
+        // 收缩态只剩单胶囊高，列表底部间距随之收小；展开恢复完整高度。
+        var bottom = (isChromeCollapsed ? GlassTabBarView.collapsedHeight : chrome.tabBarHeight)
+            + chrome.bottomMargin
+        if hasMiniPlayer, !isChromeCollapsed {
+            bottom += chrome.miniPlayerHeight + chrome.barSpacing
+        }
         tabController.additionalSafeAreaInsets.bottom = bottom
     }
 
@@ -391,6 +617,8 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         if let tab = stacks.first(where: { $0.value === viewController })?.key {
             glassBar?.setSelection(tab, animated: true)
         }
+        setChromeCollapsed(false, animated: true)
+        DispatchQueue.main.async { [weak self] in self?.bindScrollObservation() }
     }
 }
 #endif

@@ -1150,16 +1150,16 @@ private final class SearchSectionHeaderView: UICollectionReusableView {
 
 /// 综合 / 汽水 / QQ / 网易云 / 酷狗 / 波点 platform filter.
 private final class PlatformPickerCell: UICollectionViewCell {
-    private let platforms: [MusicPlatform?] = [nil, .qishui, .qq, .netease, .kugou, .bodian]
+    private let platforms: [MusicPlatform?] = [nil, .netease, .qq, .kugou, .qishui, .bodian]
     private let control: UISegmentedControl
     private var onChange: ((MusicPlatform?) -> Void)?
 
     override init(frame: CGRect) {
         control = UISegmentedControl(items: [String(localized: "综合"),
-                                            MusicPlatform.qishui.shortName,
-                                            MusicPlatform.qq.shortName,
                                             MusicPlatform.netease.shortName,
+                                            MusicPlatform.qq.shortName,
                                             MusicPlatform.kugou.shortName,
+                                            MusicPlatform.qishui.shortName,
                                             MusicPlatform.bodian.shortName])
         super.init(frame: frame)
         control.accessibilityIdentifier = "platformPicker"

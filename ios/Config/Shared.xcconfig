@@ -22,7 +22,12 @@ CODE_SIGN_STYLE = Automatic
 IPHONEOS_DEPLOYMENT_TARGET = 16.0
 
 // (1 == iPhone, 2 == iPad)
-TARGETED_DEVICE_FAMILY = 1,2 
+TARGETED_DEVICE_FAMILY = 1,2
+// 三端统一：iPhone + iPad 同一 IPA；Mac 走 Designed for iPad
+// （Apple Silicon Mac 直接运行 iPad 版，同一 Bundle ID 与数据），
+// 不开 Mac Catalyst 以免 UIKit 插件/底栏在 Catalyst 下行为分叉。
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES
+SUPPORTS_MACCATALYST = NO
 
 // ==========================================
 // Info PLIST

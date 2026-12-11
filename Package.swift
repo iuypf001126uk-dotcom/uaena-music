@@ -81,6 +81,7 @@ let package = Package(
             ],
             path: "Sources/Kumone",
             exclude: ["Resources"],
+            resources: [.copy("CodaPlugins")],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
             ]

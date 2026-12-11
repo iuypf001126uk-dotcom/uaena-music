@@ -61,3 +61,9 @@
 1. **jiajia2222/Moumusic**——同 kumone 基座、同 Swift、同 LGPL-3.0，且已实现自定义 LX 音源 + 聚合搜索 + 多平台切换，是清单里唯一可合规对照代码的同构项目；先逐文件审计，再挑音源管理/聚合搜索的缺口补齐。
 2. **amll-dev/amll-ttml-db**——CC0 逐词歌词库，直接服务于逐字歌词功能，无许可证负担；集成重点在歌曲匹配与缓存策略，匹配失败回退现有平台歌词。
 3. **dimitris-c/AudioStreaming**——MIT、Swift、AVAudioEngine 路线，是均衡器与音频节点链（以及 Ogg 等格式）的现成候选；先做隔离验证（与现有播放链路并行小范围试用），确认稳定性与后台播放行为后再决定是否扩大。
+
+## .codaplugin 平台插件审计（2026-12-11，用户提供 5 个文件）
+- bodian/kugou/netease/qishui/qq 五个插件：无 eval/atob/WebSocket/sendBeacon，index.js 域名均为各平台官方域（波点 bd-api/mlyric/bodian-oia.kuwo.cn；酷狗 *.kugou.com；网易 *.music.163.com 等；QQ *.qq.com/微信扫码域；汽水 api.qishui.com/beta-luna.douyin.com）。
+- 唯一风险：qishui 插件把含 Cookie 的完整请求头 POST 到第三方签名服务 http://103.236.75.83:8899/sign（明文 HTTP，SodaM 公开签名服务），涉及账号凭据外发。处置：宿主 hosts 白名单强制拒绝该 IP，签名请求拦截报错，凭据不外发；汽水扫码登录走我们原生实现不受影响。是否放行由用户决定，默认不放行。
+- 插件声明来源：bodian-music-api(AGPL-3.0)、Beans-Music(MIT)、KuGouMusicApi(MIT)、qishui-api(MIT)、libresoda(AGPL-3.0)、api-enhanced(MIT)、MeloX(GPL-3.0) 等，见各 plugin.json 描述。私人使用不公开，App 内不写致谢。
+- CodaTweak（meizijiu-18/CodaTweak，1 star，无许可证，2026-12-11 更新）：给 Coda 本体注入的 Safari 风格底栏 dylib（hook CodaCore.PlayerService，只认 CodaIOS 可执行名）。二进制不能直接装进我们 App（无 CodaCore 类，加载无效/崩溃），不打包 dylib；效果原生复刻：Safari 式收缩底栏（左圆钮+中间迷你播放胶囊跑马灯+右圆钮）、胶囊左右滑切歌、点按进播放页、滚动收缩形变，适配我们自己的播放服务与导航，透明度比视频更透。

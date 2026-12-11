@@ -792,6 +792,68 @@ private final class PluginInstalledCell: PluginCardCell {
     }
 }
 
+/// 内置平台插件（.codaplugin）卡片：名称/版本/作者/能力数/说明/状态
+/// + 启用开关；点按整行运行自检。无删除按钮（随 App 内置）。
+private final class PluginPlatformCell: PluginCardCell {
+    private let nameLabel = pluginMakeLabel(.headline, weight: .semibold, lines: 1)
+    private let metaLabel = pluginMakeLabel(.subheadline, color: .secondaryLabel, lines: 1)
+    private let descriptionLabel = pluginMakeLabel(.subheadline, color: .secondaryLabel, lines: 3)
+    private let statusLabel = pluginMakeLabel(.caption1, color: .tertiaryLabel, lines: 2)
+    private let toggle = UISwitch()
+    var onToggle: ((Bool) -> Void)?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        let icon = UIImageView(image: UIImage(systemName: "music.note.list"))
+        icon.tintColor = .systemPurple
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        toggle.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onToggle?(self.toggle.isOn)
+        }, for: .valueChanged)
+        let textStack = UIStackView(arrangedSubviews: [nameLabel, metaLabel, descriptionLabel, statusLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 2
+        let row = UIStackView(arrangedSubviews: [icon, textStack, toggle])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+        card.contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 14),
+            row.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -14),
+            row.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -16),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(manifest: CodaPluginManifest, isEnabled: Bool, status: String) {
+        nameLabel.text = manifest.name
+        metaLabel.text = "版本 \(manifest.version) · \(manifest.author) · \(manifest.declaredCapabilities.count) 项能力"
+        if manifest.id == "qishui" {
+            descriptionLabel.text = "第三方签名服务已被拦截，凭据不会外发。需要签名的接口不可用，其余官方接口不受影响。"
+        } else {
+            descriptionLabel.text = manifest.description.isEmpty ? "内置平台插件，点按运行自检。" : manifest.description
+        }
+        statusLabel.text = status
+        statusLabel.textColor = status.contains("失败") ? .systemRed : .tertiaryLabel
+        toggle.isOn = isEnabled
+        toggle.accessibilityLabel = "启用 \(manifest.name)"
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onToggle = nil
+    }
+}
+
 /// 通用动作/订阅行卡片：图标 + 标题 + 副标题 + 右侧箭头或按钮文案。
 private final class PluginActionCell: PluginCardCell {
     private let iconView = UIImageView()
@@ -905,11 +967,12 @@ private final class PluginInfoCell: PluginCardCell {
 
 // MARK: - 插件管理页
 
-/// 插件系统页：已安装列表（启用开关/删除）、从文件安装、从网址安装、
+/// 插件系统页：内置平台插件（.codaplugin，启用开关/自检）、已安装列表（启用开关/删除）、从文件安装、从网址安装、
 /// 插件源订阅（添加仓库、拉清单、点选安装）。无参构造，可直接 push。
 @MainActor
 final class PluginManagerViewController: UIViewController {
     private let store = UaenaPluginStore.shared
+    private let platformPlugins = CodaPluginManager.shared
     private let tableView = UITableView(frame: .zero, style: .grouped)
     private let headerTitleLabel = pluginMakeLabel(.title2, weight: .bold)
     private let headerSubtitleLabel = pluginMakeLabel(.subheadline, color: .secondaryLabel)
@@ -917,7 +980,7 @@ final class PluginManagerViewController: UIViewController {
     private var busyCount = 0
 
     private enum Section: Int, CaseIterable {
-        case installed, install, subscriptions, about
+        case platformPlugins, installed, install, subscriptions, about
     }
 
     init() {
@@ -950,6 +1013,7 @@ final class PluginManagerViewController: UIViewController {
         tableView.sectionHeaderHeight = UITableView.automaticDimension
         tableView.estimatedSectionHeaderHeight = 36
         tableView.sectionFooterHeight = 6
+        tableView.register(PluginPlatformCell.self, forCellReuseIdentifier: "platform")
         tableView.register(PluginInstalledCell.self, forCellReuseIdentifier: "installed")
         tableView.register(PluginActionCell.self, forCellReuseIdentifier: "action")
         tableView.register(PluginEmptyCell.self, forCellReuseIdentifier: "empty")
@@ -1042,8 +1106,8 @@ final class PluginManagerViewController: UIViewController {
         let enabled = store.plugins.filter(\.isEnabled).count
         headerTitleLabel.text = "插件"
         headerSubtitleLabel.text = total == 0
-            ? "用沙箱脚本扩展搜索与播放，安全边界见页末说明。"
-            : "已安装 \(total) 个 · 已启用 \(enabled) 个 · 订阅仓库 \(store.subscriptions.count) 个"
+            ? "内置平台插件 \(platformPlugins.manifests.count) 个 · 用沙箱脚本扩展搜索与播放，安全边界见页末说明。"
+            : "内置平台插件 \(platformPlugins.manifests.count) 个 · 已安装 \(total) 个 · 已启用 \(enabled) 个 · 订阅仓库 \(store.subscriptions.count) 个"
     }
 
     private func makeHeaderView() -> UIView {
@@ -1249,6 +1313,7 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section) {
+        case .platformPlugins: return max(platformPlugins.manifests.count, 1)
         case .installed: return max(store.plugins.count, 1) // 空状态占一行
         case .install: return 2
         case .subscriptions: return store.subscriptions.count + 1 // 末行「添加订阅仓库」
@@ -1258,7 +1323,7 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        let titles = ["已安装插件", "安装插件", "插件源订阅", "权限与沙箱"]
+        let titles = ["平台插件", "已安装插件", "安装插件", "插件源订阅", "权限与沙箱"]
         guard titles.indices.contains(section) else { return nil }
         let label = pluginMakeLabel(.subheadline, color: .secondaryLabel, weight: .semibold, lines: 1)
         label.text = titles[section]
@@ -1276,6 +1341,27 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         switch Section(rawValue: indexPath.section) {
+        case .platformPlugins:
+            if platformPlugins.manifests.isEmpty {
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: "info", for: indexPath) as! PluginInfoCell
+                cell.configure(text: "内置平台插件资源未找到，请重新安装 App。")
+                return cell
+            }
+            let manifest = platformPlugins.manifests[indexPath.row]
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: "platform", for: indexPath) as! PluginPlatformCell
+            let enabled = platformPlugins.isEnabled(id: manifest.id)
+            let status = platformPlugins.lastCheckText[manifest.id]
+                ?? (enabled ? "已启用 · 点按运行自检" : "已停用 · 点按运行自检")
+            cell.configure(manifest: manifest, isEnabled: enabled, status: status)
+            cell.onToggle = { [weak self] isOn in
+                guard let self else { return }
+                self.platformPlugins.setEnabled(isOn, id: manifest.id)
+                self.tableView.reloadData()
+                self.refreshHeader()
+            }
+            return cell
         case .installed:
             if store.plugins.isEmpty {
                 return tableView.dequeueReusableCell(withIdentifier: "empty", for: indexPath)
@@ -1317,7 +1403,7 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
         case .about, nil:
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: "info", for: indexPath) as! PluginInfoCell
-            cell.configure(text: "插件运行在 JavaScriptCore 沙箱中，宿主只提供 uaena.log（写日志）、uaena.version（App 版本）、uaena.onSearch（搜索钩子）、uaena.onPlay（播放钩子）。插件无法访问账号凭据、钥匙串、本地文件，也不能自行联网；下载插件与拉取订阅清单都由宿主在你操作后完成。禁用或删除插件会立即丢弃其脚本上下文与钩子。插件数据保存在 Application Support，覆盖安装不会丢失。")
+            cell.configure(text: "上方「平台插件」为随 App 内置的 .codaplugin，在 JavaScriptCore 沙箱中运行，只能通过宿主 coda 接口访问各平台官方域名（白名单强制校验，重定向逐跳校验）；汽水音乐的第三方签名服务已被拦截，含 Cookie 的请求头不会外发。其存储与凭据按插件隔离（UserDefaults / Keychain）。下方自行安装的插件同样在沙箱中运行，宿主只提供 uaena.log、uaena.version、uaena.onSearch、uaena.onPlay，无法访问账号凭据、钥匙串、本地文件，也不能自行联网；下载插件与拉取订阅清单都由宿主在你操作后完成。禁用或删除插件会立即丢弃其脚本上下文与钩子。")
             return cell
         }
     }
@@ -1325,6 +1411,16 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         switch Section(rawValue: indexPath.section) {
+        case .platformPlugins:
+            guard platformPlugins.manifests.indices.contains(indexPath.row) else { return }
+            let manifest = platformPlugins.manifests[indexPath.row]
+            let result = platformPlugins.runSelfCheck(id: manifest.id)
+            tableView.reloadData()
+            let alert = UIAlertController(
+                title: result.success ? "自检通过" : "自检失败",
+                message: result.text, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
         case .installed:
             guard store.plugins.indices.contains(indexPath.row) else { return }
             let detail = PluginDetailViewController(pluginID: store.plugins[indexPath.row].id)

@@ -413,10 +413,18 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             glassTransparencyRow(),
             caption("glassTransparencyCaption",
                     String(localized: "控制全 App 液态玻璃的透明程度：底栏、悬浮播放条、设置卡片等同步变化；越透底下内容越清晰，描边高光会同步增强保证可读")),
-            SettingsRow(id: "glassTransparencyReset", title: String(localized: "恢复默认透明度（85%）"),
+            SettingsRow(id: "glassTransparencyReset", title: String(localized: "恢复默认透明度（92%）"),
                         kind: .button(destructive: false, busy: false) {
                             settings.glassTransparency = SettingsManager.defaultGlassTransparency
                         }),
+            toggle("bottomBarCollapse", String(localized: "底栏滚动收缩"), settings.bottomBarCollapseEnabled) {
+                settings.bottomBarCollapseEnabled = $0
+            },
+            caption("bottomBarCollapseCaption",
+                    String(localized: "向下滚动时底栏收缩为左侧主页钮、中间迷你播放胶囊与右侧搜索钮，停滚或向上滚动时展开；胶囊左右滑动可切歌")),
+            toggle("bottomBarMarquee", String(localized: "收缩态歌名跑马灯"), settings.bottomBarMarqueeEnabled) {
+                settings.bottomBarMarqueeEnabled = $0
+            },
             // 主图标即定版（红底白应援棒），仓库无 alternate icons，
             // 不做假切换，只如实展示。
             SettingsRow(id: "appIcon", title: String(localized: "App 图标"),
@@ -590,6 +598,9 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
 
     /// 听歌统计 / 听歌识曲 / 本地 K 歌 / 喜马拉雅相声入口。
     private func extraFeaturesSection() -> SettingsSection {
+        // 打开设置页即确保运行日志钩子已安装（幂等，主程在启动处
+        // 调用 RunLog.bootstrap() 后此处为无操作）。
+        RunLog.bootstrap()
         func row(_ id: String, _ title: String, _ image: String,
                  _ make: @escaping () -> UIViewController) -> SettingsRow {
             var row = SettingsRow(id: id, title: title,
@@ -614,6 +625,9 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             },
             row("plugins", String(localized: "插件"), "puzzlepiece.extension.fill") {
                 PluginManagerViewController()
+            },
+            row("runLog", String(localized: "运行日志"), "doc.text.magnifyingglass") {
+                RunLogViewController()
             },
         ])
     }

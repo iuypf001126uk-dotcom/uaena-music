@@ -228,6 +228,8 @@ final class SettingsManager: ObservableObject {
         static let lyricsOffset = "settings.lyricsOffsetSeconds"
         static let glassRipple = "settings.glassRippleEnabled"
         static let glassTransparency = "settings.glassTransparency"
+        static let bottomBarCollapse = "settings.bottomBarCollapseEnabled"
+        static let bottomBarMarquee = "settings.bottomBarMarqueeEnabled"
         static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
         static let unblock = "settings.enableUnblock"
@@ -290,7 +292,7 @@ final class SettingsManager: ObservableObject {
     }
 
     /// 音源优选：Wi-Fi（及有线等非蜂窝网络）下的期望音质。
-    @Published var wifiQuality: SourceQualityPreference {
+    @Published var wifiQuality: SourceQualityPreference = .exhigh {
         didSet {
             UserDefaults.standard.set(wifiQuality.rawValue, forKey: Keys.wifiQuality)
             syncAudioQualityFromNetworkPreference()
@@ -298,7 +300,7 @@ final class SettingsManager: ObservableObject {
     }
 
     /// 音源优选：蜂窝网络下的期望音质。
-    @Published var cellularQuality: SourceQualityPreference {
+    @Published var cellularQuality: SourceQualityPreference = .exhigh {
         didSet {
             UserDefaults.standard.set(cellularQuality.rawValue, forKey: Keys.cellularQuality)
             syncAudioQualityFromNetworkPreference()
@@ -306,7 +308,7 @@ final class SettingsManager: ObservableObject {
     }
 
     /// 音源优选：优先全景声。下一首取流时生效（当前歌曲不中断重取）。
-    @Published var preferAtmos: Bool {
+    @Published var preferAtmos: Bool = false {
         didSet { UserDefaults.standard.set(preferAtmos, forKey: Keys.preferAtmos) }
     }
 
@@ -439,10 +441,12 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(glassRippleEnabled, forKey: Keys.glassRipple) }
     }
 
-    /// 全局液态玻璃透明度：0 最实（磨砂）、1 最透。默认 0.85——明显透、
-    /// 底下内容能透出来，同时靠描边高光保证可读（用户视频定版程度）。
+    /// 全局液态玻璃透明度：0 最实（磨砂）、1 最透。默认 0.92——比用户
+    /// 视频还透、接近清玻璃：底下卡片文字图片明显透出，只靠边缘高光 +
+    /// 轻微模糊 + 文字对比可读，不要粉白实心。玻璃材质公式随该值单调
+    /// 变透（GlassSurfaceView：材质 alpha 与填充 alpha 均随 t 增大而减小）。
     nonisolated static let glassTransparencyRange = 0.0...1.0
-    nonisolated static let defaultGlassTransparency = 0.85
+    nonisolated static let defaultGlassTransparency = 0.92
 
     nonisolated static func normalizedGlassTransparency(_ value: Double) -> Double {
         guard value.isFinite else { return defaultGlassTransparency }
@@ -458,6 +462,15 @@ final class SettingsManager: ObservableObject {
             }
             UserDefaults.standard.set(glassTransparency, forKey: Keys.glassTransparency)
         }
+    }
+
+    /// 底栏滚动收缩（Safari 式三段收缩态），默认开。
+    @Published var bottomBarCollapseEnabled: Bool {
+        didSet { UserDefaults.standard.set(bottomBarCollapseEnabled, forKey: Keys.bottomBarCollapse) }
+    }
+    /// 收缩态歌名歌手跑马灯滚动，默认开；关则静态截断。
+    @Published var bottomBarMarqueeEnabled: Bool {
+        didSet { UserDefaults.standard.set(bottomBarMarqueeEnabled, forKey: Keys.bottomBarMarquee) }
     }
 
     /// Resolve gray tracks from third-party sources (unblock-style).
@@ -748,6 +761,8 @@ final class SettingsManager: ObservableObject {
         glassRippleEnabled = defaults.flag(Keys.glassRipple, default: true)
         glassTransparency = Self.normalizedGlassTransparency(
             defaults.object(forKey: Keys.glassTransparency) as? Double ?? Self.defaultGlassTransparency)
+        bottomBarCollapseEnabled = defaults.flag(Keys.bottomBarCollapse, default: true)
+        bottomBarMarqueeEnabled = defaults.flag(Keys.bottomBarMarquee, default: true)
         enableUnblock = defaults.flag(Keys.unblock, default: false)
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {
             enabledAudioSourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init).filter(\.isBuiltIn))

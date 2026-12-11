@@ -8,7 +8,12 @@ import UIKit
 ///   • 选中项是放大的紫粉渐变半透明胶囊（比未选中格更宽、图标文字放大），
 ///     未选中只有图标 + 小字；
 ///   • 切换时选中胶囊弹性滑动，滑动中略拉伸形变，落定回弹；
-///   • 胶囊可拖动横扫切换，点按滑动到位。
+///   • 胶囊可拖动横扫切换，点按滑动到位；
+///   • 收缩态（滚动时由 shell 驱动，Safari 式三段）：左侧圆形主页钮、
+///     中间迷你播放胶囊（小封面 + 歌名歌手跑马灯 + 播放键，左右滑切歌、
+///     点按进播放页）、右侧圆形搜索钮；
+///     材质同为高透明清玻璃（GlassSurfaceView 跟随全局透明度滑杆，
+///     默认 0.92 接近清玻璃，靠边缘高光 + 轻微模糊保证可读）。
 final class GlassTabBarView: UIView {
     struct Item {
         let tab: IOSTab
@@ -19,9 +24,27 @@ final class GlassTabBarView: UIView {
     static let contentHeight: CGFloat = 68
     static let innerInset: CGFloat = 6
     static let horizontalMargin: CGFloat = 12
+    /// 收缩态总高（单胶囊 + 搜索圆钮同高带）。
+    static let collapsedHeight: CGFloat = 64
+    /// 收缩态左右圆形按钮直径（主页 / 搜索）。
+    static let circleDiameter: CGFloat = 60
+    private static let circleGap: CGFloat = 10
 
     var onSelect: ((IOSTab) -> Void)?
     var onReselect: ((IOSTab) -> Void)?
+    /// 收缩态搜索圆钮点按（shell 推入搜索页）。
+    var onSearch: (() -> Void)?
+    /// 收缩态播放/暂停键点按（独立按钮，不触发进播放页）。
+    var onTogglePlay: (() -> Void)?
+    /// 收缩态点封面/歌名进播放页。
+    var onOpenPlayer: (() -> Void)?
+    /// 收缩态左侧圆形主页钮点按。
+    var onHome: (() -> Void)?
+    /// 收缩态胶囊左滑下一首 / 右滑上一首。
+    var onNextTrack: (() -> Void)?
+    var onPreviousTrack: (() -> Void)?
+
+    private(set) var isCollapsed = false
 
     private(set) var selection: IOSTab
     private let items: [Item]
@@ -30,6 +53,22 @@ final class GlassTabBarView: UIView {
     /// 选中胶囊的紫粉渐变层（半透明，透出底下内容）。
     private let pillGradient = CAGradientLayer()
     private var itemViews: [ItemView] = []
+
+    // 收缩态子视图与可变约束（展开/收缩在同一弹簧动画里改 constant）。
+    private var heightConstraint: NSLayoutConstraint?
+    private var surfaceLeadingConstraint: NSLayoutConstraint?
+    private var surfaceTrailingConstraint: NSLayoutConstraint?
+    private let collapsedRow = UIStackView()
+    private let collapsedSummary = UIControl()
+    private let collapsedArtwork = ArtworkImageView()
+    private let collapsedTitle = MarqueeLabel()
+    private let collapsedPlayButton = UIButton(type: .custom)
+    private let homeSurface = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
+    private let homeButton = UIButton(type: .custom)
+    private let searchSurface = GlassSurfaceView(shape: .capsule, material: .glass(interactive: true, fallback: .systemUltraThinMaterial))
+    private let searchButton = UIButton(type: .custom)
+    /// 滑动切歌后抑制紧随的点按进播放页。
+    private var suppressOpenUntil: Date = .distantPast
 
     /// Finger x (in surface content space) while the pill is being dragged.
     private var dragX: CGFloat?
@@ -46,8 +85,19 @@ final class GlassTabBarView: UIView {
         surface.shadow = .init(color: .dynamic(light: UIColor.black.withAlphaComponent(0.10),
                                                dark: UIColor.black.withAlphaComponent(0.28)),
                                radius: 12, offset: CGSize(width: 0, height: 4))
-        addPinnedSubview(surface, insets: UIEdgeInsets(top: 0, left: Self.horizontalMargin,
-                                                       bottom: 0, right: Self.horizontalMargin))
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(surface)
+        let leading = surface.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalMargin)
+        let trailing = surface.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalMargin)
+        surfaceLeadingConstraint = leading
+        surfaceTrailingConstraint = trailing
+        NSLayoutConstraint.activate([
+            surface.topAnchor.constraint(equalTo: topAnchor),
+            surface.bottomAnchor.constraint(equalTo: bottomAnchor),
+            leading,
+            trailing,
+        ])
+        installCollapsedChrome()
 
         // 选中胶囊：紫粉/品牌红粉半透明渐变玻璃 + 亮描边，不要灰块。
         pill.backgroundColor = .clear
@@ -69,9 +119,9 @@ final class GlassTabBarView: UIView {
         }
         updateItemStates()
 
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: Self.contentHeight + Self.innerInset * 2),
-        ])
+        let height = heightAnchor.constraint(equalToConstant: Self.contentHeight + Self.innerInset * 2)
+        heightConstraint = height
+        height.isActive = true
         isAccessibilityElement = false
         accessibilityContainerType = .semanticGroup
         accessibilityTraits = .tabBar
@@ -85,6 +135,195 @@ final class GlassTabBarView: UIView {
         selection = tab
         updateItemStates()
         if animated { settle() } else { setNeedsLayout() }
+    }
+
+    // MARK: 收缩态（迷你播放条缩进导航胶囊 + 独立搜索圆钮）
+
+    private func installCollapsedChrome() {
+        // 中间胶囊：小封面 + 歌名歌手（跑马灯）整块点按进播放页。
+        collapsedArtwork.shape = .rounded(8)
+        collapsedArtwork.placeholderSymbolPointSize = 12
+        collapsedArtwork.isUserInteractionEnabled = false
+        collapsedTitle.isUserInteractionEnabled = false
+        collapsedTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let summaryStack = UIStackView(arrangedSubviews: [collapsedArtwork, collapsedTitle])
+        summaryStack.axis = .horizontal
+        summaryStack.alignment = .center
+        summaryStack.spacing = 10
+        summaryStack.isUserInteractionEnabled = false
+        collapsedSummary.addPinnedSubview(summaryStack)
+        collapsedSummary.accessibilityTraits = .button
+        collapsedSummary.accessibilityIdentifier = "collapsed-mini-player"
+        collapsedSummary.accessibilityHint = String(localized: "打开正在播放")
+        collapsedSummary.addAction(UIAction { [weak self] _ in
+            guard let self, Date() >= self.suppressOpenUntil else { return }
+            self.onOpenPlayer?()
+        }, for: .touchUpInside)
+        collapsedSummary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        // 胶囊内播放/暂停独立按钮（不误触进播放页）。
+        collapsedPlayButton.tintColor = .label
+        collapsedPlayButton.accessibilityIdentifier = "collapsed-play-pause"
+        collapsedPlayButton.addAction(UIAction { [weak self] _ in self?.onTogglePlay?() }, for: .touchUpInside)
+
+        collapsedRow.axis = .horizontal
+        collapsedRow.alignment = .center
+        collapsedRow.spacing = 6
+        collapsedRow.addArrangedSubview(collapsedSummary)
+        collapsedRow.addArrangedSubview(collapsedPlayButton)
+        collapsedRow.alpha = 0
+        collapsedRow.isHidden = true
+        surface.contentView.addPinnedSubview(
+            collapsedRow, insets: UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 8))
+        NSLayoutConstraint.activate([
+            collapsedArtwork.widthAnchor.constraint(equalToConstant: 36),
+            collapsedArtwork.heightAnchor.constraint(equalToConstant: 36),
+            collapsedTitle.heightAnchor.constraint(equalToConstant: 22),
+            collapsedPlayButton.widthAnchor.constraint(equalToConstant: 44),
+            collapsedPlayButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        updateCollapsedMini(title: nil, isPlaying: false, hasTrack: false, artworkURL: nil)
+
+        // 胶囊左右滑动切歌（左滑下一首、右滑上一首），不吞点按。
+        let swipe = UIPanGestureRecognizer(target: self, action: #selector(handleCollapsedSwipe(_:)))
+        swipe.cancelsTouchesInView = false
+        swipe.delaysTouchesBegan = false
+        swipe.delaysTouchesEnded = false
+        surface.contentView.addGestureRecognizer(swipe)
+
+        // 左右独立圆形玻璃按钮：材质/描边/阴影与主胶囊一致，高透明清玻璃。
+        installCircle(homeSurface, button: homeButton, symbol: "house.fill",
+                      tint: NativeTheme.accent, label: String(localized: "推荐"),
+                      identifier: "collapsed-home-button") { [weak self] in self?.onHome?() }
+        installCircle(searchSurface, button: searchButton, symbol: "magnifyingglass",
+                      tint: .label, label: String(localized: "搜索"),
+                      identifier: "collapsed-search-button") { [weak self] in self?.onSearch?() }
+        NSLayoutConstraint.activate([
+            homeSurface.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalMargin),
+            homeSurface.centerYAnchor.constraint(equalTo: centerYAnchor),
+            searchSurface.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalMargin),
+            searchSurface.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    private func installCircle(_ surface: GlassSurfaceView, button: UIButton, symbol: String,
+                               tint: UIColor, label: String, identifier: String,
+                               action: @escaping () -> Void) {
+        surface.strokeColor = .dynamic(light: UIColor.white.withAlphaComponent(0.85),
+                                       dark: UIColor.white.withAlphaComponent(0.45))
+        surface.strokeWidth = 0.8
+        surface.shadow = .init(color: .dynamic(light: UIColor.black.withAlphaComponent(0.10),
+                                               dark: UIColor.black.withAlphaComponent(0.28)),
+                               radius: 12, offset: CGSize(width: 0, height: 4))
+        surface.alpha = 0
+        surface.isHidden = true
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(surface)
+        button.setImage(UIImage(systemName: symbol,
+                                withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold)),
+                        for: .normal)
+        button.tintColor = tint
+        button.accessibilityLabel = label
+        button.accessibilityIdentifier = identifier
+        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        surface.contentView.addPinnedSubview(button)
+        NSLayoutConstraint.activate([
+            surface.widthAnchor.constraint(equalToConstant: Self.circleDiameter),
+            surface.heightAnchor.constraint(equalToConstant: Self.circleDiameter),
+        ])
+    }
+
+    /// 胶囊横滑：跟手小幅位移，松手过阈值切歌并弹簧回正。
+    @objc private func handleCollapsedSwipe(_ gesture: UIPanGestureRecognizer) {
+        guard isCollapsed else { return }
+        let translation = gesture.translation(in: surface.contentView)
+        switch gesture.state {
+        case .changed:
+            guard abs(translation.x) > abs(translation.y) else { return }
+            let clamped = min(max(translation.x * 0.35, -36), 36)
+            collapsedRow.transform = CGAffineTransform(translationX: clamped, y: 0)
+        case .ended, .cancelled:
+            let velocity = gesture.velocity(in: surface.contentView).x
+            let shouldSkip = gesture.state == .ended
+                && abs(translation.x) > abs(translation.y)
+                && (abs(translation.x) > 48 || abs(velocity) > 500)
+            UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.72,
+                           initialSpringVelocity: 0.4,
+                           options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.collapsedRow.transform = .identity
+            }
+            guard shouldSkip else { return }
+            suppressOpenUntil = Date().addingTimeInterval(0.35)
+            Haptics.selection()
+            if translation.x < 0 || (abs(translation.x) <= 48 && velocity < 0) {
+                onNextTrack?()
+            } else {
+                onPreviousTrack?()
+            }
+        default:
+            break
+        }
+    }
+
+    /// 跑马灯开关（设置「收缩态歌名跑马灯」），关闭则静态截断显示。
+    func setMarqueeEnabled(_ enabled: Bool) {
+        collapsedTitle.marqueeEnabled = enabled
+    }
+
+    /// shell 把当前曲目同步进收缩态（歌名截断、封面、播放键图标）。
+    func updateCollapsedMini(title: String?, isPlaying: Bool, hasTrack: Bool, artworkURL: URL?) {
+        collapsedTitle.text = hasTrack ? (title ?? "") : String(localized: "暂无播放")
+        collapsedSummary.accessibilityLabel = collapsedTitle.text
+        collapsedArtwork.setURL(artworkURL)
+        let configuration = UIImage.SymbolConfiguration(pointSize: 20, weight: .bold)
+        collapsedPlayButton.setImage(
+            UIImage(systemName: isPlaying ? "pause.fill" : "play.fill", withConfiguration: configuration),
+            for: .normal)
+        collapsedPlayButton.isEnabled = hasTrack
+        collapsedPlayButton.alpha = hasTrack ? 1 : 0.35
+        collapsedPlayButton.accessibilityLabel = isPlaying ? String(localized: "暂停") : String(localized: "播放")
+    }
+
+    /// 动画前准备：要淡入的一组先取消隐藏（alpha 仍为当前值）。
+    func prepareCollapsed(_ collapsed: Bool) {
+        if collapsed {
+            collapsedRow.isHidden = false
+            homeSurface.isHidden = false
+            searchSurface.isHidden = false
+        } else {
+            pill.isHidden = false
+            for view in itemViews { view.isHidden = false }
+        }
+    }
+
+    /// 在 shell 的弹簧动画块内调用：改约束 + alpha，形变不跳变。
+    func applyCollapsed(_ collapsed: Bool) {
+        isCollapsed = collapsed
+        heightConstraint?.constant = collapsed
+            ? Self.collapsedHeight
+            : Self.contentHeight + Self.innerInset * 2
+        let circleInset = Self.horizontalMargin + Self.circleDiameter + Self.circleGap
+        surfaceLeadingConstraint?.constant = collapsed ? circleInset : Self.horizontalMargin
+        surfaceTrailingConstraint?.constant = collapsed ? -circleInset : -Self.horizontalMargin
+        collapsedRow.alpha = collapsed ? 1 : 0
+        collapsedRow.transform = collapsed ? .identity : CGAffineTransform(scaleX: 0.96, y: 0.96)
+        for circle in [homeSurface, searchSurface] {
+            circle.alpha = collapsed ? 1 : 0
+            circle.transform = collapsed ? .identity : CGAffineTransform(scaleX: 0.8, y: 0.8)
+        }
+        pill.alpha = collapsed ? 0 : 1
+        for view in itemViews { view.alpha = collapsed ? 0 : 1 }
+        collapsedTitle.isActive = collapsed
+    }
+
+    /// 动画结束后收尾：淡出的一组真正隐藏，不挡触摸与无障碍。
+    func completeCollapsed(_ collapsed: Bool) {
+        guard isCollapsed == collapsed else { return }
+        collapsedRow.isHidden = !collapsed
+        homeSurface.isHidden = !collapsed
+        searchSurface.isHidden = !collapsed
+        pill.isHidden = collapsed
+        for view in itemViews { view.isHidden = collapsed }
     }
 
     // MARK: Layout
@@ -175,7 +414,7 @@ final class GlassTabBarView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let touch = touches.first else { return }
+        guard !isCollapsed, let touch = touches.first else { return }
         touchStartX = touch.location(in: surface.contentView).x
         // 按压缩放反馈（松手由 settle 弹性回正）。
         UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
@@ -184,7 +423,7 @@ final class GlassTabBarView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let touch = touches.first, let start = touchStartX else { return }
+        guard !isCollapsed, let touch = touches.first, let start = touchStartX else { return }
         let x = touch.location(in: surface.contentView).x
         // Wait for a clear horizontal intent before lifting the pill, so a
         // plain tap slides rather than teleporting to the finger.
@@ -202,7 +441,7 @@ final class GlassTabBarView: UIView {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         defer { touchStartX = nil }
-        guard let touch = touches.first, touchStartX != nil else { return }
+        guard !isCollapsed, let touch = touches.first, touchStartX != nil else { return }
         let x = touch.location(in: surface.contentView).x
         let tab = items[index(for: x)].tab
         if dragX != nil {
@@ -236,7 +475,7 @@ final class GlassTabBarView: UIView {
     // MARK: Accessibility
 
     override var accessibilityElements: [Any]? {
-        get { itemViews }
+        get { isCollapsed ? [homeButton, collapsedSummary, collapsedPlayButton, searchButton] : itemViews }
         set {}
     }
 
@@ -307,6 +546,107 @@ final class GlassTabBarView: UIView {
         override func accessibilityActivate() -> Bool {
             owner?.activate(item.tab)
             return true
+        }
+    }
+}
+
+/// 歌名歌手跑马灯：文本超出宽度且开关开启、处于收缩态时无缝循环滚动
+/// （双份文本 + 线性平移，iOS 16 可用）；否则静态截断显示。
+final class MarqueeLabel: UIView {
+    var text: String? {
+        didSet { if text != oldValue { restart() } }
+    }
+    var marqueeEnabled = true {
+        didSet { if marqueeEnabled != oldValue { restart() } }
+    }
+    /// 仅收缩态可见时滚动，展开即停，避免后台动画。
+    var isActive = false {
+        didSet { if isActive != oldValue { restart() } }
+    }
+
+    private let content = UIView()
+    private let firstLabel = UILabel()
+    private let secondLabel = UILabel()
+    private let gap: CGFloat = 36
+    private var animationKey: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        isAccessibilityElement = false
+        for label in [firstLabel, secondLabel] {
+            label.font = .systemFont(ofSize: 15, weight: .semibold)
+            label.textColor = .label
+            label.numberOfLines = 1
+            label.lineBreakMode = .byTruncatingTail
+            content.addSubview(label)
+        }
+        content.isUserInteractionEnabled = false
+        addSubview(content)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        restart()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 滚动动画中不改 frame（transform 非恒等时 frame 未定义）。
+        if content.transform == .identity { content.frame = bounds }
+        layoutLabels()
+        startIfNeeded()
+    }
+
+    private var textWidth: CGFloat {
+        guard let text, !text.isEmpty else { return 0 }
+        return ceil((text as NSString).size(withAttributes: [.font: firstLabel.font as Any]).width)
+    }
+
+    private var shouldScroll: Bool {
+        marqueeEnabled && isActive && window != nil && bounds.width > 0 && textWidth > bounds.width
+    }
+
+    private func layoutLabels() {
+        firstLabel.text = text
+        secondLabel.text = text
+        if shouldScroll {
+            firstLabel.lineBreakMode = .byClipping
+            firstLabel.frame = CGRect(x: 0, y: 0, width: textWidth, height: bounds.height)
+            secondLabel.isHidden = false
+            secondLabel.frame = CGRect(x: textWidth + gap, y: 0, width: textWidth, height: bounds.height)
+        } else {
+            firstLabel.lineBreakMode = .byTruncatingTail
+            firstLabel.frame = bounds
+            secondLabel.isHidden = true
+        }
+    }
+
+    private func restart() {
+        animationKey = nil
+        content.layer.removeAllAnimations()
+        content.transform = .identity
+        setNeedsLayout()
+    }
+
+    private func startIfNeeded() {
+        guard shouldScroll else {
+            if animationKey != nil { restart() }
+            return
+        }
+        let distance = textWidth + gap
+        let key = "\(text ?? "")|\(Int(bounds.width))|\(Int(distance))"
+        guard animationKey != key else { return }
+        animationKey = key
+        content.layer.removeAllAnimations()
+        content.transform = .identity
+        // 约 32pt/s 匀速，停顿 1 秒后起滚，无缝循环。
+        UIView.animate(withDuration: Double(distance / 32), delay: 1.0,
+                       options: [.curveLinear, .repeat, .allowUserInteraction]) {
+            self.content.transform = CGAffineTransform(translationX: -distance, y: 0)
         }
     }
 }
