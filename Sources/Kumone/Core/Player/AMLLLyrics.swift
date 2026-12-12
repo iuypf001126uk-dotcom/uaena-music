@@ -132,7 +132,7 @@ private final class TTMLDelegate: NSObject, XMLParserDelegate {
         default:
             plainText += string
             if let begin = spanBegin.last ?? nil {
-                let end = spanEnd.last ?? nil ?? begin
+                let end = (spanEnd.last ?? nil) ?? begin
                 if !string.isEmpty {
                     words.append(LyricWord(
                         text: string, start: begin,

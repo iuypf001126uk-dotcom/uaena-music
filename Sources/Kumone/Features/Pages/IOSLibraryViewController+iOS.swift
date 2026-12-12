@@ -575,7 +575,7 @@ private final class SyncedLoginsCell: UICollectionViewListCell {
 
 /// 头像账号切换弹窗：最高层高透明玻璃卡片，六平台账号列表，
 /// 当前第一位启用账号打勾，点选即切换并关闭。
-private final class AccountSwitcherViewController: UIViewController {
+final class AccountSwitcherViewController: UIViewController {
     var onSelect: ((MusicPlatform) -> Void)?
     var onManage: (() -> Void)?
 

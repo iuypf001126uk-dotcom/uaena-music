@@ -13,6 +13,7 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
         case chip(String)
         case playlist(CoverCardModel)
         case toplist(ToplistItem)
+        case platformCover(PlatformCover)
     }
 
     private let model = ExploreViewModel.shared

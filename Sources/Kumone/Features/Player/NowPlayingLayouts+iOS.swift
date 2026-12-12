@@ -255,6 +255,11 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
             addSubview(floatingArtwork)
         }
         header.slot.addAction(UIAction { [weak self] _ in self?.collapseToArtwork() }, for: .touchUpInside)
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(artworkSwiped(_:)))
+            swipe.direction = direction
+            expanded.addGestureRecognizer(swipe)
+        }
 
         secondary.lyrics.addAction(UIAction { [weak self] _ in self?.toggleLyrics() }, for: .touchUpInside)
         secondary.queue.addAction(UIAction { [weak self] _ in
@@ -544,7 +549,7 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
         for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
             let swipe = UISwipeGestureRecognizer(target: self, action: #selector(artworkSwiped(_:)))
             swipe.direction = direction
-            expanded.addGestureRecognizer(swipe)
+            cover.addGestureRecognizer(swipe)
         }
         secondary.lyrics.addAction(UIAction { [weak self] _ in
             guard let host = self?.host else { return }
@@ -567,6 +572,12 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func artworkSwiped(_ gesture: UISwipeGestureRecognizer) {
+        guard !(host?.showsLyrics ?? false) else { return }
+        NowPlayingFeedback.tap()
+        if gesture.direction == .left { player.next() } else { player.previous() }
+    }
 
     override func layoutSubviews() {
         // `min(w − 64, h × 0.38, 300)` of the page.

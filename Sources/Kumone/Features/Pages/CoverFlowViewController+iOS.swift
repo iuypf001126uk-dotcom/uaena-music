@@ -208,7 +208,7 @@ private final class CoverFlowCell: UICollectionViewCell {
     }
 
     func configure(coverURL: URL?) {
-        cover.setURL(coverURL?.resizedImageURL(512))
+        cover.setURL(coverURL?.absoluteString.resizedImageURL(512))
         reflection.image = cover.image
         // 封面异步到达后同步倒影。
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
