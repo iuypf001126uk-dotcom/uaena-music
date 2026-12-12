@@ -45,6 +45,8 @@ final class HomeViewModel: ObservableObject {
         var id: String { title }
     }
     @Published var platformShelves: [PlatformShelf] = []
+    /// 首页大封面横滑卡：当前平台自身推荐图（非网易云平台）。
+    @Published var heroCovers: [PlatformCover] = []
     private(set) var loadedPlatform: MusicPlatform?
     /// 缓存按账号隔离：平台+账号 ID 变化即重取，防串号。
     private(set) var loadedScope: String?
@@ -85,6 +87,7 @@ final class HomeViewModel: ObservableObject {
         sourcePlatform = .netease
         sourceNote = nil
         platformShelves = []
+        heroCovers = []
         // A login or logout refreshes a loaded page in place, without the skeleton.
         if case .loaded = state {} else { state = .loading }
 
@@ -127,63 +130,38 @@ final class HomeViewModel: ObservableObject {
         await load(loggedIn: loggedIn, platform: platform)
     }
 
-    /// 非网易云平台推荐：该平台官方搜索接口按热门/新歌等关键词
-    /// 组货架（免登录公开数据）；接口全空时回退网易云并明示。
+    /// 非网易云平台推荐（2026-12-12 用户定版）：只用该平台自身
+    /// 推荐/榜单接口（PlatformHomeFetcher 逐平台实测），切账号整页
+    /// 换该平台推荐图与分区；接口拿不到如实报错并记日志，绝不拿
+    /// 其他平台数据回退冒充。
     private func loadPlatform(_ platform: MusicPlatform, generation: Int) async {
         if case .loaded = state {} else { state = .loading }
-        let adapter = PlatformAdapters.adapter(for: platform)
-        let queries = [(String(localized: "热门歌曲"), "热门歌曲"),
-                       (String(localized: "新歌推荐"), "新歌"),
-                       (String(localized: "华语流行"), "华语流行"),
-                       (String(localized: "经典老歌"), "经典老歌")]
-        // 四个货架并行取数（此前串行，汽水空响应重试叠加要等
-        // 一分钟才回退）；失败记运行日志便于真机定位。
-        let fetched = await withTaskGroup(of: (Int, [PlatformSong]).self) { group in
-            for (index, query) in queries.enumerated() {
-                group.addTask {
-                    do {
-                        return (index, try await adapter.searchSongs(query.1, limit: 12))
-                    } catch {
-                        #if os(iOS)
-                        RunLog.warning(.search, "\(platform.displayName) 推荐货架「\(query.0)」取数失败：\(error.localizedDescription)")
-                        #endif
-                        return (index, [])
-                    }
-                }
-            }
-            var byIndex: [Int: [PlatformSong]] = [:]
-            for await (index, songs) in group { byIndex[index] = songs }
-            return byIndex
-        }
-        var shelves: [PlatformShelf] = []
-        for (index, query) in queries.enumerated() {
-            var seen = Set<String>()
-            let unique = (fetched[index] ?? []).filter { seen.insert($0.id).inserted }
-            if !unique.isEmpty { shelves.append(PlatformShelf(title: query.0, songs: unique)) }
-        }
+        let fetched = await PlatformHomeFetcher.fetch(platform)
         guard generation == loadGeneration else { return }
-        if shelves.isEmpty {
-            // 回退：明示来源，不拿网易云内容冒充该平台。
-            loadedPlatform = nil
-            await load(loggedIn: loadedLoggedIn ?? false, platform: .netease)
-            sourceNote = String(localized: "\(platform.displayName)推荐接口暂无数据，已回退网易云推荐")
-            return
-        }
         sourcePlatform = platform
-        platformShelves = shelves
         recommendPlaylists = []
         radarPlaylists = []
         toplists = []
         newAlbums = []
         topArtists = []
         dailyFirstCover = nil
+        heroCovers = fetched.covers
+        platformShelves = fetched.shelves.map { PlatformShelf(title: $0.title, songs: $0.songs) }
+        if heroCovers.isEmpty && platformShelves.isEmpty {
+            #if os(iOS)
+            RunLog.warning(.search, "\(platform.displayName) 原生推荐接口暂无数据（不回退其他平台）")
+            #endif
+            sourceNote = String(localized: "\(platform.displayName)推荐接口暂无数据，下拉重试")
+            state = .error(String(localized: "\(platform.displayName)推荐接口暂无数据，下拉重试"))
+            return
+        }
         let expired = Self.credentialExpired(platform)
         let loggedIn = PlatformAccountStore.shared.isLoggedIn(platform) && !expired
         sourceNote = expired
-            ? String(localized: "\(platform.displayName)账号已过期，显示公开热门，请重新登录")
+            ? String(localized: "\(platform.displayName)账号已过期，显示该平台公开推荐，请重新登录")
             : loggedIn
             ? String(localized: "推荐来源：\(platform.displayName)（账号管理第一位）")
-            : String(localized: "推荐来源：\(platform.displayName)公开热门（未登录，登录后更贴合账号）")
+            : String(localized: "推荐来源：\(platform.displayName)公开推荐（未登录，登录后更贴合账号）")
         state = .loaded
     }
 

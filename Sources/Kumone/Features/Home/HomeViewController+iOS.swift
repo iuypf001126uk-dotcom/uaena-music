@@ -9,7 +9,7 @@ import UIKit
 
 @MainActor
 final class HomeViewController: UIViewController, UICollectionViewDelegate {
-    private enum Section: Hashable { case features, modes, playlists, radar, toplists, albums, artists, platformShelf(Int) }
+    private enum Section: Hashable { case features, modes, hero, playlists, radar, toplists, albums, artists, platformShelf(Int) }
 
     /// 听歌模式入口：单色玻璃胶囊横滑行（2026-12-12 用户嫌彩色大色块太丑）。
     enum Mode: Hashable, CaseIterable {
@@ -43,6 +43,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
     private enum Item: Hashable {
         case feature(FeatureCardModel)
         case mode(Mode)
+        case hero(PlatformCover)
         case cover(CoverCardModel)
         case artist(ArtistCardModel)
         case platformSong(PlatformSong)
@@ -72,6 +73,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         collectionView.verticalScrollIndicatorInsets.bottom = collectionView.contentInset.bottom
         collectionView.register(FeatureCardCell.self, forCellWithReuseIdentifier: FeatureCardCell.reuseIdentifier)
         collectionView.register(ModeTileCell.self, forCellWithReuseIdentifier: ModeTileCell.reuseIdentifier)
+        collectionView.register(HeroCoverCell.self, forCellWithReuseIdentifier: HeroCoverCell.reuseIdentifier)
         collectionView.register(CoverCardCell.self, forCellWithReuseIdentifier: CoverCardCell.reuseIdentifier)
         collectionView.register(ArtistCardCell.self, forCellWithReuseIdentifier: ArtistCardCell.reuseIdentifier)
         collectionView.register(HomeSongRowCell.self, forCellWithReuseIdentifier: HomeSongRowCell.reuseIdentifier)
@@ -149,6 +151,10 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                 // 小尺寸玻璃胶囊横滑行：无分区标题、不占屏，封面货架做主角。
                 shelf = BrowseLayout.shelf(itemWidth: 118, height: 44, spacing: 10,
                                            inset: 20, verticalPadding: 2, hasHeader: false)
+            case .hero:
+                // 大封面横滑宣传卡（Spotify 参考图结构）：封面占满卡。
+                shelf = BrowseLayout.shelf(itemWidth: 232, height: 308, spacing: 14,
+                                           inset: 20, verticalPadding: 4)
             case .radar, .toplists:
                 shelf = BrowseLayout.shelf(itemWidth: Theme.Layout.cardSize,
                                            height: CoverCardView.rowHeight(for: covers)
@@ -215,6 +221,11 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                                                               for: indexPath) as! ModeTileCell
                 cell.configure(mode: mode)
                 return cell
+            case .hero(let cover):
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: HeroCoverCell.reuseIdentifier,
+                                                              for: indexPath) as! HeroCoverCell
+                cell.configure(cover: cover)
+                return cell
             case .feature(let feature):
                 let cell = collectionView.dequeueReusableCell(withReuseIdentifier: FeatureCardCell.reuseIdentifier,
                                                               for: indexPath) as! FeatureCardCell
@@ -245,6 +256,9 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             switch self?.dataSource.sectionIdentifier(for: indexPath.section) {
             case .features: header.configure(title: String(localized: "专属推荐"), platformSymbol: platformSymbol)
             case .modes: header.configure(title: String(localized: "听歌模式"), compact: true)
+            case .hero:
+                let platform = self?.model.sourcePlatform.displayName ?? ""
+                header.configure(title: String(localized: "\(platform)为你推荐"))
             case .playlists: header.configure(title: String(localized: "推荐歌单"), platformSymbol: platformSymbol, showsChevron: true, compact: true)
             case .radar: header.configure(title: String(localized: "根据你喜爱的歌曲推荐"), platformSymbol: platformSymbol, showsChevron: true, compact: true)
             case .toplists: header.configure(title: String(localized: "近期热播"), platformSymbol: platformSymbol, showsChevron: true, compact: true)
@@ -252,9 +266,7 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             case .artists: header.configure(title: String(localized: "推荐歌手"), platformSymbol: platformSymbol, showsChevron: true, compact: true)
             case .platformShelf(let index):
                 let shelf = self?.model.platformShelves[safe: index]
-                let names = [String(localized: "根据你喜爱的歌曲推荐"), String(localized: "新歌速递"),
-                             String(localized: "近期热播"), String(localized: "分地区热门")]
-                header.configure(title: names[safe: index] ?? shelf?.title ?? "",
+                header.configure(title: shelf?.title ?? "",
                                  platformSymbol: platformSymbol, showsChevron: true, compact: true)
             default: header.configure(title: "")
             }
@@ -318,13 +330,24 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         // 横滑 → 新歌货架(4首) → 新碟/歌手 → 其余歌曲分区。歌曲不再
         // 全屏堆叠，封面货架与玻璃歌曲行混排有呼吸感。
         let settings = SettingsManager.shared
-        // 歌单封面大卡横滑做首页主角，功能入口缩成一行玻璃胶囊跟在后面。
-        add(.playlists, model.recommendPlaylists.prefix(8).map {
-            .cover(.playlist($0, subtitle: $0.copywriter, titleLines: lines, idPrefix: "home-rec"))
-        })
+        // Spotify 参考图结构（只借布局，保留高透明玻璃+自定义背景）：
+        // 顶部胶囊标签行 → 大标题分区 → 大封面卡横滑 → 下一区货架。
+        // 数据只来自当前账号所属平台自身推荐（2026-12-12 定版）。
         add(.modes, Mode.allCases.filter {
             ($0 != .shazam || settings.showHomeShazam) && ($0 != .stats || settings.showHomeStats)
         }.map(Item.mode))
+        if model.sourcePlatform == .netease {
+            add(.hero, model.recommendPlaylists.prefix(10).map {
+                .hero(PlatformCover(platform: .netease, refID: String($0.id), title: $0.name,
+                                    subtitle: $0.copywriter,
+                                    coverURL: $0.coverURL.flatMap(URL.init(string:))))
+            })
+        } else {
+            add(.hero, model.heroCovers.map(Item.hero))
+        }
+        add(.playlists, model.recommendPlaylists.dropFirst(10).prefix(8).map {
+            .cover(.playlist($0, subtitle: $0.copywriter, titleLines: lines, idPrefix: "home-rec"))
+        })
         func songShelf(_ index: Int) {
             guard let shelf = model.platformShelves[safe: index] else { return }
             add(.platformShelf(index), shelf.songs.prefix(4).map(Item.platformSong))
@@ -380,6 +403,23 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             case .recents: AppRouter.shared.open(.recents)
             case .collections: AppRouter.shared.open(.collections)
             }
+        case .hero(let cover):
+            if cover.platform == .netease, let id = Int(cover.refID) {
+                AppRouter.shared.open(.playlist(id))
+            } else {
+                Task { [weak self] in
+                    let songs = await PlatformHomeFetcher.songs(for: cover)
+                    guard let self else { return }
+                    if songs.isEmpty {
+                        ToastCenter.shared.show(String(localized: "\(cover.platform.displayName)歌单歌曲暂时取不到"))
+                    } else {
+                        PlatformTrackRegistry.register(songs)
+                        PlayerService.shared.play(tracks: songs.map(\.asTrack),
+                                                  source: .none, startAt: songs[0].asTrack)
+                    }
+                    _ = self
+                }
+            }
         case .cover(let card): card.destination.map { AppRouter.shared.open($0) }
         case .artist(let artist): AppRouter.shared.open(artist.destination)
         case .platformSong(let song):
@@ -433,6 +473,76 @@ private final class HomeSkeletonView: UIView {
             }
             y = top + Theme.Layout.coverShelfHeight + Theme.Layout.sectionSpacing
         }
+    }
+}
+
+/// 大封面横滑宣传卡：封面占满整卡，标题压在下缘玻璃渐变层，
+/// 高光描边，克制高级（Spotify 参考图结构 + 高透明玻璃）。
+private final class HeroCoverCell: UICollectionViewCell {
+    static let reuseIdentifier = "HeroCoverCell"
+    private let cover = ArtworkImageView()
+    private let gradient = CAGradientLayer()
+    private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.layer.cornerRadius = 20
+        contentView.layer.cornerCurve = .continuous
+        contentView.clipsToBounds = true
+        contentView.layer.borderWidth = 0.5
+        contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        cover.shape = .rounded(20)
+        cover.placeholderSymbolPointSize = 40
+        cover.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cover)
+        gradient.colors = [UIColor.clear.cgColor,
+                           UIColor.black.withAlphaComponent(0.55).cgColor]
+        gradient.startPoint = CGPoint(x: 0.5, y: 0.55)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1)
+        contentView.layer.addSublayer(gradient)
+        titleLabel.font = .systemFont(ofSize: 17, weight: .bold)
+        titleLabel.textColor = .white
+        titleLabel.numberOfLines = 2
+        subtitleLabel.font = .systemFont(ofSize: 12.5)
+        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.85)
+        subtitleLabel.numberOfLines = 1
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
+        stack.axis = .vertical
+        stack.spacing = 3
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            cover.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            cover.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            cover.topAnchor.constraint(equalTo: contentView.topAnchor),
+            cover.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -14),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(cover model: PlatformCover) {
+        cover.setURL(model.coverURL)
+        titleLabel.text = model.title
+        subtitleLabel.text = model.subtitle
+        subtitleLabel.isHidden = (model.subtitle ?? "").isEmpty
+        accessibilityLabel = model.title
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.frame = contentView.bounds
+        CATransaction.commit()
     }
 }
 
