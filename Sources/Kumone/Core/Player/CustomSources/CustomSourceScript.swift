@@ -56,7 +56,7 @@ final class CustomSourceScript: @unchecked Sendable {
 
         /// LX source keys that can serve `musicUrl`, in LX's order.
         var musicURLSources: [String] {
-            ["kw", "kg", "tx", "wy", "mg"].filter(supportsMusicURL)
+            ["kg", "tx", "wy", "mg"].filter(supportsMusicURL)
         }
     }
 

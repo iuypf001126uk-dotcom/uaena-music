@@ -115,7 +115,6 @@ extension CustomSourceItem {
     static func platformName(_ code: String) -> String {
         switch code {
         case "wy": return String(localized: "网易云")
-        case "kw": return String(localized: "酷我")
         case "kg": return String(localized: "酷狗")
         case "tx": return String(localized: "QQ音乐")
         case "mg": return String(localized: "咪咕")
@@ -144,11 +143,12 @@ extension CustomSourceItem {
         }
     }
 
-    /// 「网易云、酷我 · 最高 FLAC」；脚本还没跑过时为 nil。
+    /// 「网易云、酷狗 · 最高 FLAC」；脚本还没跑过时为 nil。
+    /// 酷我 kw 已移除，旧缓存里的 kw 不再显示。
     var platformQualitySummary: String? {
-        let order = ["wy", "kw", "kg", "tx", "mg", "local"]
+        let order = ["wy", "kg", "tx", "mg", "local"]
         let platforms = order.filter { qualitysBySource[$0] != nil }
-            + qualitysBySource.keys.filter { !order.contains($0) }.sorted()
+            + qualitysBySource.keys.filter { !order.contains($0) && $0 != "kw" }.sorted()
         guard !platforms.isEmpty else { return nil }
         var parts = [platforms.map(Self.platformName).joined(separator: "、")]
         let best = qualitysBySource.values.flatMap { $0 }

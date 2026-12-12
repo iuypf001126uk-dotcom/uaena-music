@@ -27,8 +27,8 @@ const handlers = {
       headers: { 'X-Sign': utils.crypto.md5(id) },
     }).then(body => body.url)
   },
-  kw(musicInfo, type) {
-    return httpRequest(`${API}/kw`, {
+  kg(musicInfo, type) {
+    return httpRequest(`${API}/kg`, {
       method: 'post',
       form: { rid: musicInfo.songmid, quality: type },
     }).then(body => body.data.url)
@@ -87,7 +87,7 @@ send(EVENT_NAMES.inited, {
   openDevTools: false,
   sources: {
     wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k', 'flac'] },
-    kw: { name: 'kw', type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k'] },
+    kg: { name: 'kg', type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k'] },
     tx: { name: 'tx', type: 'music', actions: ['musicUrl', 'lyric'], qualitys: ['128k', '999k'] },
     xx: { name: 'xx', type: 'music', actions: ['musicUrl'], qualitys: ['128k'] },
   },

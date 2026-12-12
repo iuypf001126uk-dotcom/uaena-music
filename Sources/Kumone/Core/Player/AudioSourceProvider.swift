@@ -2,7 +2,7 @@ import Foundation
 
 /// Identifies a third-party audio source used to rescue gray tracks.
 ///
-/// Built-in sources have fixed raw values (`pyncmd`, `kugou`, `kuwo`). A
+/// Built-in sources have fixed raw values (`pyncmd`, `kugou`). A
 /// custom source imported by the user (an LX Music source script, see
 /// `CustomSourceStore`) is `custom:<script id>`. The raw value is what
 /// settings persist, so it must stay stable.
@@ -28,10 +28,9 @@ struct AudioSourceID: RawRepresentable, Hashable, Sendable {
 
     static let pyncmd = AudioSourceID(builtIn: "pyncmd")
     static let kugou = AudioSourceID(builtIn: "kugou")
-    static let kuwo = AudioSourceID(builtIn: "kuwo")
 
     /// Built-in sources in their default order.
-    static let builtIns: [AudioSourceID] = [.pyncmd, .kugou, .kuwo]
+    static let builtIns: [AudioSourceID] = [.pyncmd, .kugou]
 
     /// The built-in sources, kept under this name for code that listed the
     /// sources when they were an enum.
@@ -58,7 +57,6 @@ struct AudioSourceID: RawRepresentable, Hashable, Sendable {
         switch rawValue {
         case Self.pyncmd.rawValue: return "pyncmd"
         case Self.kugou.rawValue: return String(localized: "酷狗音乐")
-        case Self.kuwo.rawValue: return String(localized: "酷我音乐")
         default: return String(localized: "自定义音源")
         }
     }

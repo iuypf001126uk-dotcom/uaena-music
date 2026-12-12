@@ -38,18 +38,14 @@ enum LXQuality: String, CaseIterable, Comparable, Sendable {
     }
 }
 
-/// Finds a song's id on Kuwo or Kugou, for scripts that serve only those.
+/// Finds a song's id on Kugou, for scripts that serve only that.
+/// （酷我 kw 通道已按用户要求移除，2026-12-12。）
 protocol CustomSourceSongLookup: Sendable {
-    func kuwo(for track: Track) async throws -> KuwoAudioSourceProvider.Song?
     func kugou(for track: Track) async throws -> KugouAudioSourceProvider.Song?
 }
 
 /// The built-in providers' searches, title/artist/duration checked.
 struct BuiltInSongLookup: CustomSourceSongLookup {
-    func kuwo(for track: Track) async throws -> KuwoAudioSourceProvider.Song? {
-        try await KuwoAudioSourceProvider().match(for: track)
-    }
-
     func kugou(for track: Track) async throws -> KugouAudioSourceProvider.Song? {
         try await KugouAudioSourceProvider().match(for: track)
     }
@@ -82,17 +78,6 @@ enum LXMusicInfo {
         info["hash"] = hash
         if var meta = info["meta"] as? [String: Any] {
             meta["hash"] = hash
-            info["meta"] = meta
-        }
-        return info
-    }
-
-    /// For `kw`: Kuwo's rid as `songmid`.
-    static func kuwo(_ track: Track, song: KuwoAudioSourceProvider.Song) -> [String: Any] {
-        var info = base(track, source: "kw", songmid: song.rid, albumID: "")
-        info["rid"] = song.rid
-        if var meta = info["meta"] as? [String: Any] {
-            meta["rid"] = song.rid
             info["meta"] = meta
         }
         return info
@@ -169,7 +154,7 @@ enum LXMusicInfo {
 ///
 /// The NetEase song goes to the script as LX's `wy` source, by its own id,
 /// when the script serves `wy`; otherwise (or if that fails) the song is
-/// looked up on Kuwo or Kugou and passed as `kw`/`kg`. `tx` and `mg` need
+/// looked up on Kugou and passed as `kg`. `tx` and `mg` need
 /// mid from the platform registry; `mg` needs ids we cannot find.
 struct CustomAudioSourceProvider: AudioSourceProvider {
     let record: CustomSourceRecord
@@ -214,7 +199,7 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
         default: break
         }
         if track.id > 0 { add("wy") }
-        add("kw"); add("kg")
+        add("kg")
         if platformSong?.platform == .qq { add("tx") }
         guard !ordered.isEmpty else { throw CustomSourceError.unsupportedSource }
 
@@ -278,8 +263,6 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
             }
             guard track.id > 0 else { return nil }
             return LXMusicInfo.netease(track)
-        case "kw":
-            return try await songLookup.kuwo(for: track).map { LXMusicInfo.kuwo(track, song: $0) }
         case "kg":
             if let platformSong, platformSong.platform == .kugou {
                 return LXMusicInfo.kugouHash(track, hash: platformSong.platformID)

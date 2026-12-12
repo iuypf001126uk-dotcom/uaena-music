@@ -152,16 +152,17 @@ final class CustomSourceStore: ObservableObject {
     }
 
     /// Built-in sources hidden from the 自定义音源管理 list (user
-    /// decision): pyncmd/酷狗/酷我 entries do not appear there. pyncmd
+    /// decision): pyncmd/酷狗 entries do not appear there. pyncmd
     /// is the retained built-in resolver with its own switch in
     /// 设置-播放 (off by default) and still takes part in unblock when
-    /// that switch is on; 酷狗/酷我 never take part (an invisible-but-
-    /// enabled source could never be turned off), while their platform
-    /// search/login features and the kw/kg song lookup LX scripts rely
-    /// on live elsewhere and are untouched.
-    static let hiddenBuiltInIDs: Set<AudioSourceID> = [.pyncmd, .kugou, .kuwo]
+    /// that switch is on; 酷狗 never takes part (an invisible-but-
+    /// enabled source could never be turned off), while its platform
+    /// search/login features and the kg song lookup LX scripts rely
+    /// on live elsewhere and are untouched. 酷我音源已移除
+    /// （2026-12-12 用户要求），旧存储里的 kuwo 会被直接丢弃。
+    static let hiddenBuiltInIDs: Set<AudioSourceID> = [.pyncmd, .kugou]
     /// Hidden built-ins that also never join unblock.
-    static let excludedBuiltInIDs: Set<AudioSourceID> = [.kugou, .kuwo]
+    static let excludedBuiltInIDs: Set<AudioSourceID> = [.kugou]
 
     /// The 自定义音源管理 list: custom sources only, in unblock order.
     var sources: [AudioSourceEntry] {
@@ -174,7 +175,7 @@ final class CustomSourceStore: ObservableObject {
     }
 
     /// The enabled sources, built-in and custom, as unblock providers in the
-    /// user's order. 酷狗/酷我 never take part, even if a stored
+    /// user's order. 酷狗 never takes part, even if a stored
     /// preference from an older build still enables them; the stored
     /// switch itself is left alone. pyncmd takes part only when its
     /// 设置-播放 switch enabled it (default off; an existing manually

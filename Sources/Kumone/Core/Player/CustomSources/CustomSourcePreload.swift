@@ -486,9 +486,8 @@ enum CustomSourcePreload {
     updateAlert: 'updateAlert',
   }
   const eventNames = Object.values(EVENT_NAMES)
-  const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'local']
+  const allSources = ['kg', 'tx', 'wy', 'mg', 'local']
   const supportQualitys = {
-    kw: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
     kg: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
     tx: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
     wy: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
@@ -496,7 +495,6 @@ enum CustomSourcePreload {
     local: [],
   }
   const supportActions = {
-    kw: ['musicUrl'],
     kg: ['musicUrl'],
     tx: ['musicUrl'],
     wy: ['musicUrl'],

@@ -131,7 +131,6 @@ enum UnblockService {
     static let builtInProviders: [any AudioSourceProvider] = [
         PyncmdAudioSourceProvider(),
         KugouAudioSourceProvider(),
-        KuwoAudioSourceProvider(),
     ]
 
     static func builtInProvider(for id: AudioSourceID) -> (any AudioSourceProvider)? {

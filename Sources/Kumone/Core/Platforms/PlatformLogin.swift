@@ -36,10 +36,20 @@ enum PlatformCredentialStore {
         var result: AnyObject?
         guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(PlatformCredential.self, from: data)
+        guard var credential = try? JSONDecoder().decode(PlatformCredential.self, from: data)
+        else { return nil }
+        // 已缓存的脏昵称（原始 JSON 等）读出即清洗，绝不带到界面。
+        credential.nickname = PlatformLoginService.cleanProfileText(credential.nickname, maxLength: 60)
+            ?? String(localized: "\(platform.displayName)用户")
+        credential.signature = PlatformLoginService.cleanProfileText(credential.signature, maxLength: 200)
+        return credential
     }
 
     static func save(_ credential: PlatformCredential, for platform: MusicPlatform) {
+        var credential = credential
+        credential.nickname = PlatformLoginService.cleanProfileText(credential.nickname, maxLength: 60)
+            ?? String(localized: "\(platform.displayName)用户")
+        credential.signature = PlatformLoginService.cleanProfileText(credential.signature, maxLength: 200)
         guard let data = try? JSONEncoder().encode(credential) else { return }
         SecItemDelete(query(platform) as CFDictionary)
         var q = query(platform)
@@ -172,8 +182,9 @@ enum PlatformLoginService {
             let cookies = try await qqCompleteHandshake(redirect: redirect, qrsig: session.qrsig)
             let uin = (cookies["uin"] ?? cookies["musicid"] ?? "")
                 .replacingOccurrences(of: "o", with: "")
-            let nickname = cookies["nick"] ?? (fields.count > 5 && !fields[5].isEmpty
-                ? fields[5] : String(localized: "QQ用户 \(uin)"))
+            let nickname = cleanProfileText(cookies["nick"], maxLength: 60)
+                ?? cleanProfileText(fields.count > 5 ? fields[5] : nil, maxLength: 60)
+                ?? String(localized: "QQ用户 \(uin)")
             return .success(PlatformCredential(nickname: nickname, cookies: cookies,
                                                token: cookies["musickey"] ?? cookies["qm_keyst"],
                                                userID: uin.isEmpty ? nil : uin,
@@ -378,7 +389,7 @@ enum PlatformLoginService {
             let codeValue = (object["error_code"] as? NSNumber)?.intValue ?? -1
             throw PlatformLoginError.message(String(localized: "登录失败（酷狗错误码 \(codeValue)，请确认验证码）"))
         }
-        let nickname = data["nickname"] as? String ?? String(localized: "酷狗用户")
+        let nickname = cleanProfileText(data["nickname"] as? String, maxLength: 60) ?? String(localized: "酷狗用户")
         let token = data["token"] as? String
         let userID = (data["userid"] as? NSNumber)?.stringValue ?? data["userid"] as? String
         return PlatformCredential(nickname: nickname, cookies: [:], token: token, userID: userID)
@@ -518,8 +529,8 @@ enum PlatformLoginService {
         else { return nil }
         func findName(_ value: Any) -> String? {
             if let dict = value as? [String: Any] {
-                for key in ["nickname", "name", "screen_name"] {
-                    if let name = dict[key] as? String, !name.isEmpty { return name }
+                for key in ["nickname", "screen_name", "name"] {
+                    if let name = cleanProfileText(dict[key] as? String, maxLength: 60) { return name }
                 }
                 for child in dict.values {
                     if let name = findName(child) { return name }
@@ -572,7 +583,7 @@ enum PlatformLoginService {
         case 2:
             return .scanned
         case 4:
-            let nickname = data["nickname"] as? String ?? String(localized: "酷狗用户")
+            let nickname = cleanProfileText(data["nickname"] as? String, maxLength: 60) ?? String(localized: "酷狗用户")
             let userID = (data["userid"] as? NSNumber)?.stringValue ?? data["userid"] as? String
             return .success(PlatformCredential(nickname: nickname, cookies: [:],
                                                token: data["token"] as? String,
@@ -672,7 +683,7 @@ enum PlatformLoginService {
                 throw PlatformLoginError.message(message ?? String(localized: "登录失败，请重试"))
             }
             return .success(PlatformCredential(
-                nickname: info["nickname"] as? String ?? String(localized: "波点用户"),
+                nickname: cleanProfileText(info["nickname"] as? String, maxLength: 60) ?? String(localized: "波点用户"),
                 cookies: [:], token: info["token"] as? String,
                 userID: (info["uid"] as? NSNumber)?.stringValue ?? info["uid"] as? String))
         default:
@@ -740,7 +751,8 @@ enum PlatformLoginService {
             let desc = (object["data"] as? [String: Any])?["description"] as? String
             throw PlatformLoginError.message(desc ?? String(localized: "登录失败，请确认验证码"))
         }
-        let nickname = data["name"] as? String ?? data["nickname"] as? String
+        let nickname = cleanProfileText(data["nickname"] as? String, maxLength: 60)
+            ?? cleanProfileText(data["name"] as? String, maxLength: 60)
             ?? String(localized: "汽水用户")
         return PlatformCredential(nickname: nickname, cookies: [:],
                                   token: data["session_key"] as? String,
@@ -770,7 +782,7 @@ enum PlatformLoginService {
                 ?? String(localized: "登录失败，请确认验证码或用扫码登录"))
         }
         return PlatformCredential(
-            nickname: data["nickname"] as? String ?? String(localized: "波点用户"),
+            nickname: cleanProfileText(data["nickname"] as? String, maxLength: 60) ?? String(localized: "波点用户"),
             cookies: [:], token: data["token"] as? String,
             userID: (data["uid"] as? NSNumber)?.stringValue ?? data["uid"] as? String)
     }
@@ -778,32 +790,79 @@ enum PlatformLoginService {
 
     // MARK: 真实账号资料拉取（切换账号后头部显示用）
 
-    /// 从各平台返回 JSON 里递归提取昵称/头像/签名/VIP，键名各平台不一。
+    /// 清洗资料文本：原始 JSON 字符串、超长串、控制字符一律判脏返回 nil，
+    /// 调用方回退缓存昵称或平台名，绝不把 JSON 显示到界面
+    /// （2026-12-12 QQ 昵称显示 {"int10":"2","str1":"lz",...}）。
+    static func cleanProfileText(_ raw: String?, maxLength: Int) -> String? {
+        guard var text = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        if text.contains("%"), let decoded = text.removingPercentEncoding { text = decoded }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scalars = text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        text = String(String.UnicodeScalarView(scalars))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= maxLength else { return nil }
+        if text.hasPrefix("{") || text.hasPrefix("[") || text.contains("{\"") { return nil }
+        return text
+    }
+
+    /// 从各平台返回 JSON 里递归提取昵称/头像/签名/VIP。键名带优先级
+    /// （nick/nickname 优先于通用 name）、浅层优先、每值过清洗，
+    /// 避免 QQ 主页返回里无关嵌套字段的 JSON 字符串被当昵称。
     static func profileFields(from value: Any) -> (nickname: String?, avatar: String?, signature: String?, vip: Bool?) {
-        var nickname: String?, avatar: String?, signature: String?, vip: Bool?
-        func walk(_ v: Any) {
+        var nickname: (score: Int, value: String)?
+        var avatar: (score: Int, value: String)?
+        var signature: (score: Int, value: String)?
+        var vip: Bool?
+        func offer(_ slot: inout (score: Int, value: String)?, score: Int, _ text: String?) {
+            guard let text, slot == nil || score < slot!.score else { return }
+            slot = (score, text)
+        }
+        func walk(_ v: Any, depth: Int) {
             if let dict = v as? [String: Any] {
-                for (key, child) in dict {
+                for key in dict.keys.sorted() {
+                    guard let child = dict[key] else { continue }
                     let k = key.lowercased()
-                    if nickname == nil, ["nickname", "nick", "name", "screen_name", "username"].contains(k),
-                       let t = child as? String, !t.isEmpty { nickname = t }
-                    if avatar == nil, ["avatarurl", "avatar_url", "avatar", "headpic", "head_pic",
-                                       "headimgurl", "pic", "picture", "icon", "face"].contains(k),
-                       let t = child as? String, t.hasPrefix("http") { avatar = t }
-                    if signature == nil, ["signature", "sign", "desc", "description", "intro"].contains(k),
-                       let t = child as? String, !t.isEmpty { signature = t }
-                    if vip == nil, k.contains("vip") || k.contains("is_vip") {
+                    let nickRank: Int? = switch k {
+                    case "nick_name", "nickname", "nick": 0
+                    case "screen_name", "username": 1
+                    case "name": 2
+                    default: nil
+                    }
+                    if let nickRank {
+                        offer(&nickname, score: nickRank * 100 + depth,
+                              cleanProfileText(child as? String, maxLength: 60))
+                    }
+                    let avatarRank: Int? = switch k {
+                    case "headpic", "head_pic", "avatarurl", "avatar_url", "avatar", "headimgurl", "head_url": 0
+                    case "pic", "picture", "icon", "face": 1
+                    default: nil
+                    }
+                    if let avatarRank, let t = child as? String, t.hasPrefix("http"),
+                       cleanProfileText(t, maxLength: 500) != nil {
+                        offer(&avatar, score: avatarRank * 100 + depth, t)
+                    }
+                    let signRank: Int? = switch k {
+                    case "signature": 0
+                    case "sign", "desc", "description", "intro": 1
+                    default: nil
+                    }
+                    if let signRank {
+                        offer(&signature, score: signRank * 100 + depth,
+                              cleanProfileText(child as? String, maxLength: 200))
+                    }
+                    if vip == nil, k.contains("vip") {
                         if let n = child as? NSNumber { vip = n.intValue > 0 }
                         else if let b = child as? Bool { vip = b }
                     }
-                    walk(child)
+                    walk(child, depth: depth + 1)
                 }
             } else if let array = v as? [Any] {
-                for child in array { walk(child) }
+                for child in array { walk(child, depth: depth + 1) }
             }
         }
-        walk(value)
-        return (nickname, avatar, signature, vip)
+        walk(value, depth: 0)
+        return (nickname?.value, avatar?.value, signature?.value, vip)
     }
 
     /// 拉取所切账号真实资料并回填凭证缓存；失败保留已有缓存，
@@ -811,9 +870,12 @@ enum PlatformLoginService {
     static func refreshedCredential(_ credential: PlatformCredential,
                                     platform: MusicPlatform) async -> PlatformCredential {
         var result = credential
+        result.nickname = cleanProfileText(result.nickname, maxLength: 60)
+            ?? String(localized: "\(platform.displayName)用户")
+        result.signature = cleanProfileText(result.signature, maxLength: 200)
         func apply(_ object: Any) {
             let f = profileFields(from: object)
-            if let n = f.nickname, !n.isEmpty { result.nickname = n }
+            if let n = f.nickname { result.nickname = n }
             if let a = f.avatar { result.avatarURL = a }
             if let sig = f.signature { result.signature = sig }
             if let v = f.vip { result.isVIP = v }

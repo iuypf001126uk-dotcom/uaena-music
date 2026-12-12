@@ -141,7 +141,7 @@ enum CustomSourceFixture {
         LXMusicInfo.json(["name": name, "singer": "x", "songmid": songmid, "source": "wy", "interval": "01:00"])
     }
 
-    /// The happy-path server: `/wy` and `/kw` answer with a URL.
+    /// The happy-path server: `/wy` and `/kg` answer with a URL.
     static func serve(host: String, log: StubLog? = nil, wyStatus: Int = 200) {
         CustomSourceStubProtocol.register(host: host) { request, body in
             log?.append(request, body)
@@ -153,9 +153,9 @@ enum CustomSourceFixture {
                 let id = items.first { $0.name == "id" }?.value ?? ""
                 let quality = items.first { $0.name == "quality" }?.value ?? ""
                 return .json(["url": "https://\(host)/audio/\(id)-\(quality).mp3"])
-            case "/kw":
+            case "/kg":
                 let form = String(decoding: body ?? Data(), as: UTF8.self)
-                return .json(["data": ["url": "https://\(host)/kw-audio.mp3?\(form)"]])
+                return .json(["data": ["url": "https://\(host)/kg-audio.mp3?\(form)"]])
             default:
                 return .json([:], status: 404)
             }
@@ -170,13 +170,12 @@ final class TestSourcePreferences: AudioSourcePreferences {
 }
 
 struct StubSongLookup: CustomSourceSongLookup {
-    var kuwoRID: String?
+    var kugouHash: String?
 
-    func kuwo(for track: Track) async throws -> KuwoAudioSourceProvider.Song? {
-        kuwoRID.map { KuwoAudioSourceProvider.Song(rid: $0, title: track.name, artist: "", durationSeconds: 0) }
+    func kugou(for track: Track) async throws -> KugouAudioSourceProvider.Song? {
+        kugouHash.map { KugouAudioSourceProvider.Song(hash: $0, albumID: "", audioID: $0,
+                                                     title: track.name, artist: "", durationSeconds: 0) }
     }
-
-    func kugou(for track: Track) async throws -> KugouAudioSourceProvider.Song? { nil }
 }
 
 struct FakeProvider: AudioSourceProvider {
@@ -256,7 +255,7 @@ struct CustomSourceScriptTests {
         defer { script.shutdown() }
 
         let capabilities = try await script.initialize()
-        #expect(capabilities.musicURLSources == ["kw", "tx", "wy"])
+        #expect(capabilities.musicURLSources == ["kg", "tx", "wy"])
         #expect(capabilities.sources["tx"]?.actions == ["musicUrl"])
         #expect(capabilities.sources["tx"]?.qualitys == ["128k"])
         #expect(capabilities.sources["xx"] == nil)
@@ -291,7 +290,7 @@ struct CustomSourceScriptTests {
         defer { script.shutdown() }
 
         let url = try await script.musicURL(
-            source: "kw", quality: "128k",
+            source: "kg", quality: "128k",
             musicInfoJSON: CustomSourceFixture.musicInfoJSON(name: "晴天", songmid: "MUSIC 1")
         )
         #expect(url.query == "rid=MUSIC%201&quality=128k")
@@ -762,7 +761,7 @@ struct CustomSourceStoreTests {
         let good = try store.importScript(try CustomSourceFixture.script(host: CustomSourceFixture.host()))
         let bad = try store.importScript("/**\n * @name broken\n */\nthrow new Error('boom')")
 
-        #expect(await store.verify(id: good.id) == .ready(sources: ["kw", "tx", "wy"]))
+        #expect(await store.verify(id: good.id) == .ready(sources: ["kg", "tx", "wy"]))
         guard case .failed(let message) = await store.verify(id: bad.id) else {
             Issue.record("expected a failure")
             return
@@ -784,14 +783,14 @@ struct UnblockPrecedenceTests {
         let track = try CustomSourceFixture.track()
         let providers: [any AudioSourceProvider] = [
             FakeProvider(id: .kugou, outcome: .fails),
-            FakeProvider(id: .kuwo, outcome: .none),
+            FakeProvider(id: .custom("x"), outcome: .none),
             FakeProvider(id: .custom("a"), outcome: .found),
             FakeProvider(id: .custom("b"), outcome: .found),
         ]
 
         let first = await UnblockService.resolve(track, providers: providers, excluding: [])
         #expect(first.source?.id == .custom("a"))
-        #expect(first.attemptedSources == [.kugou, .kuwo, .custom("a")])
+        #expect(first.attemptedSources == [.kugou, .custom("x"), .custom("a")])
 
         let next = await UnblockService.resolve(track, providers: providers, excluding: first.attemptedSources)
         #expect(next.source?.id == .custom("b"))
@@ -856,10 +855,10 @@ struct UnblockPrecedenceTests {
         #expect(query.contains("interval=04:29"))
         await Task.yield()
         try await Task.sleep(for: .milliseconds(50))
-        #expect(store.item(id: item.id)?.status == .ready(sources: ["kw", "tx", "wy"]))
+        #expect(store.item(id: item.id)?.status == .ready(sources: ["kg", "tx", "wy"]))
     }
 
-    @Test func customProviderFallsBackToKuwo() async throws {
+    @Test func customProviderFallsBackToKugou() async throws {
         let library = temporaryLibrary()
         defer { try? FileManager.default.removeItem(at: library.directory) }
         let host = CustomSourceFixture.host()
@@ -869,13 +868,13 @@ struct UnblockPrecedenceTests {
             library: library,
             preferences: TestSourcePreferences(),
             configuration: CustomSourceFixture.configuration(),
-            songLookup: StubSongLookup(kuwoRID: "12345")
+            songLookup: StubSongLookup(kugouHash: "12345")
         )
         let item = try store.importScript(try CustomSourceFixture.script(host: host))
         let provider = try #require(store.unblockProviders(quality: .exhigh).first { $0.id == item.sourceID })
 
         let resolved = try await provider.resolve(track: CustomSourceFixture.track())
-        #expect(resolved?.url.absoluteString == "https://\(host)/kw-audio.mp3?rid=12345&quality=320k")
+        #expect(resolved?.url.absoluteString == "https://\(host)/kg-audio.mp3?rid=12345&quality=320k")
     }
 
     @Test func aFailingCustomSourceDoesNotStopTheLineup() async throws {
@@ -889,11 +888,11 @@ struct UnblockPrecedenceTests {
             configuration: CustomSourceFixture.configuration()
         )
         let broken = try store.importScript("/**\n * @name broken\n */\nthrow new Error('boom')")
-        let providers = store.unblockProviders(quality: .exhigh) + [FakeProvider(id: .kuwo, outcome: .found)]
+        let providers = store.unblockProviders(quality: .exhigh) + [FakeProvider(id: .kugou, outcome: .found)]
 
         let resolution = await UnblockService.resolve(try CustomSourceFixture.track(), providers: providers, excluding: [])
-        #expect(resolution.source?.id == .kuwo)
-        #expect(resolution.attemptedSources == [broken.sourceID, .kuwo])
+        #expect(resolution.source?.id == .kugou)
+        #expect(resolution.attemptedSources == [broken.sourceID, .kugou])
     }
 }
 
@@ -950,16 +949,17 @@ struct AudioSourceOrderingTests {
         #expect(AudioSourceID.custom("abc").customScriptID == "abc")
         #expect(AudioSourceID(rawValue: "custom:") == nil)
         #expect(AudioSourceID(rawValue: "netease") == nil)
-        #expect(AudioSourceID.allCases == [.pyncmd, .kugou, .kuwo])
-        #expect(AudioSourceID.kuwo.isBuiltIn && !AudioSourceID.custom("x").isBuiltIn)
+        #expect(AudioSourceID.allCases == [.pyncmd, .kugou])
+        #expect(AudioSourceID(rawValue: "kuwo") == nil)
+        #expect(AudioSourceID.kugou.isBuiltIn && !AudioSourceID.custom("x").isBuiltIn)
     }
 
     @Test func effectiveOrderFillsGapsAndDropsStrays() {
         let a = AudioSourceID.custom("a"), b = AudioSourceID.custom("b"), gone = AudioSourceID.custom("gone")
-        #expect(AudioSourceOrdering.effectiveOrder(stored: [], customIDs: [a, b]) == [.pyncmd, .kugou, .kuwo, a, b])
-        #expect(AudioSourceOrdering.effectiveOrder(stored: [b, gone, .kuwo, b], customIDs: [a, b])
-            == [b, .kuwo, .pyncmd, .kugou, a])
-        #expect(AudioSourceOrdering.reorderingCustom([b, .pyncmd, a, .kuwo], to: [a, b]) == [a, .pyncmd, b, .kuwo])
+        #expect(AudioSourceOrdering.effectiveOrder(stored: [], customIDs: [a, b]) == [.pyncmd, .kugou, a, b])
+        #expect(AudioSourceOrdering.effectiveOrder(stored: [b, gone, .kugou, b], customIDs: [a, b])
+            == [b, .kugou, .pyncmd, a])
+        #expect(AudioSourceOrdering.reorderingCustom([b, .pyncmd, a, .kugou], to: [a, b]) == [a, .pyncmd, b, .kugou])
     }
 
     @Test func qualityPicksTheBestAtOrBelowThePreference() {

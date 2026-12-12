@@ -371,12 +371,12 @@ actor AudioCache {
             print("Audio cache removed an incomplete file for track \(trackID).")
             return nil
         }
-        // The source is stored by its display name, which follows the app
-        // language, so the clip is known by its size alone.
+        // 旧酷我音源的 11 秒提示片段（181521 字节）若曾入缓存，按大小
+        // 识别并清掉；酷我音源本身已移除（2026-12-12）。
         if metadata.source.requiresUnblockEnabled,
-           metadata.byteCount == KuwoAudioSourceProvider.placeholderByteCount {
+           metadata.byteCount == 181_521 {
             try removeEntry(entry)
-            print("Audio cache removed Kuwo's placeholder clip for track \(trackID).")
+            print("Audio cache removed a legacy placeholder clip for track \(trackID).")
             return nil
         }
         return entry

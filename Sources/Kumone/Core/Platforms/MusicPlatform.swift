@@ -734,12 +734,14 @@ final class PlatformAccountStore: ObservableObject {
         switch platform {
         case .netease:
             if let profile = AccountStore.shared.profile {
-                return profile.nickname
+                return PlatformLoginService.cleanProfileText(profile.nickname, maxLength: 60)
+                    ?? String(localized: "网易云用户")
             }
             return String(localized: "未登录 · 点按登录")
         case .kugou, .qishui, .qq, .bodian:
             if let credential = PlatformCredentialStore.load(platform) {
-                return credential.nickname
+                return PlatformLoginService.cleanProfileText(credential.nickname, maxLength: 60)
+                    ?? String(localized: "\(platform.displayName)用户")
             }
             return platform == .qq
                 ? String(localized: "未登录 · 点按扫码登录")
@@ -767,9 +769,10 @@ final class PlatformAccountStore: ObservableObject {
         let platform = currentPlatform
         if platform == .netease {
             if let profile = AccountStore.shared.profile {
-                return PlatformHeaderProfile(platform: platform, nickname: profile.nickname,
+                return PlatformHeaderProfile(platform: platform,
+                                             nickname: PlatformLoginService.cleanProfileText(profile.nickname, maxLength: 60),
                                              avatarURL: profile.avatarUrl.flatMap(URL.init(string:)),
-                                             signature: profile.signature,
+                                             signature: PlatformLoginService.cleanProfileText(profile.signature, maxLength: 200),
                                              isVIP: profile.vipType > 0, isLoggedIn: true)
             }
             return PlatformHeaderProfile(platform: platform, nickname: nil, avatarURL: nil,
@@ -780,8 +783,10 @@ final class PlatformAccountStore: ObservableObject {
             if avatar == nil, platform == .qq, let uin = credential.userID, !uin.isEmpty {
                 avatar = URL(string: "https://q1.qlogo.cn/g?b=qq&nk=\(uin)&s=140")
             }
-            return PlatformHeaderProfile(platform: platform, nickname: credential.nickname,
-                                         avatarURL: avatar, signature: credential.signature,
+            return PlatformHeaderProfile(platform: platform,
+                                         nickname: PlatformLoginService.cleanProfileText(credential.nickname, maxLength: 60),
+                                         avatarURL: avatar,
+                                         signature: PlatformLoginService.cleanProfileText(credential.signature, maxLength: 200),
                                          isVIP: credential.isVIP ?? false, isLoggedIn: true)
         }
         return PlatformHeaderProfile(platform: platform, nickname: nil, avatarURL: nil,

@@ -71,10 +71,10 @@ struct AudioCacheTests {
         #expect(allowed?.metadata.source == .unblock("Kuwo"))
     }
 
-    @Test func kuwoPlaceholderClipIsDroppedFromTheCache() async throws {
+    @Test func legacyPlaceholderClipIsDroppedFromTheCache() async throws {
         let (cache, directory) = makeCache()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let placeholderSize = Int(KuwoAudioSourceProvider.placeholderByteCount)
+        let placeholderSize = 181_521
 
         try await write(trackID: 3, requestedQuality: "exhigh", servedQuality: nil,
                         source: .unblock("酷我音乐"), byteCount: placeholderSize, into: cache)
@@ -84,13 +84,6 @@ struct AudioCacheTests {
         #expect(try await cache.fallbackEntry(for: 3, allowsUnblock: true) == nil)
         #expect(try await cache.cachedTrackIDs(allowsUnblock: true) == [4])
         #expect(try await cache.fallbackEntry(for: 4, allowsUnblock: true) != nil)
-    }
-
-    @Test func kuwoPlaceholderLinkIsRecognised() {
-        #expect(KuwoAudioSourceProvider.isPlaceholder(URL(string:
-            "https://kw-bj.kuwo.cn/d95c6e/6af82d4a/nf/resource/n1/69/32/588957081.mp3")!))
-        #expect(!KuwoAudioSourceProvider.isPlaceholder(URL(string:
-            "https://kw-lv.kuwo.cn/85a435/6af82d42/resource/30106/trackmedia/M500001RklfW32eAAv.mp3")!))
     }
 
     @Test func cacheUsageDeletesPartialFilesLeftByAnEarlierRun() async throws {
