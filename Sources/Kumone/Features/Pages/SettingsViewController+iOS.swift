@@ -426,7 +426,7 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             glassTransparencyRow(),
             caption("glassTransparencyCaption",
                     String(localized: "控制全 App 液态玻璃的透明程度：底栏、悬浮播放条、设置卡片等同步变化；越透底下内容越清晰，描边高光会同步增强保证可读")),
-            SettingsRow(id: "glassTransparencyReset", title: String(localized: "恢复默认透明度（92%）"),
+            SettingsRow(id: "glassTransparencyReset", title: String(localized: "恢复默认透明度（96%）"),
                         kind: .button(destructive: false, busy: false) {
                             settings.glassTransparency = SettingsManager.defaultGlassTransparency
                         }),
@@ -960,8 +960,8 @@ final class SettingsSliderView: UIView {
         case .ambientIntensity:
             settings.mainWindowAmbientBackgroundIntensity = (Double(slider.value) * 10).rounded() / 10
         case .glassTransparency:
-            // 5% 步进，拖动时全 App 玻璃实时跟随。
-            settings.glassTransparency = (Double(slider.value) * 20).rounded() / 20
+            // 2% 步进（范围放宽到极透端可细调），拖动时全 App 玻璃实时跟随。
+            settings.glassTransparency = (Double(slider.value) * 50).rounded() / 50
         case .backgroundOpacity:
             settings.customBackgroundOpacity = (Double(slider.value) * 20).rounded() / 20
         case .backgroundBlur:

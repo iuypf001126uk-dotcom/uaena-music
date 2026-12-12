@@ -473,12 +473,12 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(glassRippleEnabled, forKey: Keys.glassRipple) }
     }
 
-    /// 全局液态玻璃透明度：0 最实（磨砂）、1 最透。默认 0.92——比用户
+    /// 全局液态玻璃透明度：0 最实（磨砂）、1 最透。默认 0.96——比用户
     /// 视频还透、接近清玻璃：底下卡片文字图片明显透出，只靠边缘高光 +
     /// 轻微模糊 + 文字对比可读，不要粉白实心。玻璃材质公式随该值单调
     /// 变透（GlassSurfaceView：材质 alpha 与填充 alpha 均随 t 增大而减小）。
     nonisolated static let glassTransparencyRange = 0.0...1.0
-    nonisolated static let defaultGlassTransparency = 0.92
+    nonisolated static let defaultGlassTransparency = 0.96
 
     nonisolated static func normalizedGlassTransparency(_ value: Double) -> Double {
         guard value.isFinite else { return defaultGlassTransparency }

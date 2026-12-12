@@ -225,9 +225,9 @@ final class GlassSurfaceView: UIView {
     private func applyTransparency() { applyTransparency(SettingsManager.shared.glassTransparency) }
 
     private func applyTransparency(_ t: Double) {
-        effectView.alpha = CGFloat(1 - 0.86 * t)
+        effectView.alpha = CGFloat(1 - 0.94 * t)
         let dark = traitCollection.userInterfaceStyle == .dark
-        let tintAlpha = CGFloat(0.008 + 0.34 * (1 - t))
+        let tintAlpha = CGFloat(0.003 + 0.26 * (1 - t))
         tintView.backgroundColor = dark
             ? UIColor(red: 0.78, green: 0.70, blue: 1.0, alpha: tintAlpha * 0.55)
             : UIColor.white.withAlphaComponent(tintAlpha)
@@ -297,8 +297,8 @@ enum GlassStyle {
                 UserDefaults.standard.object(forKey: "settings.glassTransparency") as? Double
                     ?? SettingsManager.defaultGlassTransparency)
             return traits.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(CGFloat(0.16 - 0.12 * t))
-                : UIColor.white.withAlphaComponent(CGFloat(0.36 - 0.35 * t))
+                ? UIColor.white.withAlphaComponent(CGFloat(0.11 - 0.09 * t))
+                : UIColor.white.withAlphaComponent(CGFloat(0.27 - 0.26 * t))
         }
     }
 

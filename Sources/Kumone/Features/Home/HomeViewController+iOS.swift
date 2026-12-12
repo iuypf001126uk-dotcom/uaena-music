@@ -436,12 +436,33 @@ private final class HomeSkeletonView: UIView {
     }
 }
 
+/// 首页玻璃卡透明度：模糊层 alpha 跟随全局滑杆（此前首页卡不跟随、
+/// 模糊全不透明，用户嫌不够透）。填充只留极淡白雾，可读性靠描边
+/// 高光 + 文字阴影，不靠加厚底色。
+@MainActor
+private func followGlassTransparency(blur: UIVisualEffectView, into bag: inout CancellableBag) {
+    SettingsManager.shared.$glassTransparency
+        .sinkDistinctOnMain { [weak blur] t in blur?.alpha = CGFloat(1 - 0.92 * t) }
+        .store(in: &bag)
+}
+
+@MainActor
+private func addTextShadow(_ labels: [UILabel]) {
+    for label in labels {
+        label.layer.shadowColor = UIColor.black.cgColor
+        label.layer.shadowOpacity = 0.18
+        label.layer.shadowRadius = 3
+        label.layer.shadowOffset = CGSize(width: 0, height: 1)
+    }
+}
+
 /// 听歌模式入口胶囊：高透明玻璃（超薄模糊+白雾+高光描边），
 /// 单色图标加文字，无彩色填充——克制高级，不抢封面货架。
 private final class ModeTileCell: UICollectionViewCell {
     static let reuseIdentifier = "ModeTileCell"
     private let icon = UIImageView()
     private let label = UILabel()
+    private var bag = CancellableBag()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -449,8 +470,8 @@ private final class ModeTileCell: UICollectionViewCell {
         contentView.layer.cornerCurve = .continuous
         contentView.clipsToBounds = true
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
-        contentView.backgroundColor = UIColor.white.withAlphaComponent(0.10)
+        contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.60).cgColor
+        contentView.backgroundColor = UIColor.white.withAlphaComponent(0.04)
         let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
         blur.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(blur)
@@ -460,11 +481,13 @@ private final class ModeTileCell: UICollectionViewCell {
             blur.topAnchor.constraint(equalTo: contentView.topAnchor),
             blur.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
+        followGlassTransparency(blur: blur, into: &bag)
         icon.tintColor = .label
         icon.contentMode = .center
         label.font = .systemFont(ofSize: 14, weight: .medium)
         label.textColor = .label
         label.lineBreakMode = .byTruncatingTail
+        addTextShadow([label])
         let stack = UIStackView(arrangedSubviews: [icon, label])
         stack.axis = .horizontal
         stack.spacing = 7
@@ -500,6 +523,7 @@ private final class HomeSongRowCell: UICollectionViewCell {
     private let artistLabel = UILabel()
     private let durationLabel = UILabel()
     private var songID: String?
+    private var bag = CancellableBag()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -507,8 +531,8 @@ private final class HomeSongRowCell: UICollectionViewCell {
         contentView.layer.cornerRadius = 18
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
-        contentView.backgroundColor = UIColor.white.withAlphaComponent(0.10)
+        contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.60).cgColor
+        contentView.backgroundColor = UIColor.white.withAlphaComponent(0.04)
         contentView.clipsToBounds = true
         let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
         blur.translatesAutoresizingMaskIntoConstraints = false
@@ -519,6 +543,8 @@ private final class HomeSongRowCell: UICollectionViewCell {
             blur.topAnchor.constraint(equalTo: contentView.topAnchor),
             blur.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
+        followGlassTransparency(blur: blur, into: &bag)
+        addTextShadow([titleLabel, artistLabel, durationLabel])
         cover.shape = .rounded(10)
         cover.placeholderSymbolPointSize = 14
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
