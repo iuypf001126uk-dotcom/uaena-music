@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## 0.5.26 - 2026-12-13
+
+### Fixed
+
+- **Stray square on the now-playing page**: the fluid background's breathing animation drove the blurred-cover layer's scale around 0 instead of 1, shrinking the full-page cover into a small square floating mid-screen; it now breathes around 1.
+
+---
+
+### 修复
+
+- **播放页中间的小方块**：流动背景的呼吸动画把模糊封面层的缩放写成了绕 0 变化而不是绕 1，整页封面被缩成屏幕中间一个小方块；现改为绕 1 呼吸。
+
 ## 0.5.25 - 2026-12-13
 
 ### Added

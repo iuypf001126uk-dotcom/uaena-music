@@ -68,12 +68,13 @@ final class NowPlayingBackdropView: UIView {
     private func installFlowAnimations() {
         for layer in [artworkLayer, flowGlowA, flowGlowB] { layer.removeAllAnimations() }
         guard window != nil, !UIAccessibility.isReduceMotionEnabled, bounds.width > 0 else { return }
-        func drift(_ layer: CALayer, _ keyPath: String, _ amplitude: Double, _ period: Double, cosine: Bool = false) {
+        func drift(_ layer: CALayer, _ keyPath: String, _ amplitude: Double, _ period: Double,
+                   base: Double = 0, cosine: Bool = false) {
             let steps = 48
             let animation = CAKeyframeAnimation(keyPath: keyPath)
             animation.values = (0...steps).map { step -> Double in
                 let phase = Double(step) / Double(steps) * 2 * .pi
-                return amplitude * (cosine ? cos(phase) : sin(phase))
+                return base + amplitude * (cosine ? cos(phase) : sin(phase))
             }
             animation.duration = period
             animation.repeatCount = .infinity
@@ -81,7 +82,9 @@ final class NowPlayingBackdropView: UIView {
             animation.isRemovedOnCompletion = false
             layer.add(animation, forKey: "flow-\(keyPath)")
         }
-        drift(artworkLayer, "transform.scale", 0.05, 16, cosine: true)
+        // 缩放是绝对值：必须以 1 为基准呼吸。写成 ±0.05 会把整页模糊
+        // 封面缩成屏幕中间一个小方块（0.5.25 真机录屏）。
+        drift(artworkLayer, "transform.scale", 0.05, 16, base: 1, cosine: true)
         drift(artworkLayer, "transform.translation.x", Double(bounds.width) * 0.03, 21)
         drift(flowGlowA, "transform.translation.x", 70, 19)
         drift(flowGlowA, "transform.translation.y", 46, 15, cosine: true)
