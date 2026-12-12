@@ -183,15 +183,20 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                     widthDimension: .fractionalWidth(1), heightDimension: .fractionalHeight(1)))
                 let group = NSCollectionLayoutGroup.vertical(
                     layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
-                                                       heightDimension: .absolute(58)),
+                                                       heightDimension: .absolute(64)),
                     subitems: [item])
                 let list = NSCollectionLayoutSection(group: group)
+                list.interGroupSpacing = 8
                 list.contentInsets = NSDirectionalEdgeInsets(
-                    top: Theme.Layout.sectionHeaderSpacing, leading: Theme.Layout.contentInset,
-                    bottom: 0, trailing: Theme.Layout.contentInset)
+                    top: Theme.Layout.sectionHeaderSpacing, leading: 20,
+                    bottom: 0, trailing: 20)
                 list.boundarySupplementaryItems = [BrowseLayout.header()]
                 shelf = list
-            case .playlists, .albums:
+            case .playlists:
+                shelf = BrowseLayout.shelf(itemWidth: 168,
+                                           height: CoverCardView.rowHeight(for: covers, width: 168)
+                                               ?? CoverCardView.height(width: 168, titleLines: lines, hasSubtitle: true))
+            case .albums:
                 // 新碟上架大封面双列网格（参考截图格局）。
                 let inset = Theme.Layout.contentInset
                 let width = environment.container.effectiveContentSize.width
@@ -260,20 +265,21 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
             let header = collectionView.dequeueReusableSupplementaryView(
                 ofKind: kind, withReuseIdentifier: SectionHeaderView.reuseIdentifier, for: indexPath) as! SectionHeaderView
             let platformSymbol = "music.note"
+            header.horizontalInset = 20
             switch self?.dataSource.sectionIdentifier(for: indexPath.section) {
             case .features: header.configure(title: String(localized: "专属推荐"), platformSymbol: platformSymbol)
-            case .modes: header.configure(title: String(localized: "听歌模式"))
-            case .playlists: header.configure(title: String(localized: "推荐歌单"), platformSymbol: platformSymbol, showsChevron: true)
-            case .radar: header.configure(title: String(localized: "根据你喜爱的歌曲推荐"), platformSymbol: platformSymbol, showsChevron: true)
-            case .toplists: header.configure(title: String(localized: "近期热播"), platformSymbol: platformSymbol, showsChevron: true)
-            case .albums: header.configure(title: String(localized: "新碟上架"), platformSymbol: platformSymbol, showsChevron: true)
-            case .artists: header.configure(title: String(localized: "推荐歌手"), platformSymbol: platformSymbol, showsChevron: true)
+            case .modes: header.configure(title: String(localized: "听歌模式"), compact: true)
+            case .playlists: header.configure(title: String(localized: "推荐歌单"), platformSymbol: platformSymbol, showsChevron: true, compact: true)
+            case .radar: header.configure(title: String(localized: "根据你喜爱的歌曲推荐"), platformSymbol: platformSymbol, showsChevron: true, compact: true)
+            case .toplists: header.configure(title: String(localized: "近期热播"), platformSymbol: platformSymbol, showsChevron: true, compact: true)
+            case .albums: header.configure(title: String(localized: "新碟上架"), platformSymbol: platformSymbol, showsChevron: true, compact: true)
+            case .artists: header.configure(title: String(localized: "推荐歌手"), platformSymbol: platformSymbol, showsChevron: true, compact: true)
             case .platformShelf(let index):
                 let shelf = self?.model.platformShelves[safe: index]
                 let names = [String(localized: "根据你喜爱的歌曲推荐"), String(localized: "新歌速递"),
                              String(localized: "近期热播"), String(localized: "分地区热门")]
                 header.configure(title: names[safe: index] ?? shelf?.title ?? "",
-                                 platformSymbol: platformSymbol, showsChevron: true)
+                                 platformSymbol: platformSymbol, showsChevron: true, compact: true)
             default: header.configure(title: "")
             }
             return header
@@ -331,9 +337,10 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         // 2026-12-12 用户：「上面这个专属推荐不要，重新排版」——
         // 顶部专属推荐大标题与每日30首大渐变卡整块去掉，直接以
         // 歌曲货架排布；平台切换走点头像，第一位启用账号决定推荐。
-        for (index, shelf) in model.platformShelves.enumerated() {
-            add(.platformShelf(index), shelf.songs.prefix(6).map(Item.platformSong))
-        }
+        // 2026-12-12 首页重做（QQ/Spotify/Apple Music 融合，只借布局）：
+        // 快捷入口宫格 → 歌单大卡货架 → 歌曲货架(4首) → 雷达/榜单
+        // 横滑 → 新歌货架(4首) → 新碟/歌手 → 其余歌曲分区。歌曲不再
+        // 全屏堆叠，封面货架与玻璃歌曲行混排有呼吸感。
         let settings = SettingsManager.shared
         add(.modes, Mode.allCases.filter {
             ($0 != .shazam || settings.showHomeShazam) && ($0 != .stats || settings.showHomeStats)
@@ -341,16 +348,23 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         add(.playlists, model.recommendPlaylists.prefix(8).map {
             .cover(.playlist($0, subtitle: $0.copywriter, titleLines: lines, idPrefix: "home-rec"))
         })
+        func songShelf(_ index: Int) {
+            guard let shelf = model.platformShelves[safe: index] else { return }
+            add(.platformShelf(index), shelf.songs.prefix(4).map(Item.platformSong))
+        }
+        songShelf(0)
         add(.radar, model.radarPlaylists.map { radar in
             .cover(CoverCardModel(id: "radar-\(radar.id)", coverURL: radar.coverURL?.resizedImageURL(384),
                                   title: radar.title, subtitle: radar.subtitle, titleLines: lines,
                                   destination: .radarPlaylist(radar.id), play: .playlist(radar.id)))
         })
         add(.toplists, model.toplists.map { .cover(.toplist($0)) })
+        songShelf(1)
         add(.albums, model.newAlbums.prefix(6).map {
             .cover(.album($0, subtitle: $0.artistName, playable: true, titleLines: lines, idPrefix: "home-album"))
         })
         add(.artists, model.topArtists.map { .artist(ArtistCardModel($0)) })
+        for index in model.platformShelves.indices where index >= 2 { songShelf(index) }
         dataSource.apply(snapshot, animatingDifferences: false)
     }
 
@@ -513,18 +527,39 @@ private final class HomeSongRowCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        cover.shape = .rounded(8)
+        // 高透明液态玻璃卡：超薄模糊+白雾+高光描边，文字不再裸压背景。
+        contentView.layer.cornerRadius = 18
+        contentView.layer.cornerCurve = .continuous
+        contentView.layer.borderWidth = 0.5
+        contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        contentView.backgroundColor = UIColor.white.withAlphaComponent(0.10)
+        contentView.clipsToBounds = true
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(blur)
+        NSLayoutConstraint.activate([
+            blur.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            blur.topAnchor.constraint(equalTo: contentView.topAnchor),
+            blur.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        cover.shape = .rounded(10)
         cover.placeholderSymbolPointSize = 14
-        titleLabel.font = .systemFont(ofSize: 16, weight: .medium)
+        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
-        artistLabel.font = .systemFont(ofSize: 13)
+        artistLabel.font = .systemFont(ofSize: 12.5)
         artistLabel.textColor = .secondaryLabel
         artistLabel.lineBreakMode = .byTruncatingTail
-        durationLabel.font = .systemFont(ofSize: 13)
-        durationLabel.textColor = .tertiaryLabel
+        // 时长固定右侧对齐，等宽数字，不再飘忽与歌名重叠。
+        durationLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
+        durationLabel.textColor = .secondaryLabel
+        durationLabel.textAlignment = .right
+        durationLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        durationLabel.setContentHuggingPriority(.required, for: .horizontal)
         let labels = UIStackView(arrangedSubviews: [titleLabel, artistLabel])
         labels.axis = .vertical
         labels.spacing = 2
+        labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let row = UIStackView(arrangedSubviews: [cover, labels, durationLabel])
         row.axis = .horizontal
         row.alignment = .center
@@ -532,12 +567,13 @@ private final class HomeSongRowCell: UICollectionViewCell {
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
         NSLayoutConstraint.activate([
-            cover.widthAnchor.constraint(equalToConstant: 46),
-            cover.heightAnchor.constraint(equalToConstant: 46),
-            row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            cover.widthAnchor.constraint(equalToConstant: 44),
+            cover.heightAnchor.constraint(equalToConstant: 44),
+            durationLabel.widthAnchor.constraint(equalToConstant: 40),
+            row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button

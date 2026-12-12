@@ -166,6 +166,7 @@ final class SectionHeaderView: UICollectionReusableView {
     private let titleLabel = UILabel()
     private let chevron = UIImageView()
     private let accessoryButton = UIButton(type: .system)
+    private var compact = false
     private var action: (() -> Void)?
     private var accessoryAction: (() -> Void)?
     /// Horizontal inset of the title (the section's own inset when the header
@@ -204,13 +205,19 @@ final class SectionHeaderView: UICollectionReusableView {
 
     func configure(title: String, action: (() -> Void)? = nil, platformSymbol: String? = nil,
                    showsChevron: Bool = false,
-                   accessory: (title: String, identifier: String?, action: () -> Void)? = nil) {
+                   accessory: (title: String, identifier: String?, action: () -> Void)? = nil,
+                   compact: Bool = false) {
+        self.compact = compact
         platformIcon.isHidden = platformSymbol == nil
         platformIcon.image = platformSymbol.flatMap {
             UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
         }
         titleLabel.text = title
-        titleLabel.font = Self.titleFont
+        // 首页精致分区标题：固定 17pt semibold，不随大字号占满屏。
+        titleLabel.font = compact ? .systemFont(ofSize: 17, weight: .semibold) : Self.titleFont
+        chevron.image = UIImage(systemName: "chevron.right",
+                                withConfiguration: UIImage.SymbolConfiguration(pointSize: compact ? 10 : 13, weight: .semibold))
+        chevron.tintColor = compact ? .secondaryLabel : .systemRed
         self.action = action
         chevron.isHidden = action == nil && !showsChevron
         titleButton.isHidden = action == nil
