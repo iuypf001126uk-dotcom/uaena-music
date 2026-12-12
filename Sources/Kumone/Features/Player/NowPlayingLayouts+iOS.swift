@@ -141,6 +141,9 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
     private let scrubber = NowPlayingScrubberView()
     private let transport = NowPlayingCompactTransportRow(minimal: false)
     private let secondary = NowPlayingSecondaryControlsRow()
+    /// Coda 面板切换思路：封面/歌词/评论/列表玻璃分段，一眼可达，
+    /// 不再只靠左右滑发现评论页。
+    private let panelSwitch = UISegmentedControl(items: ["封面", "歌词", "评论", "列表"])
     private var turntable: TurntableView?
     private var artworkSize: NSLayoutConstraint!
     private var miniLyricsHeight: NSLayoutConstraint!
@@ -156,11 +159,21 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         // 底部按 Apple Music 排版：进度条→居中音质徽标→控制钮→
         // 音量横条常显→底行图标（歌词/隔空/音效/音源/K歌/音量/列表），
         // 不再套七钮大胶囊（2026-12-12 真机反馈旧样子没变）。
-        let controls = UIStackView(arrangedSubviews: [scrubber, qualityBadge, transport, volumeRow, secondary])
+        let controls = UIStackView(arrangedSubviews: [scrubber, qualityBadge, transport, volumeRow, panelSwitch, secondary])
         controls.axis = .vertical
         controls.spacing = 8
         controls.setCustomSpacing(2, after: scrubber)
         controls.setCustomSpacing(4, after: transport)
+        panelSwitch.selectedSegmentIndex = 0
+        panelSwitch.selectedSegmentTintColor = UIColor.white.withAlphaComponent(0.32)
+        panelSwitch.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        panelSwitch.setTitleTextAttributes([.foregroundColor: UIColor.white.withAlphaComponent(0.85),
+                                            .font: UIFont.systemFont(ofSize: 13, weight: .semibold)], for: .normal)
+        panelSwitch.setTitleTextAttributes([.foregroundColor: UIColor.white,
+                                            .font: UIFont.systemFont(ofSize: 13, weight: .bold)], for: .selected)
+        panelSwitch.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        panelSwitch.accessibilityIdentifier = "nowPlayingPanelSwitch"
+        panelSwitch.addAction(UIAction { [weak self] _ in self?.panelSwitchChanged() }, for: .valueChanged)
         controls.accessibilityIdentifier = "immersiveControls"
         for view in [header, middle, controls] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -226,6 +239,13 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         ])
 
         miniLyrics.addAction(UIAction { [weak self] _ in self?.host?.setPage(lyrics: true, queue: false) }, for: .touchUpInside)
+        // 封面左右滑切歌（Coda NowPlayingArtworkSwipe 思路独立实现）：
+        // 左滑下一首、右滑上一首，只在封面页生效，不抢歌词/评论滑动。
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(artworkSwiped(_:)))
+            swipe.direction = direction
+            expanded.addGestureRecognizer(swipe)
+        }
         miniLyrics.onPreferredHeightChange = { [weak self] in self?.setNeedsLayout() }
         if isVinyl {
             installTurntable()
@@ -268,6 +288,34 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
 
     override var volumeButton: UIView? { secondary.volume }
 
+    @objc private func artworkSwiped(_ gesture: UISwipeGestureRecognizer) {
+        guard showsExpanded else { return }
+        NowPlayingFeedback.tap()
+        if gesture.direction == .left { player.next() } else { player.previous() }
+    }
+
+    private func panelSwitchChanged() {
+        guard let host else { return }
+        switch panelSwitch.selectedSegmentIndex {
+        case 1:
+            host.setPage(lyrics: true, queue: false)
+            pager.showLyricsPage()
+        case 2:
+            host.setPage(lyrics: true, queue: false)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if !self.pager.showComments() {
+                    ToastCenter.shared.show(String(localized: "这首歌暂无评论，或评论滑动已在设置里关闭"))
+                    self.panelSwitch.selectedSegmentIndex = 1
+                }
+            }
+        case 3:
+            host.setPage(lyrics: host.showsLyrics, queue: true)
+        default:
+            host.setPage(lyrics: false, queue: false)
+        }
+    }
+
     private func show(_ track: Track?) {
         header.meta.show(track)
         expandedMeta.show(track)
@@ -283,6 +331,9 @@ final class NowPlayingImmersiveLayout: NowPlayingLayoutView {
         let expandedShown = showsExpanded
         secondary.apply(showsLyrics: host.showsLyrics, showsQueue: host.showsQueue, showsVolume: host.showsVolume)
         pager.isShown = host.showsLyrics && !host.showsQueue
+        if panelSwitch.selectedSegmentIndex != 2 || !host.showsLyrics {
+            panelSwitch.selectedSegmentIndex = host.showsQueue ? 3 : (host.showsLyrics ? 1 : 0)
+        }
         let changes = {
             self.expanded.alpha = expandedShown ? 1 : 0
             self.queue.alpha = host.showsQueue ? 1 : 0
@@ -488,6 +539,13 @@ final class NowPlayingClassicCompactLayout: NowPlayingLayoutView {
             miniLyrics.bottomAnchor.constraint(equalTo: cover.bottomAnchor),
         ])
         miniLyrics.addAction(UIAction { [weak self] _ in self?.host?.setPage(lyrics: true, queue: false) }, for: .touchUpInside)
+        // 封面左右滑切歌（Coda NowPlayingArtworkSwipe 思路独立实现）：
+        // 左滑下一首、右滑上一首，只在封面页生效，不抢歌词/评论滑动。
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(artworkSwiped(_:)))
+            swipe.direction = direction
+            expanded.addGestureRecognizer(swipe)
+        }
         secondary.lyrics.addAction(UIAction { [weak self] _ in
             guard let host = self?.host else { return }
             host.setPage(lyrics: !host.showsLyrics, queue: false)
@@ -821,6 +879,12 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
         lyricsTopToSwitch.isActive = true
         columnSwitch.onChange = { [weak self] page in self?.setShowsComments(page == .comments, animated: true) }
 
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(regularArtworkSwiped(_:)))
+            swipe.direction = direction
+            artwork.addGestureRecognizer(swipe)
+        }
+        artwork.isUserInteractionEnabled = true
         if settings.nowPlayingMode == .vinyl { installTurntable(in: stack) }
         controls.soundEffects.onOpenEqualizer = { [weak self] in self?.host?.openSoundEffects() }
 
@@ -838,6 +902,11 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func regularArtworkSwiped(_ gesture: UISwipeGestureRecognizer) {
+        NowPlayingFeedback.tap()
+        if gesture.direction == .left { player.next() } else { player.previous() }
+    }
 
     private func show(_ track: Track?) {
         meta.show(track)

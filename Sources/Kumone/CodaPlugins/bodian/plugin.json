@@ -5,7 +5,7 @@
     "zh-Hans": "波点音乐",
     "en": "Bodian Music"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "coda-plugins",
   "description": {
     "zh-Hans": "接入波点音乐，支持扫码登录、曲库与歌单管理、搜索、首页推荐、排行榜与发现浏览。按登录账号权限支持标准至 Hi-Res、臻品音质、臻品全景声及臻品母带播放，并提供逐字歌词与评论。请求签名与登录流程移植自 bodian-music-api（AGPL-3.0）。",

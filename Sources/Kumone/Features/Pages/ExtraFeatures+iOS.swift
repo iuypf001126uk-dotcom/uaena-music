@@ -226,6 +226,11 @@ enum ListeningStatsStore {
         var artist: String
         var duration: Double
         var date: Date
+        /// 实际收听秒数（切歌时回填；旧记录无此字段按整曲估算）。
+        var actualSeconds: Double?
+        var trackID: Int?
+        /// 报告聚合用：有实际秒数用实际，否则整曲估算。
+        var effectiveDuration: Double { actualSeconds.map { min($0, duration > 0 ? duration : $0) } ?? duration }
     }
 
     private static let lock = NSLock()
@@ -242,11 +247,23 @@ enum ListeningStatsStore {
 
     /// 记录一次播放（Track 版，优先用这个）。
     static func record(_ track: Track, duration: Double) {
-        record(trackTitle: track.name, artist: track.artistNames, duration: duration)
+        record(trackTitle: track.name, artist: track.artistNames, duration: duration, trackID: track.id)
+    }
+
+    /// 切歌时回填上一首实际收听秒数，避免跳过/试听也算满整曲。
+    static func finishLast(actualSeconds: Double) {
+        guard actualSeconds > 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var entries = loadLocked()
+        guard var last = entries.last, last.actualSeconds == nil else { return }
+        last.actualSeconds = actualSeconds
+        entries[entries.count - 1] = last
+        saveLocked(entries)
     }
 
     /// 记录一次播放（字段版，供非 Track 来源使用）。
-    static func record(trackTitle: String, artist: String, duration: Double) {
+    static func record(trackTitle: String, artist: String, duration: Double, trackID: Int? = nil) {
         let title = trackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         lock.lock()
@@ -255,7 +272,7 @@ enum ListeningStatsStore {
         entries.append(Entry(title: title,
                              artist: artist.trimmingCharacters(in: .whitespacesAndNewlines),
                              duration: max(0, duration),
-                             date: Date()))
+                             date: Date(), actualSeconds: nil, trackID: trackID))
         if entries.count > maxEntries {
             entries.removeFirst(entries.count - maxEntries)
         }
@@ -294,6 +311,10 @@ enum ListeningStatsStore {
 final class ListeningStatsViewController: UIViewController {
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
+    /// 听歌报告周期：周 / 月 / 年 / 全部（0.5.25）。
+    private var periodIndex = 3
+    private let periodControl = UISegmentedControl(
+        items: ["本周", "本月", "本年", "全部"])
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -316,8 +337,20 @@ final class ListeningStatsViewController: UIViewController {
             stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -16),
         ])
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: "清空", style: .plain, target: self, action: #selector(clearTapped))
+        periodControl.selectedSegmentIndex = periodIndex
+        periodControl.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.periodIndex = self.periodControl.selectedSegmentIndex
+            self.render()
+        }, for: .valueChanged)
+        navigationItem.titleView = periodControl
+        navigationItem.rightBarButtonItems = [
+            UIBarButtonItem(title: "清空", style: .plain,
+                            target: self, action: #selector(clearTapped)),
+            UIBarButtonItem(image: UIImage(systemName: "square.and.arrow.up"),
+                            style: .plain, target: self,
+                            action: #selector(shareReportTapped)),
+        ]
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -337,9 +370,28 @@ final class ListeningStatsViewController: UIViewController {
         present(alert, animated: true)
     }
 
+    private func periodEntries() -> [ListeningStatsStore.Entry] {
+        let all = ListeningStatsStore.allEntries()
+        let calendar = Calendar.current
+        let now = Date()
+        let start: Date?
+        switch periodIndex {
+        case 0: start = calendar.dateInterval(of: .weekOfYear, for: now)?.start
+        case 1: start = calendar.dateInterval(of: .month, for: now)?.start
+        case 2: start = calendar.dateInterval(of: .year, for: now)?.start
+        default: start = nil
+        }
+        guard let start else { return all }
+        return all.filter { $0.date >= start }
+    }
+
+    private var periodName: String {
+        ["本周", "本月", "本年", "全部时间"][min(max(periodIndex, 0), 3)]
+    }
+
     private func render() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let entries = ListeningStatsStore.allEntries()
+        let entries = periodEntries()
         guard !entries.isEmpty else {
             let card = makeCard(title: "还没有听歌记录")
             let hint = extraMakeLabel(
@@ -351,14 +403,20 @@ final class ListeningStatsViewController: UIViewController {
             return
         }
 
-        let totalDuration = entries.reduce(0) { $0 + $1.duration }
-        let summary = makeCard(title: "总览")
+        let totalDuration = entries.reduce(0) { $0 + $1.effectiveDuration }
+        let summary = makeCard(title: "听歌报告 · \(periodName)")
         let summaryText = extraMakeLabel(
-            "总播放次数：\(entries.count) 次\n总时长：\(extraFormatDuration(totalDuration))",
+            "总播放次数：\(entries.count) 次\n总时长：\(extraFormatDuration(totalDuration))\n最长连续听歌：\(longestStreakDays(entries)) 天",
             size: 16, weight: .semibold)
         summary.contentView.addSubview(summaryText)
         pin(summaryText, in: summary.contentView, top: 44)
         stack.addArrangedSubview(summary)
+        stack.addArrangedSubview(makeRankCard(
+            title: "听歌趋势（按天）",
+            rows: trendRows(entries)))
+        stack.addArrangedSubview(makeRankCard(
+            title: "听歌时段",
+            rows: timeOfDayRows(entries)))
 
         stack.addArrangedSubview(makeRankCard(
             title: "常听歌手 Top 5",
@@ -380,6 +438,100 @@ final class ListeningStatsViewController: UIViewController {
         recent.contentView.addSubview(recentLabel)
         pin(recentLabel, in: recent.contentView, top: 44)
         stack.addArrangedSubview(recent)
+    }
+
+    private func longestStreakDays(_ entries: [ListeningStatsStore.Entry]) -> Int {
+        let calendar = Calendar.current
+        let days = Set(entries.map { calendar.startOfDay(for: $0.date) }).sorted()
+        var best = 0
+        var current = 0
+        var previous: Date?
+        for day in days {
+            if let previous,
+               calendar.dateComponents([.day], from: previous, to: day).day == 1 {
+                current += 1
+            } else {
+                current = 1
+            }
+            best = max(best, current)
+            previous = day
+        }
+        return best
+    }
+
+    private func trendRows(_ entries: [ListeningStatsStore.Entry]) -> [String] {
+        let calendar = Calendar.current
+        var byDay: [Date: (count: Int, duration: Double)] = [:]
+        for entry in entries {
+            let day = calendar.startOfDay(for: entry.date)
+            byDay[day, default: (0, 0)].count += 1
+            byDay[day, default: (0, 0)].duration += entry.effectiveDuration
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd"
+        return byDay.sorted { $0.key > $1.key }.prefix(14).map { day, value in
+            "\(formatter.string(from: day)) · \(value.count) 次 · \(extraFormatDuration(value.duration))"
+        }
+    }
+
+    private func timeOfDayRows(_ entries: [ListeningStatsStore.Entry]) -> [String] {
+        let buckets = [("凌晨 0–6 点", 0..<6), ("上午 6–12 点", 6..<12),
+                       ("下午 12–18 点", 12..<18), ("晚上 18–24 点", 18..<24)]
+        return buckets.map { name, range in
+            let count = entries.filter {
+                range.contains(Calendar.current.component(.hour, from: $0.date))
+            }.count
+            return "\(name)：\(count) 次"
+        }
+    }
+
+    /// 生成听歌报告分享卡图片并调起系统分享（纯本地渲染）。
+    @objc private func shareReportTapped() {
+        let entries = periodEntries()
+        guard !entries.isEmpty else {
+            let alert = UIAlertController(title: "还没有听歌记录",
+                message: "播放几首歌之后再生成报告分享卡。", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        let totalDuration = entries.reduce(0) { $0 + $1.effectiveDuration }
+        let topArtist = topRows(entries.map {
+            $0.artist.isEmpty ? "未知歌手" : $0.artist }, limit: 1).first ?? ""
+        let topSong = topRows(entries.map { $0.title }, limit: 1).first ?? ""
+        let size = CGSize(width: 750, height: 1000)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            let colors = [UIColor(red: 0.85, green: 0.15, blue: 0.25, alpha: 1).cgColor,
+                          UIColor(red: 0.45, green: 0.10, blue: 0.55, alpha: 1).cgColor]
+            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                      colors: colors as CFArray, locations: [0, 1])!
+            context.cgContext.drawLinearGradient(
+                gradient, start: .zero,
+                end: CGPoint(x: size.width, y: size.height), options: [])
+            let lines: [(String, CGFloat, UIFont.Weight)] = [
+                ("Uaena Music 听歌报告", 44, .bold),
+                (periodName, 30, .semibold),
+                ("播放 \(entries.count) 次 · \(extraFormatDuration(totalDuration))", 34, .semibold),
+                ("最长连续听歌 \(longestStreakDays(entries)) 天", 28, .regular),
+                ("常听歌手 \(topArtist)", 28, .regular),
+                ("常听歌曲 \(topSong)", 28, .regular),
+            ]
+            var y: CGFloat = 110
+            for (text, fontSize, weight) in lines {
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: fontSize, weight: weight),
+                    .foregroundColor: UIColor.white,
+                ]
+                (text as NSString).draw(
+                    in: CGRect(x: 60, y: y, width: size.width - 120, height: 90),
+                    withAttributes: attributes)
+                y += fontSize + 42
+            }
+        }
+        let activity = UIActivityViewController(
+            activityItems: [image], applicationActivities: nil)
+        activity.popoverPresentationController?.sourceView = view
+        present(activity, animated: true)
     }
 
     private func topRows(_ values: [String], limit: Int) -> [String] {

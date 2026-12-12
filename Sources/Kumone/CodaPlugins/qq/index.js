@@ -738,6 +738,30 @@ module.exports.activate = function (coda) {
     return out;
   }
 
+  /** Text of a playlist introduction: line breaks and entities arrive as HTML. */
+  function plainText(v) {
+    return str(v).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Math.min(parseInt(n, 10), 0x10ffff)))
+      .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim();
+  }
+
+  /** Who made a playlist, how often it was played and its introduction, under each endpoint's names. */
+  function playlistCredits(item) {
+    const out = {};
+    if (!isObj(item)) return out;
+    const creator = isObj(item.creator) ? item.creator : {};
+    const text = (values) => values.map((v) => str(v).trim()).find(Boolean) || '';
+    const name = text([creator.nick, creator.name, item.nickname, item.nick, item.host_nick, item.hostname, item.creator_name]);
+    if (name) out.creatorName = name;
+    const avatar = [creator.avatar, creator.headurl, item.headurl, item.avatar].map(normalizedQQImageURL).find(Boolean);
+    if (avatar) out.creatorAvatarUrl = avatar;
+    const played = [item.play_cnt, item.listennum, item.listen_num, item.visitnum, item.playcnt].map(int).find((n) => n > 0);
+    if (played) out.playCount = played;
+    const description = plainText(item.desc);
+    if (description) out.description = description;
+    return out;
+  }
+
   function mapDissPlaylist(item) {
     if (!isObj(item)) return null;
     const rawName = str(firstDef(item.dirName, item.diss_name, item.dissname, item.name, item.title, item.dissName));
@@ -763,7 +787,7 @@ module.exports.activate = function (coda) {
     const count = int(firstDef(item.songNum, item.song_cnt, item.songnum, item.total_song_num, item.song_count));
     const data = {};
     if (dirid > 0) data.qqDirectoryID = dirid;
-    const out = { id: String(id), title: trimmed, trackCount: count, data: data };
+    const out = Object.assign({ id: String(id), title: trimmed, trackCount: count, data: data }, playlistCredits(item));
     if (cover) out.coverUrl = cover;
     return out;
   }
@@ -1813,7 +1837,7 @@ module.exports.activate = function (coda) {
     return data.v_playlist;
   }
 
-  async function ownedSongs(tid, dirID, limit, cred) {
+  async function ownedSongs(tid, dirID, limit, cred, credits) {
     const result = [], seen = new Set();
     let offset = 0;
     const lim = limit || 100000;
@@ -1823,6 +1847,7 @@ module.exports.activate = function (coda) {
         userinfo: true, orderlist: true, enc_host_uin: cred.encryptedID,
       }, cred);
       if (!Array.isArray(data.songlist)) throw fail('invalid-response', 'QQ Music owned playlist songs');
+      if (credits && !offset) Object.assign(credits, playlistCredits(data.dirinfo));
       const page = data.songlist.map((r) => mapSong(unwrapQQSong(r))).filter((s) => s && !seen.has(s.id));
       for (const s of page) { seen.add(s.id); result.push(s); }
       offset += data.songlist.length;
@@ -1897,11 +1922,12 @@ module.exports.activate = function (coda) {
     return playlists;
   }
 
-  async function playlistSongs(listID, ownedDirID) {
+  /** `credits`, when given, receives what the answers say about the list itself. */
+  async function playlistSongs(listID, ownedDirID, credits) {
     if (listID === LIKED_PLAYLIST_ID) return favoriteSongs();
     if (ownedDirID && ownedDirID >= 1 && ownedDirID < 200) {
       const cred = await libraryCredential();
-      if (cred && cred.encryptedID) return ownedSongs(listID, ownedDirID, 100000, cred);
+      if (cred && cred.encryptedID) return ownedSongs(listID, ownedDirID, 100000, cred, credits);
     }
     const ck = isLoggedIn() ? makeCookieHeader(cookies, false) : '';
     const loginUins = isLoggedIn() ? playlistIdentityCandidates() : ['0'];
@@ -1913,7 +1939,10 @@ module.exports.activate = function (coda) {
         const list = Array.isArray(json.cdlist) && isObj(json.cdlist[0]) && Array.isArray(json.cdlist[0].songlist) ? json.cdlist[0].songlist : [];
         if (list.length) {
           first = list.slice(0, pageSize).map((item) => mapSong(isObj(item.track_info) ? item.track_info : item)).filter(Boolean);
-          if (first.length) break;
+          if (first.length) {
+            if (credits) Object.assign(credits, playlistCredits(json.cdlist[0]));
+            break;
+          }
         }
       } catch (_) {}
     }
@@ -1970,7 +1999,8 @@ module.exports.activate = function (coda) {
     return hit.id;
   }
 
-  async function albumSongs(mid) {
+  /** `info`, when given, receives the album's release day, which its songs carry. */
+  async function albumSongs(mid, info) {
     const cleanMid = normalizedAlbumMID(mid);
     const result = [], seen = new Set();
     let begin = 0;
@@ -1978,6 +2008,11 @@ module.exports.activate = function (coda) {
       const data = await operation('music.musichallAlbum.AlbumSongList', 'GetAlbumSongList', { albumMid: cleanMid, begin: begin, num: 100, order: 2 });
       const list = Array.isArray(data.songList) ? data.songList : (Array.isArray(data.songlist) ? data.songlist : null);
       if (!list) throw fail('invalid-response', 'Album song list');
+      if (info && !begin) {
+        const row = list.map((r) => (isObj(r.songInfo) ? r.songInfo : r)).find((r) => isObj(r) && isObj(r.album));
+        const day = row ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(str(row.album.time_public) || str(row.time_public)) : null;
+        if (day && int(day[1]) > 0) info.releaseDate = Date.UTC(int(day[1]), int(day[2]) - 1, int(day[3])) - 8 * 3600000;
+      }
       const fresh = list.map((r) => mapSong(isObj(r.songInfo) ? r.songInfo : r)).filter((s) => s && !seen.has(s.id));
       for (const s of fresh) { seen.add(s.id); result.push(s); }
       begin += list.length;
@@ -2575,28 +2610,31 @@ module.exports.activate = function (coda) {
           const d = isObj(pl.data) ? pl.data : {};
           const isRadio = pl.type === 'radio' || d._kind === 'radio' || d.isQQRadio === true;
           const isChart = pl.type === 'chart' || d._kind === 'chart';
+          const credits = {};
           let songs;
           if (isRadio) songs = await radioSongs(id);
           else if (isChart) songs = await topListSongs(id, 100);
-          else songs = await playlistSongs(id, pl.ownerId === uinOf() ? int(d.qqDirectoryID) : 0);
+          else songs = await playlistSongs(id, pl.ownerId === uinOf() ? int(d.qqDirectoryID) : 0, credits);
           let isSubscribed = pl.isSubscribed;
           if (isLoggedIn() && !isChart && !isRadio && id > 0 && !pl.isOwned) {
             try { isSubscribed = await fanStatus('Playlist', 'IsPlaylistFan', String(id), { v_tid: [id] }, requireCollectionCred()); }
             catch (_) {}
           }
           const liked = id === LIKED_PLAYLIST_ID;
-          return { playlist: pl, songs: songs, isLiked: liked, isOwned: liked || pl.isOwned, isSubscribed: isSubscribed };
+          return { playlist: Object.assign({}, pl, credits), songs: songs, isLiked: liked, isOwned: liked || pl.isOwned, isSubscribed: isSubscribed };
         },
         async getAlbumDetail(album) {
-          const songs = await albumSongs(album.id);
+          const info = {};
+          const songs = await albumSongs(album.id, info);
           const lead = albumLeadArtist(album.artist || album.artists, songs);
-          const outAlbum = { id: str(album.id), title: str(album.title || album.name), coverUrl: album.coverUrl };
+          const outAlbum = Object.assign({ id: str(album.id), title: str(album.title || album.name), coverUrl: album.coverUrl }, info);
           if (lead) outAlbum.artists = [lead];
           return { album: outAlbum, songs: songs };
         },
         async getArtistDetail(artist) {
           const mid = await resolvedSingerMID(artist.id, artist.name);
-          const [prof, songs] = await Promise.all([
+          let songCount = 0;
+          const [prof, songs, albumPage] = await Promise.all([
             operation('music.musichallSinger.SingerInfoInter', 'GetSingerDetail', {
               singer_mids: [mid], pic: 1, group_singer: 1, wiki_singer: 1, ex_singer: 1,
             }).catch(() => null),
@@ -2606,6 +2644,7 @@ module.exports.activate = function (coda) {
               while (out.length < 120) {
                 const count = Math.min(100, 120 - out.length);
                 const data = await operation('musichall.song_list_server', 'GetSingerSongList', { singerMid: mid, order: 1, begin: begin, num: count });
+                if (int(data.totalNum) > 0) songCount = int(data.totalNum);
                 if (!Array.isArray(data.songList)) throw fail('invalid-response', 'Singer song list');
                 const fresh = data.songList.map((r) => mapSong(isObj(r.songInfo) ? r.songInfo : r)).filter((s) => s && !seen.has(s.id));
                 for (const s of fresh) { seen.add(s.id); out.push(s); }
@@ -2614,6 +2653,7 @@ module.exports.activate = function (coda) {
               }
               return out;
             })(),
+            operation('music.musichallAlbum.AlbumListServer', 'GetAlbumList', { singerMid: mid, order: 1, begin: 0, num: 1 }).catch(() => null),
           ]);
           const row = prof && Array.isArray(prof.singer_list) ? prof.singer_list[0] : null;
           const basic = isObj(row) && isObj(row.basic_info) && row.basic_info.singer_mid === mid ? row.basic_info : null;
@@ -2623,6 +2663,9 @@ module.exports.activate = function (coda) {
           const cover = (pic && normalizedQQImageURL(pic.pic || pic.big_black)) || artist.coverUrl;
           if (cover) outArtist.coverUrl = cover;
           if (extra && str(extra.desc)) outArtist.description = str(extra.desc);
+          if (extra && str(extra.foreign_name).trim()) outArtist.aliases = [str(extra.foreign_name).trim()];
+          if (songCount > 0) outArtist.songCount = songCount;
+          if (albumPage && int(albumPage.total) > 0) outArtist.albumCount = int(albumPage.total);
           return { artist: outArtist, songs: songs };
         },
         async getArtistAlbums(artist, limit, offset) {

@@ -391,7 +391,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
     private static func rankAggregated(_ songs: [PlatformSong], query: String,
                                        enabled: [MusicPlatform])
         -> (songs: [PlatformSong], alternates: [String: [MusicPlatform]]) {
-        let priority: [MusicPlatform: Int] = [.qq: 0, .kugou: 1, .bodian: 2, .qishui: 3, .netease: 4]
+        // 代表来源先服从用户在账号管理里的启用顺序，旧固定顺序只作平局兜底。
+        var priority: [MusicPlatform: Int] = [.qq: 10, .kugou: 11, .bodian: 12, .qishui: 13, .netease: 14]
+        for (index, platform) in enabled.enumerated() { priority[platform] = index }
         var rankInPlatform: [String: Int] = [:]
         var counters: [MusicPlatform: Int] = [:]
         for song in songs {
@@ -403,7 +405,26 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
                 .trimmingCharacters(in: .whitespaces) ?? artist
         }
         func normalize(_ text: String) -> String {
-            text.lowercased().filter { !$0.isWhitespace && !"（）()【】[]·-—_".contains($0) }
+            // 全半角/重音折叠 + 去空白标点；feat. 尾巴不参与同曲判定。
+            var folded = text.folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: .current)
+            for marker in ["feat.", "feat ", "featuring", "ft."] {
+                if let range = folded.range(of: marker) {
+                    folded = String(folded[..<range.lowerBound])
+                }
+            }
+            return folded.filter {
+                !$0.isWhitespace && !"（）()【】[]·-—_.,'\"".contains($0)
+            }
+        }
+        /// 版本签名：Live/伴奏/Remix 等是不同录音，不与原版合并；
+        /// 翻唱/合唱同样分开，避免把别人的版本吞掉。
+        func versionSignature(_ title: String) -> String {
+            let lowered = title.lowercased()
+            let markers = ["live", "现场", "伴奏", "remix", "翻唱", "合唱",
+                           "dj", "消音", "片段", "instrumental", "karaoke"]
+            return markers.filter { lowered.contains($0) }.joined(separator: "+")
         }
         let q = normalize(query)
         func score(_ song: PlatformSong) -> Int {
@@ -427,8 +448,25 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         }
         var groups: [String: [PlatformSong]] = [:]
         for song in songs {
-            let key = normalize(song.title) + "|" + normalize(primaryArtist(song.artist))
-            groups[key, default: []].append(song)
+            // 同名同歌手还要版本签名一致、时长差在 6 秒内才算同曲；
+            // 时长未知（0）时不卡时长，归入同组。
+            let baseKey = normalize(song.title) + "|"
+                + normalize(primaryArtist(song.artist))
+                + "|" + versionSignature(song.title)
+            var placed = false
+            for key in groups.keys where key.hasPrefix(baseKey + "|") {
+                if let representative = groups[key]?.first,
+                   representative.durationSeconds == 0
+                    || song.durationSeconds == 0
+                    || abs(representative.durationSeconds - song.durationSeconds) <= 6 {
+                    groups[key, default: []].append(song)
+                    placed = true
+                    break
+                }
+            }
+            if !placed {
+                groups[baseKey + "|\(song.durationSeconds)", default: []].append(song)
+            }
         }
         var kept: [PlatformSong] = []
         var alternates: [String: [MusicPlatform]] = [:]

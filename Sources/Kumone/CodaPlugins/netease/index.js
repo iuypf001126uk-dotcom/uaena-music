@@ -169,6 +169,9 @@ module.exports.activate = function (coda) {
     if (owner) out.ownerId = owner;
     const creatorName = isObject(p.creator) && typeof p.creator.nickname === 'string' && p.creator.nickname.trim() ? p.creator.nickname.trim() : null;
     if (creatorName) out.creatorName = creatorName;
+    const creatorAvatar = isObject(p.creator) ? firstValid([p.creator.avatarUrl]) : undefined;
+    if (creatorAvatar) out.creatorAvatarUrl = creatorAvatar;
+    if (typeof p.description === 'string' && p.description.trim()) out.description = p.description.trim();
     if (int(p.specialType) === 5) out.isLiked = true;
     if (typeof p.subscribed === 'boolean') out.isSubscribed = p.subscribed;
     return out;
@@ -180,7 +183,12 @@ module.exports.activate = function (coda) {
     const id = idString(a.id);
     if (!id) return null;
     // AlbumSummary names the album's own artist first, else every credit.
-    const artists = isObject(a.artist) && typeof a.artist.name === 'string' ? credits([a.artist]) : credits(a.artists);
+    const rows = isObject(a.artist) && typeof a.artist.name === 'string' ? [a.artist] : list(a.artists).filter(isObject);
+    const artists = credits(rows);
+    artists.forEach((credit, index) => {
+      const picture = artistPicture(rows[index]);
+      if (picture) credit.coverUrl = picture;
+    });
     const out = { id: id, title: str(a.name), artists: artists };
     const coverUrl = firstString(a, ['picUrl', 'cover']);
     if (coverUrl) out.coverUrl = coverUrl;
@@ -191,14 +199,21 @@ module.exports.activate = function (coda) {
   }
   const albums = (rows) => list(rows).map(album).filter(Boolean);
 
+  /** An artist row's picture; rows nested in albums often carry an empty `picUrl` beside a real `img1v1Url`. */
+  const artistPicture = (a) => firstValid([a.picUrl, a.cover, a.avatar, a.img1v1Url]);
+
   function artist(a) {
     if (!isObject(a)) return null;
     const id = idString(a.id);
     if (!id) return null;
     const out = { id: id, name: str(a.name) };
-    const coverUrl = firstString(a, ['picUrl', 'cover', 'avatar', 'img1v1Url']);
+    const coverUrl = artistPicture(a);
     if (coverUrl) out.coverUrl = coverUrl;
     if (typeof a.briefDesc === 'string' && a.briefDesc) out.description = a.briefDesc;
+    const aliases = list(a.alias).map(str).filter(Boolean);
+    if (aliases.length) out.aliases = aliases;
+    if (int(a.musicSize) > 0) out.songCount = int(a.musicSize);
+    if (int(a.albumSize) > 0) out.albumCount = int(a.albumSize);
     return out;
   }
   const artists = (rows) => list(rows).map(artist).filter(Boolean);
@@ -1695,17 +1710,28 @@ module.exports.activate = function (coda) {
             return mapped;
           }).filter(Boolean);
         },
-        /** The first ten entries in chart order. */
+        /** The first ten entries in chart order, with previous rank and growth ratio when present. */
         async getToplistPreview(chart) {
           const id = itemID(chart, '榜单');
           const detail = await playlistPage(id, 10);
-          const ids = list(detail.trackIds).slice(0, 10).map((ref) => isObject(ref) ? idString(ref.id) : null).filter(Boolean);
+          const refs = list(detail.trackIds).slice(0, 10).filter((ref) => isObject(ref) && idString(ref.id));
+          const ids = refs.map((ref) => idString(ref.id));
           const tracks = songs(list(detail.tracks).slice(0, 10));
           if (!ids.length) return tracks;
-          const byID = new Map(tracks.map((t) => [t.id, t]));
-          if (ids.every((i) => byID.has(i))) return ids.map((i) => byID.get(i));
-          const full = await songDetails(ids);
-          return ids.map((i) => full.get(i)).filter(Boolean);
+          let byID = new Map(tracks.map((t) => [t.id, t]));
+          if (!ids.every((i) => byID.has(i))) byID = await songDetails(ids);
+          return refs.map((ref) => {
+            const mapped = byID.get(idString(ref.id));
+            if (!mapped) return null;
+            const entry = { song: mapped };
+            const lr = int(ref.lr);
+            if (lr != null) entry.previousRank = lr >= 0 ? lr + 1 : 0;
+            const ratio = typeof ref.ratio === 'number' && isFinite(ref.ratio)
+              ? ref.ratio
+              : (typeof ref.ratio === 'string' && ref.ratio.trim() !== '' && isFinite(Number(ref.ratio)) ? Number(ref.ratio) : null);
+            if (ratio != null) entry.growthRatio = ratio;
+            return entry;
+          }).filter(Boolean);
         },
       },
 
@@ -1733,12 +1759,14 @@ module.exports.activate = function (coda) {
       },
 
       'coda.comments@1': {
-        async getComments(item, sort, offset, limit) {
+        needsLogin: true,
+        async getComments(item, sort, offset, limit, before) {
           const id = songID(item);
           const resource = 'R_SO_4_' + id;
           const hot = sort === 'hot';
+          const beforeTime = typeof before === 'number' && isFinite(before) && before > 0 ? before : 0;
           const json = await weapi((hot ? '/v1/resource/hotcomments/' : '/v1/resource/comments/') + resource,
-            { rid: Number(id), offset: offset, limit: limit, beforeTime: 0 });
+            { rid: Number(id), offset: offset, limit: limit, beforeTime: beforeTime });
           const hotComments = comments(json.hotComments);
           const out = {
             comments: hot ? hotComments : comments(json.comments),

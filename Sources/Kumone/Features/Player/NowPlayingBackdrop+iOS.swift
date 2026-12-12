@@ -13,10 +13,16 @@ final class NowPlayingBackdropView: UIView {
     private let artworkLayer = CALayer()
     private var artworkKey: ObjectIdentifier?
     private var blurTask: Task<Void, Never>?
+    /// Coda 流动背景思路独立实现：两团取色光晕缓慢漂移 + 模糊封面呼吸，
+    /// 全部走 Core Animation 渲染服，主线程零逐帧开销；暂停冻结。
+    private let flowGlowA = CAGradientLayer()
+    private let flowGlowB = CAGradientLayer()
+    var isPlaying = true { didSet { if isPlaying != oldValue { applyFlowPause() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        clipsToBounds = true
         base.startPoint = CGPoint(x: 0, y: 0)
         base.endPoint = CGPoint(x: 1, y: 1)
         glow.type = .radial
@@ -26,7 +32,13 @@ final class NowPlayingBackdropView: UIView {
         shade.colors = [UIColor.white.withAlphaComponent(0.10).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
         artworkLayer.contentsGravity = .resizeAspectFill
         artworkLayer.opacity = 0.5
-        for layer in [base, artworkLayer, glow, shade] { self.layer.addSublayer(layer) }
+        for flow in [flowGlowA, flowGlowB] {
+            flow.type = .radial
+            flow.startPoint = CGPoint(x: 0.5, y: 0.5)
+            flow.endPoint = CGPoint(x: 1, y: 1)
+            flow.compositingFilter = "plusL"
+        }
+        for layer in [base, artworkLayer, flowGlowA, flowGlowB, glow, shade] { self.layer.addSublayer(layer) }
         setColors(.fallback, animated: false)
     }
 
@@ -41,7 +53,55 @@ final class NowPlayingBackdropView: UIView {
         artworkLayer.frame = bounds.insetBy(dx: -bounds.width * 0.1, dy: -bounds.height * 0.1)
         glow.frame = CGRect(x: -700, y: -700, width: 1400, height: 1400)
         shade.frame = bounds
+        let w = bounds.width, h = bounds.height
+        flowGlowA.frame = CGRect(x: -w * 0.35, y: -h * 0.25, width: w * 1.1, height: w * 1.1)
+        flowGlowB.frame = CGRect(x: w * 0.25, y: h * 0.45, width: w, height: w)
         CATransaction.commit()
+        installFlowAnimations()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { installFlowAnimations() }
+    }
+
+    private func installFlowAnimations() {
+        for layer in [artworkLayer, flowGlowA, flowGlowB] { layer.removeAllAnimations() }
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled, bounds.width > 0 else { return }
+        func drift(_ layer: CALayer, _ keyPath: String, _ amplitude: Double, _ period: Double, cosine: Bool = false) {
+            let steps = 48
+            let animation = CAKeyframeAnimation(keyPath: keyPath)
+            animation.values = (0...steps).map { step -> Double in
+                let phase = Double(step) / Double(steps) * 2 * .pi
+                return amplitude * (cosine ? cos(phase) : sin(phase))
+            }
+            animation.duration = period
+            animation.repeatCount = .infinity
+            animation.calculationMode = .linear
+            animation.isRemovedOnCompletion = false
+            layer.add(animation, forKey: "flow-\(keyPath)")
+        }
+        drift(artworkLayer, "transform.scale", 0.05, 16, cosine: true)
+        drift(artworkLayer, "transform.translation.x", Double(bounds.width) * 0.03, 21)
+        drift(flowGlowA, "transform.translation.x", 70, 19)
+        drift(flowGlowA, "transform.translation.y", 46, 15, cosine: true)
+        drift(flowGlowB, "transform.translation.x", -60, 17, cosine: true)
+        drift(flowGlowB, "transform.translation.y", -40, 23)
+        applyFlowPause()
+    }
+
+    private func applyFlowPause() {
+        if !isPlaying, layer.speed != 0 {
+            let time = layer.convertTime(CACurrentMediaTime(), from: nil)
+            layer.speed = 0
+            layer.timeOffset = time
+        } else if isPlaying, layer.speed == 0 {
+            let pausedTime = layer.timeOffset
+            layer.speed = 1
+            layer.timeOffset = 0
+            layer.beginTime = 0
+            layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
+        }
     }
 
     private static func lifted(_ color: UIColor) -> UIColor {
@@ -99,6 +159,10 @@ final class NowPlayingBackdropView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         base.colors = new
+        flowGlowA.colors = [Self.lifted(colors.primaryColor).withAlphaComponent(0.34).cgColor,
+                            Self.lifted(colors.primaryColor).withAlphaComponent(0).cgColor]
+        flowGlowB.colors = [Self.lifted(colors.secondaryColor).withAlphaComponent(0.30).cgColor,
+                            Self.lifted(colors.secondaryColor).withAlphaComponent(0).cgColor]
         CATransaction.commit()
     }
 }

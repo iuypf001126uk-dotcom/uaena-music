@@ -5,7 +5,7 @@
 import Combine
 import UIKit
 
-final class DownloadedMusicViewController: UIViewController {
+final class DownloadedMusicViewController: UIViewController, UISearchResultsUpdating {
     private let model: DownloadedMusicModel
     private let list = TrackListController(style: .full)
     private let headerStack = UIStackView()
@@ -15,6 +15,7 @@ final class DownloadedMusicViewController: UIViewController {
     private var stateSignature: AnyHashable?
     private var lastTracks: [Track]?
     private var selectButton: UIBarButtonItem?
+    private var filterText = ""
 
     init(collectionID: String? = nil) {
         model = DownloadedMusicModel(collectionID: collectionID)
@@ -49,6 +50,12 @@ final class DownloadedMusicViewController: UIViewController {
         headerStack.addArrangedSubview(topSlot)
         headerStack.addArrangedSubview(stateSlot)
         list.setHeader(headerStack, insets: UIEdgeInsets(top: 0, left: 0, bottom: 16, right: 0))
+        let search = UISearchController(searchResultsController: nil)
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = String(localized: "在已下载里搜索歌名或歌手")
+        navigationItem.searchController = search
+        navigationItem.hidesSearchBarWhenScrolling = false
         model.onChange = { [weak self] in self?.render() }
         render()
         model.start()
@@ -56,7 +63,11 @@ final class DownloadedMusicViewController: UIViewController {
 
     private func render() {
         guard isViewLoaded else { return }
-        let tracks = model.visibleTracks
+        let query = filterText.trimmingCharacters(in: .whitespaces).lowercased()
+        let tracks = query.isEmpty ? model.visibleTracks : model.visibleTracks.filter {
+            $0.name.lowercased().contains(query)
+                || $0.artists.map(\.name).joined(separator: " ").lowercased().contains(query)
+        }
         if tracks != lastTracks {
             lastTracks = tracks
             list.setTracks(tracks)
@@ -72,6 +83,12 @@ final class DownloadedMusicViewController: UIViewController {
         var changed = renderTop()
         changed = renderState() || changed
         if changed { list.headerDidChange() }
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        filterText = searchController.searchBar.text ?? ""
+        lastTracks = nil
+        render()
     }
 
     private enum TopState: Hashable {

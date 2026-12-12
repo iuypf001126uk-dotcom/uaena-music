@@ -910,6 +910,21 @@ module.exports.activate = function (coda) {
     });
   }
 
+  /** Who made a playlist, how often it was played and its introduction, under each endpoint's names. */
+  function playlistCredits(raw) {
+    const out = {};
+    const text = (values) => values.map((v) => str(v).trim()).find(Boolean) || '';
+    const name = clean(text([raw.nickname, raw.list_create_username, raw.create_username, raw.username]));
+    if (name) out.creatorName = name;
+    const avatar = validCover(text([raw.create_user_pic, raw.user_pic, raw.user_avatar]).replace(/\{size\}/g, '240'));
+    if (avatar) out.creatorAvatarUrl = avatar;
+    const played = [raw.total_play_count, raw.play_count, raw.playcount].map(int).find((n) => n > 0);
+    if (played) out.playCount = played;
+    const description = str(raw.intro).trim();
+    if (description) out.description = description;
+    return out;
+  }
+
   function mapPlaylist(raw, accountUserID) {
     if (!isObj(raw)) return null;
     const id = int(firstDef(raw.listid, raw.id, raw.global_collection_id, raw.specialid));
@@ -933,12 +948,12 @@ module.exports.activate = function (coda) {
     }
     if (raw.sort !== undefined) data.kugouSort = int(raw.sort);
 
-    const out = {
+    const out = Object.assign({
       id: String(id),
       title: name,
       trackCount: count,
       data: data,
-    };
+    }, playlistCredits(raw));
     const c = rawCover(coverRaw);
     if (c) out.coverUrl = c;
     if (accountUserID) {
@@ -1133,6 +1148,8 @@ module.exports.activate = function (coda) {
         const cover = validCover(str(firstDef(item.Avatar, item.avatar, item.pic, item.imgurl, item.img_url, item.author_pic)).replace(/\{size\}/g, '400'));
         const entry = { id: id, name: name };
         if (cover) entry.coverUrl = cover;
+        if (int(item.AudioCount) > 0) entry.songCount = int(item.AudioCount);
+        if (int(item.AlbumCount) > 0) entry.albumCount = int(item.AlbumCount);
         result.push(entry);
         if (result.length >= limit) return result;
       }
@@ -1710,7 +1727,7 @@ module.exports.activate = function (coda) {
       kugouCreateListID: createLid,
       kugouCreateGID: createGid,
     });
-    return Object.assign({}, pl, { data: data });
+    return Object.assign({}, pl, playlistCredits(raw), { data: data });
   }
 
   function matchingCollection(sourcePl, lists, ownerID) {
@@ -1782,19 +1799,26 @@ module.exports.activate = function (coda) {
     return all;
   }
 
-  async function playlistSongs(pl) {
+  /** `credits`, when given, receives who made the list, where the lookup says. */
+  async function playlistSongs(pl, credits) {
     const pf = playlistFields(pl);
     if (pf.isChart) return rankSongs(pf.id, 100);
     if (pf.ownerId && pf.ownerId === currentUserId()) {
       if (pf.isSubscribed) {
         const cid = collectionTrackID(pf);
-        if (!cid) throw fail('server', '酷狗收藏歌单缺少原歌单编号，请刷新歌单列表');
-        return publicPlaylistSongs(cid);
+        if (cid) return publicPlaylistSongs(cid);
+        // The account's own copy of the list still has its songs.
+        const saved = (await cloudPlaylistRows(pf.id)).map(mapCloudPlaylistTrack).filter(Boolean);
+        if (!saved.length) throw fail('server', '酷狗收藏歌单缺少原歌单编号，请刷新歌单列表');
+        return saved;
       }
       return (await cloudPlaylistRows(pf.id)).map(mapCloudPlaylistTrack).filter(Boolean);
     }
     try {
       const src = await collectionSource(pl);
+      if (credits) {
+        for (const key of ['creatorName', 'creatorAvatarUrl', 'playCount', 'description']) if (src[key] !== undefined) credits[key] = src[key];
+      }
       const cid = collectionTrackID(playlistFields(src));
       if (cid) return await publicPlaylistSongs(cid);
     } catch (_) {}
@@ -3294,9 +3318,10 @@ module.exports.activate = function (coda) {
               isSubscribed = !!matchingCollection(item, cachedUserPlaylists, currentUserId());
             } catch (_) {}
           }
-          const songs = await playlistSongs(item);
+          const credits = {};
+          const songs = await playlistSongs(item, credits);
           return {
-            playlist: item,
+            playlist: Object.assign({}, item, credits),
             songs: songs,
             isLiked: pf.isOwned && LIKED_NAMES.has(pf.title),
             isOwned: pf.isOwned,
@@ -3304,14 +3329,19 @@ module.exports.activate = function (coda) {
           };
         },
         async getAlbumDetail(album) {
-          const songs = await albumSongs(album);
           const artistName = str(album.artist || album.artists);
+          const lead = artistName.split(/\s*[\/、]\s*/)[0];
+          const [songs, found] = await Promise.all([
+            albumSongs(album),
+            lead ? upstreamSearchArtists(lead, 10).catch(() => []) : [],
+          ]);
+          const picture = found.find((a) => a.name.toLowerCase() === lead.toLowerCase() && a.coverUrl);
           return {
             album: {
               id: str(album.id),
               title: str(album.title || album.name),
               coverUrl: album.coverUrl,
-              artists: artistName ? [{ id: artistName, name: artistName }] : [],
+              artists: artistName ? [Object.assign({ id: artistName, name: artistName }, picture ? { coverUrl: picture.coverUrl } : {})] : [],
             },
             songs: songs,
           };
@@ -3327,8 +3357,14 @@ module.exports.activate = function (coda) {
             songArtistCredits(Array.isArray(s.artists) ? s.artists.map((a) => a.name).join(' / ') : s.artists)
               .some((a) => a.name.toLowerCase() === str(item.name).toLowerCase())
           );
+          let counted = null;
+          if (!item.songCount && isIntegerStr(item.id) && item.name) {
+            counted = upstreamSearchArtists(item.name, 10).then((rows) => rows.find((a) => a.id === str(item.id)), () => null);
+          }
           let songs = isIntegerStr(item.id) ? await artistSongs(item.id, 1, 100) : await searched();
           if (!songs.length) songs = await searched();
+          const counts = counted && await counted;
+          if (counts) item = Object.assign({}, item, { songCount: counts.songCount, albumCount: counts.albumCount });
           return { artist: item, songs: songs };
         },
         async getArtistAlbums(artist, limit, offset) {

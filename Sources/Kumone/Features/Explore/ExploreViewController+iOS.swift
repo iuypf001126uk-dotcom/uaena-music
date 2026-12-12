@@ -21,6 +21,11 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
 
     private var showsToplists: Bool { model.selectedCategory == "排行榜" }
+    /// 探索跟随当前平台（点头像切账号整页换）：非网易云显示该平台
+    /// 本平台推荐封面，不拿网易云分类冒充。
+    private var currentPlatform: MusicPlatform { PlatformAccountStore.shared.currentPlatform }
+    private var platformCovers: [PlatformCover] = []
+    private var platformCoversPlatform: MusicPlatform?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -103,6 +108,14 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
                                                               for: indexPath) as! ToplistCardCell
                 cell.card.configure(with: toplist)
                 return cell
+            case .platformCover(let cover):
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CoverCardCell.reuseIdentifier,
+                                                              for: indexPath) as! CoverCardCell
+                let compact = BrowseLayout.isCompact(collectionView.traitCollection)
+                cell.configure(with: CoverCardModel(id: "explore-\(cover.id)", coverURL: cover.coverURL,
+                                                    title: cover.title, subtitle: cover.subtitle),
+                               cardWidth: compact ? nil : Theme.Layout.cardSize, overlayTitle: true)
+                return cell
             }
         }
         dataSource.supplementaryViewProvider = { [weak self] collectionView, kind, indexPath in
@@ -113,9 +126,32 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
         }
 
         coalescedChanges(of: model) { [weak self] in self?.render() }.store(in: &bag)
+        PlatformAccountStore.shared.objectWillChange
+            .sinkOnMain { [weak self] _ in DispatchQueue.main.async { self?.platformChanged() } }
+            .store(in: &bag)
+        platformChanged()
         render()
         if model.playlists.isEmpty, model.toplists.isEmpty {
             Task { [weak self] in await self?.model.loadMore() }
+        }
+    }
+
+    private func platformChanged() {
+        let platform = currentPlatform
+        navigationItem.title = platform == .netease
+            ? String(localized: "探索") : "\(platform.displayName)·探索"
+        guard platform != .netease, platformCoversPlatform != platform else { render(); return }
+        platformCoversPlatform = platform
+        platformCovers = []
+        render()
+        Task { [weak self] in
+            let result = await PlatformHomeFetcher.fetch(platform)
+            guard let self, self.currentPlatform == platform else { return }
+            self.platformCovers = result.covers
+            if result.covers.isEmpty {
+                ToastCenter.shared.show(String(localized: "\(platform.displayName)推荐暂时取不到"))
+            }
+            self.render()
         }
     }
 
@@ -124,6 +160,12 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
     private func render() {
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         snapshot.appendSections([.chips, .grid])
+        if currentPlatform != .netease {
+            snapshot.appendItems([Item.chip("\(currentPlatform.displayName)推荐")], toSection: .chips)
+            snapshot.appendItems(platformCovers.map(Item.platformCover), toSection: .grid)
+            dataSource.apply(snapshot, animatingDifferences: false)
+            return
+        }
         snapshot.appendItems(ExploreViewModel.categories.map(Item.chip), toSection: .chips)
         if showsToplists {
             snapshot.appendItems(model.toplists.map(Item.toplist), toSection: .grid)
@@ -150,6 +192,16 @@ final class ExploreViewController: UIViewController, UICollectionViewDelegate {
         case .chip(let category): model.select(category)
         case .playlist(let card): card.destination.map { AppRouter.shared.open($0) }
         case .toplist(let toplist): AppRouter.shared.open(.playlist(toplist.id))
+        case .platformCover(let cover):
+            Task {
+                let songs = await PlatformHomeFetcher.songs(for: cover)
+                if songs.isEmpty {
+                    ToastCenter.shared.show(String(localized: "\(cover.platform.displayName)歌单歌曲暂时取不到"))
+                } else {
+                    PlatformTrackRegistry.register(songs)
+                    PlayerService.shared.play(tracks: songs.map(\.asTrack), source: .none, startAt: songs[0].asTrack)
+                }
+            }
         case nil: break
         }
     }

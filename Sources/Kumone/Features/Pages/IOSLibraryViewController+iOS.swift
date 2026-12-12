@@ -18,6 +18,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case daily, recents, collections, cloud
         case podcasts
         case playlist(id: Int, section: Section)
+        case platformNote(String)
     }
 
     private let account = AccountStore.shared
@@ -35,6 +36,10 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
                                        target: self, action: #selector(openSettings))
         settings.accessibilityLabel = String(localized: "设置")
         navigationItem.rightBarButtonItem = settings
+        let coverFlow = UIBarButtonItem(image: UIImage(systemName: "rectangle.stack"),
+                                        style: .plain, target: self, action: #selector(openCoverFlow))
+        coverFlow.accessibilityLabel = String(localized: "封面流")
+        navigationItem.leftBarButtonItem = coverFlow
         installGlassBackdrop(inNavigationBar: true) // 与齿轮并排
 
         var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
@@ -121,6 +126,11 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
                 snapshot.appendItems(subscribed.map { .playlist(id: $0.id, section: .subscribed) }, toSection: .subscribed)
             }
             for playlist in created + subscribed { lookup[playlist.id] = playlist }
+        } else if PlatformAccountStore.shared.currentPlatform != .netease {
+            // 非网易云诚实空状态：不拿网易云歌单冒充当前平台。
+            let platform = PlatformAccountStore.shared.currentPlatform
+            snapshot.appendSections([.music])
+            snapshot.appendItems([.platformNote(String(localized: "\(platform.displayName)歌单接口接入中，推荐与探索已跟随该平台；点头像可切换账号"))], toSection: .music)
         }
 
         // Rows whose identity stayed but whose content may have changed.
@@ -237,14 +247,34 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case .collections: return (String(localized: "我的收藏"), "star.fill")
         case .podcasts: return (String(localized: "播客"), "mic.fill")
         case .cloud: return (String(localized: "音乐云盘"), "icloud.fill")
+        case .platformNote(let text): return (text, "info.circle")
         default: return ("", "circle")
         }
+    }
+
+    @objc private func openCoverFlow() {
+        let all = account.createdPlaylists + account.subscribedPlaylists
+        guard !all.isEmpty else {
+            ToastCenter.shared.show(String(localized: "暂无歌单封面，登录网易云后显示你的歌单"))
+            return
+        }
+        let items = all.map { playlist in
+            CoverFlowItem(title: playlist.name,
+                          subtitle: playlist.trackCount > 0 ? "\(playlist.trackCount) 首" : nil,
+                          coverURL: playlist.coverURL.flatMap(URL.init(string:))) { [weak self] in
+                self?.navigationController?.pushDestination(.playlist(playlist.id))
+            }
+        }
+        navigationController?.pushViewController(CoverFlowViewController(items: items), animated: true)
     }
 
     // MARK: Actions
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        dataSource.itemIdentifier(for: indexPath).map { $0 != .profile && $0 != .syncedLogins } ?? false
+        dataSource.itemIdentifier(for: indexPath).map {
+            if case .platformNote = $0 { return false }
+            return $0 != .profile && $0 != .syncedLogins
+        } ?? false
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
@@ -266,7 +296,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case .podcasts: destination = .podcasts
         case .cloud: destination = .cloud
         case .playlist(let id, _): destination = .playlist(id)
-        case .profile, .syncedLogins: destination = nil
+        case .profile, .syncedLogins, .platformNote: destination = nil
         }
         guard let destination else { return }
         if let navigationController {

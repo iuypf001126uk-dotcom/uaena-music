@@ -136,6 +136,8 @@ final class SourcePreferenceViewController: UIViewController {
         let detail: String
         /// 排名分：网易云按实际返回档位，其余按查询档位（未标注实际音质）。
         let rank: Double
+        /// 文件头探针实测低于标称档位：详情红字标出，排名按实测降。
+        var isMismatch: Bool = false
     }
 
     private enum EntryState {
@@ -742,6 +744,7 @@ extension SourcePreferenceViewController {
             row.configure(
                 tierName: "\(group.title) · \(tier.displayName)",
                 detail: detailText(state: state, group: group, hasTrack: hasTrack),
+                isMismatch: { if case .available(let r) = state { return r.isMismatch }; return false }(),
                 isBest: isBest,
                 isQuerying: { if case .querying = state { return true }; return false }(),
                 isEnabled: group.isEnabled && hasTrack && !isSwitching)
@@ -839,10 +842,12 @@ private final class EntryRowView: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(tierName: String, detail: String, isBest: Bool,
-                   isQuerying: Bool, isEnabled: Bool) {
+    func configure(tierName: String, detail: String, isMismatch: Bool = false,
+                   isBest: Bool, isQuerying: Bool, isEnabled: Bool) {
         tierLabel.text = tierName
         detailLabel.text = detail
+        // 标称不符红字（实测低于标称档位），其余保持次级灰。
+        detailLabel.textColor = isMismatch ? .systemRed : .secondaryLabel
         bestBadge.isHidden = !isBest
         checkView.isHidden = !isBest
         if isQuerying { spinner.startAnimating() } else { spinner.stopAnimating() }
@@ -936,7 +941,8 @@ extension SourcePreferenceViewController {
                 : probe.bitrateKbps(duration: track.duration),
             sizeBytes: data.size > 0 ? Int64(data.size) : probe.sizeBytes,
             estimatedLoadSeconds: probe.estimatedLoadSeconds(
-                sizeBytes: data.size > 0 ? Int64(data.size) : probe.sizeBytes))
+                sizeBytes: data.size > 0 ? Int64(data.size) : probe.sizeBytes),
+            responseMilliseconds: probe.responseMilliseconds)
         var rank = tier.rank(preferAtmos: settings.preferAtmos)
         if let level = data.level, level != tier.neteaseLevel {
             detail += String(localized: "\n实际返回：\(EntryTier.displayName(forNeteaseLevel: level))")
@@ -947,7 +953,13 @@ extension SourcePreferenceViewController {
         if data.freeTrialInfo != nil {
             detail += String(localized: "\n仅试听片段")
         }
-        return .available(EntryResult(detail: detail, rank: rank))
+        let verdict = Self.probeVerdict(probe: probe, claimed: tier)
+        if let line = verdict.line { detail += "\n" + line }
+        if verdict.mismatch, let actualRank = verdict.actualRank {
+            rank = min(rank, actualRank)
+        }
+        return .available(EntryResult(detail: detail, rank: rank,
+                                      isMismatch: verdict.mismatch))
     }
 
     /// 当前歌曲在网易云的 id：网易云歌曲直接用自身 id；其他平台歌曲
@@ -1004,9 +1016,13 @@ extension SourcePreferenceViewController {
             format: probe.format,
             bitrateKbps: probe.bitrateKbps(duration: track.duration),
             sizeBytes: probe.sizeBytes,
-            estimatedLoadSeconds: probe.estimatedLoadSeconds(sizeBytes: probe.sizeBytes))
+            estimatedLoadSeconds: probe.estimatedLoadSeconds(sizeBytes: probe.sizeBytes),
+            responseMilliseconds: probe.responseMilliseconds)
         detail += String(localized: "\n平台未标注实际音质，按标准档查询")
-        return .available(EntryResult(detail: detail, rank: tier.rank(preferAtmos: settings.preferAtmos)))
+        let verdict = Self.probeVerdict(probe: probe, claimed: tier)
+        if let line = verdict.line { detail += "\n" + line }
+        return .available(EntryResult(detail: detail, rank: tier.rank(preferAtmos: settings.preferAtmos),
+                                      isMismatch: verdict.mismatch))
     }
 
     /// 自定义源：用竞速 provider 按档位真实取链。脚本声明里没有的档位
@@ -1033,9 +1049,17 @@ extension SourcePreferenceViewController {
             format: probe.format,
             bitrateKbps: probe.bitrateKbps(duration: track.duration),
             sizeBytes: probe.sizeBytes,
-            estimatedLoadSeconds: probe.estimatedLoadSeconds(sizeBytes: probe.sizeBytes))
+            estimatedLoadSeconds: probe.estimatedLoadSeconds(sizeBytes: probe.sizeBytes),
+            responseMilliseconds: probe.responseMilliseconds)
         detail += String(localized: "\n脚本未标注实际音质，按\(tier.displayName)档位请求")
-        return .available(EntryResult(detail: detail, rank: tier.rank(preferAtmos: settings.preferAtmos)))
+        let verdict = Self.probeVerdict(probe: probe, claimed: tier)
+        if let line = verdict.line { detail += "\n" + line }
+        var rank = tier.rank(preferAtmos: settings.preferAtmos)
+        if verdict.mismatch, let actualRank = verdict.actualRank {
+            rank = min(rank, actualRank)
+        }
+        return .available(EntryResult(detail: detail, rank: rank,
+                                      isMismatch: verdict.mismatch))
     }
 
     private func switchToBest() {
@@ -1138,9 +1162,35 @@ extension SourcePreferenceViewController {
         return true
     }
 
+    /// 文件头探针结论拼进详情，并判定标称不符：实测档位低于
+    /// 标称档位（容忍一档内的估算误差不算不符，差两档才标红）。
+    private static func probeVerdict(
+        probe: StreamProbe, claimed: EntryTier
+    ) -> (line: String?, mismatch: Bool, actualRank: Double?) {
+        guard let header = probe.header, let actual = header.estimatedQuality else {
+            return (nil, false, nil)
+        }
+        let claimedRank = claimed.rank(preferAtmos: false)
+        let actualRank: Double
+        switch actual {
+        case .hires: actualRank = 50
+        case .lossless: actualRank = 40
+        case .exhigh: actualRank = 30
+        case .higher: actualRank = 20
+        case .standard: actualRank = 10
+        }
+        let mismatch = claimedRank - actualRank >= 20
+        var line = String(localized: "实测：\(header.detailText ?? actual.displayName)")
+        if mismatch {
+            line += String(localized: "（低于标称\(claimed.displayName)，按实测排名）")
+        }
+        return (line, mismatch, actualRank)
+    }
+
     private static func describe(format: String?, bitrateKbps: Int?,
                                  sizeBytes: Int64?,
-                                 estimatedLoadSeconds: Double?) -> String {
+                                 estimatedLoadSeconds: Double?,
+                                 responseMilliseconds: Int? = nil) -> String {
         let formatText = format ?? String(localized: "格式未知")
         let bitrateText = bitrateKbps.map { "\($0) kbps" } ?? String(localized: "码率未知")
         let sizeText = sizeBytes.map {
@@ -1154,17 +1204,25 @@ extension SourcePreferenceViewController {
         } else {
             loadText = String(localized: "预计加载未知")
         }
-        return "\(formatText) · \(bitrateText) · \(sizeText) · \(loadText)"
+        var text = "\(formatText) · \(bitrateText) · \(sizeText) · \(loadText)"
+        if let responseMilliseconds {
+            text += String(localized: " · 响应 \(responseMilliseconds) ms")
+        }
+        return text
     }
 }
 
-/// 对查到的播放地址做一次 Range 探测（最多读 64 KB 就断开）：
+/// 对查到的播放地址做一次 Range 探测（只读前 8 KB 文件头就断开）：
 /// 拿总大小、格式与实测吞吐，估算码率和预计加载时间。探测失败
 /// 返回全未知，不编造数字。
 private struct StreamProbe {
     var format: String?
     var sizeBytes: Int64?
     var throughputBytesPerSecond: Double?
+    /// 文件头探针实测（前 8 KB 解析）。
+    var header: AudioHeaderProbe?
+    /// 首字节响应时间（毫秒）。
+    var responseMilliseconds: Int?
 
     func bitrateKbps(duration: TimeInterval) -> Int? {
         guard let sizeBytes, duration > 0 else { return nil }
@@ -1191,6 +1249,7 @@ private final class ProbeDelegate: NSObject, URLSessionDataDelegate, @unchecked 
     private var session: URLSession?
     private var task: URLSessionDataTask?
     private var received = 0
+    private var headData = Data()
     private var startedAt = Date()
     private var finished = false
     private var probe = StreamProbe()
@@ -1202,7 +1261,7 @@ private final class ProbeDelegate: NSObject, URLSessionDataDelegate, @unchecked 
 
     func start() {
         var request = URLRequest(url: url, timeoutInterval: 8)
-        request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
+        request.setValue("bytes=0-8191", forHTTPHeaderField: "Range")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 8
@@ -1238,9 +1297,16 @@ private final class ProbeDelegate: NSObject, URLSessionDataDelegate, @unchecked 
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
                     didReceive data: Data) {
+        if probe.responseMilliseconds == nil {
+            probe.responseMilliseconds = Int(
+                Date().timeIntervalSince(startedAt) * 1_000)
+        }
         received += data.count
-        if received >= 65_536 {
-            dataTask.cancel() // 够估吞吐了，不把整首歌下下来
+        if headData.count < 8_192 {
+            headData.append(data.prefix(8_192 - headData.count))
+        }
+        if received >= 8_192 {
+            dataTask.cancel() // 只探文件头，不把整首歌下下来
         }
     }
 
@@ -1254,6 +1320,10 @@ private final class ProbeDelegate: NSObject, URLSessionDataDelegate, @unchecked 
         }
         if received == 0, error != nil {
             probe = StreamProbe()
+        }
+        if !headData.isEmpty {
+            probe.header = AudioHeaderProbe.parse(headData)
+            if probe.format == nil { probe.format = probe.header?.format }
         }
         session.finishTasksAndInvalidate()
         completion(probe)

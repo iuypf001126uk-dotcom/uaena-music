@@ -42,6 +42,7 @@ public final class KumoneRootViewController: UIViewController {
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     public override func viewDidLoad() {
+        RunLog.bootstrap() // 启动早期即记录，崩溃/登录问题不漏记
         super.viewDidLoad()
         // 壳层自带丁香渐变背板；根只给同色系兜底，深色不纯黑。
         view.backgroundColor = .dynamic(

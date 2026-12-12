@@ -70,7 +70,7 @@ final class PlatformAccountsViewController: UITableViewController {
 
     private func footerText(_ section: Int) -> String {
         section == 0
-            ? String(localized: "五音乐平台搜索全部免登录接入（探索页可切换/聚合），登录只用于账号歌单与会员音质，关闭的平台不参与聚合搜索。喜马拉雅走手机登录（官方移动登录页手机号验证码，PC 扫码备选），官方未开放时长上报，听相声只做本地统计。")
+            ? String(localized: "聚合规则：启用的平台参与综合搜索（代表来源按这里的顺序），关闭的不参与；排第一位的启用账号决定首页、探索与音乐库当前平台，切当前账号只点头像。登录只用于账号歌单与会员音质。喜马拉雅走手机登录，听相声只做本地统计。")
             : String(localized: "导出内容包含网易云登录凭据，请勿分享给他人。")
     }
 

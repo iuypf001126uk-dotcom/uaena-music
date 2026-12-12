@@ -22,17 +22,24 @@ enum UnblockService {
     static func resolve(
         _ track: Track,
         providers: [any AudioSourceProvider],
-        excluding attemptedSources: Set<AudioSourceID>
+        excluding attemptedSources: Set<AudioSourceID>,
+        quality: AudioQuality = .lossless
     ) async -> Resolution {
         // Only pyncmd looks a song up by its NetEase id; every other source
         // matches by name and artist, which a podcast episode has none of in
         // their catalogs, so whatever they matched would be some other
         // recording (#133).
         var seen = Set<AudioSourceID>()
-        let candidates = providers.filter {
+        let eligible = providers.filter {
             !attemptedSources.contains($0.id) && seen.insert($0.id).inserted
                 && (!track.isProgram || $0.id == .pyncmd)
-        }.sorted { score($0) > score($1) }
+        }
+        // 最佳报价记忆：同歌同档位上次成功的源优先发车（仍并发竞速，
+        // 只是启动顺序置顶，慢了照样被其他源顶上）。
+        let remembered = BestOfferMemory.shared.rememberedSourceID(
+            trackID: track.id, quality: quality)
+        let candidates = PlaybackResolutionOrder.ranked(
+            eligible, rememberedID: remembered, id: { $0.id }, score: score)
         guard !candidates.isEmpty, !Task.isCancelled else {
             return Resolution(source: nil, attemptedSources: [])
         }
@@ -64,6 +71,13 @@ enum UnblockService {
                 if unverified == nil { unverified = result }
             }
             return unverified
+        }
+        if let winner {
+            BestOfferMemory.shared.recordSuccess(
+                trackID: track.id, quality: quality, sourceID: winner.id)
+        } else if let remembered {
+            BestOfferMemory.shared.invalidate(
+                trackID: track.id, quality: quality, sourceID: remembered)
         }
         // 只记真正用上的源：此前把全部候选记为已尝试，赢家播放失败后
         // 其余源全被排除，只能跳歌并在下一首重复切源（用户反馈根因）。

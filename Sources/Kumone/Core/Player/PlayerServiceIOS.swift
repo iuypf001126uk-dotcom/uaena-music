@@ -1107,7 +1107,8 @@ final class PlayerService: ObservableObject {
         let resolution = await UnblockService.resolve(
             track,
             providers: providers,
-            excluding: attemptedUnblockSources
+            excluding: attemptedUnblockSources,
+            quality: SettingsManager.shared.audioQuality
         )
         attemptedUnblockSources.formUnion(resolution.attemptedSources)
         guard let unblocked = resolution.source else { return false }
@@ -1388,6 +1389,11 @@ final class PlayerService: ObservableObject {
         itemStatusObservation = nil
         currentUnblockSourceID = nil
         unblockSource = nil
+        // 起播真失败：失效最佳报价记忆，下次重新竞速不复用坏源。
+        BestOfferMemory.shared.invalidate(
+            trackID: track.id,
+            quality: SettingsManager.shared.audioQuality,
+            sourceID: sourceID)
         engine.replaceCurrentItem(with: nil)
         releaseCurrentPlaybackResources()
         AudioSpectrum.shared.beginPreparing()
@@ -1595,6 +1601,25 @@ final class PlayerService: ObservableObject {
                     }
                 }
             }
+        }
+        // 1.5) AMLL TTML 人工逐字歌词：按网易云 id / QQ mid 直取，
+        // 有则优先于 LRCLIB 的行级歌词。
+        let platformSong = PlatformTrackRegistry.song(forTrackID: track.id)
+        let amllNeteaseID: Int? = {
+            if let platformSong {
+                return platformSong.platform == .netease
+                    ? Int(platformSong.platformID) : nil
+            }
+            return track.id > 0 ? track.id : nil
+        }()
+        let amllQQID = platformSong?.platform == .qq
+            ? platformSong?.platformID : nil
+        if let amll = await AMLLLyrics.fetch(
+            neteaseID: amllNeteaseID, qqID: amllQQID) {
+            guard generation == resolveGeneration else { return }
+            lyrics = amll
+            updateLyricsCursor(at: progress)
+            return
         }
         // 2) LRCLIB exact get, then search (duration tolerance / album
         //    variants), synced lyrics preferred, plain as last resort.
@@ -2493,7 +2518,8 @@ extension PlayerService: AutoMixPlaybackHost {
         // Refused, or only a trial: third-party sources, as playback does.
         guard settings.canResolveUnblockedTracks else { return nil }
         let resolution = await UnblockService.resolve(
-            track, providers: AudioSourceLineup.current(), excluding: [])
+            track, providers: AudioSourceLineup.current(), excluding: [],
+            quality: SettingsManager.shared.audioQuality)
         guard let unblocked = resolution.source else { return nil }
         return (unblocked.url, nil, unblocked.displayName, nil)
     }

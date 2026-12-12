@@ -227,7 +227,7 @@ final class NowPlayingViewController: UIViewController, NowPlayingLayoutHost {
             .sinkOnMain { [weak self] track in self?.loadArtwork(for: track) }
             .store(in: &bag)
         player.$isPlaying
-            .sinkDistinctOnMain { [weak self] playing in self?.updateKaraokePause(playing: playing) }
+            .sinkDistinctOnMain { [weak self] playing in self?.updateKaraokePause(playing: playing); self?.backdrop.isPlaying = playing }
             .store(in: &bag)
         // 无歌词（相声等长音频）不留在歌词页：自动回大封面形态，
         // 避免小封面+中部大面积空白（2026-12-12 截图）。

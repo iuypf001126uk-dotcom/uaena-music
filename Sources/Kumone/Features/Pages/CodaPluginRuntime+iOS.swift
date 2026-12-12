@@ -34,8 +34,66 @@ struct CodaPluginManifest: Identifiable {
     var description: String
     /// plugin.json 声明的 hosts（原文，含可能被宿主拒绝的条目）。
     var hosts: [String]
-    /// plugin.json sources[0].requires 声明的能力名。
+    /// plugin.json 声明的权限（net/storage/secrets/ui.web/files.pick）。
+    var permissions: [String] = []
+    /// plugin.json sources[0].requires 声明的能力名（name@version 形式）。
     var declaredCapabilities: [String]
+
+    /// 宿主支持的能力版本表：能力名 -> 支持的最高版本。
+    /// 插件声明的版本高于宿主时降级协商：该能力不可用，其余照常，
+    /// 不因一项新能力整插件加载失败（兼容现有五插件的 @1 声明）。
+    static let supportedCapabilities: [String: Int] = [
+        "search": 1, "songs": 1, "playback.audio": 1, "reports": 1,
+        "lyrics": 1, "auth": 1, "library": 1, "catalog": 1,
+        "recommendations": 1, "explore": 1, "mutations": 1,
+        "coda.home": 1, "coda.charts": 1, "coda.browse": 1,
+        "coda.comments": 1, "coda.cloud": 1, "coda.stats": 1,
+    ]
+
+    /// 解析 "search@1" 形式的能力声明；无版本按 @1。
+    static func parseCapability(_ raw: String) -> (name: String, version: Int) {
+        let parts = raw.split(separator: "@", maxSplits: 1)
+        guard parts.count == 2, let version = Int(parts[1]) else {
+            return (raw, 1)
+        }
+        return (String(parts[0]), version)
+    }
+
+    /// 协商后不可用的能力（宿主未支持或版本过高），其余降级可用。
+    var unsupportedCapabilities: [String] {
+        declaredCapabilities.filter { raw in
+            let parsed = Self.parseCapability(raw)
+            guard let supported = Self.supportedCapabilities[parsed.name] else {
+                return true
+            }
+            return parsed.version > supported
+        }
+    }
+
+    var supportedDeclaredCapabilities: [String] {
+        declaredCapabilities.filter { !unsupportedCapabilities.contains($0) }
+    }
+
+    func hasPermission(_ permission: String) -> Bool {
+        permissions.contains(permission)
+    }
+
+    /// 权限的中文说明（确认 UI 与自检共用）。
+    static func permissionDescription(_ permission: String) -> String {
+        switch permission {
+        case "net": return "访问其声明的官方域名（白名单强制校验）"
+        case "storage": return "在隔离存储中保存自己的设置"
+        case "secrets": return "在钥匙串隔离区保存自己的登录凭据"
+        case "ui.web": return "打开官方网页完成登录验证"
+        case "files.pick": return "读取你亲自选择的文件（宿主句柄）"
+        default: return "未知权限（宿主不授予）"
+        }
+    }
+
+    /// 权限确认指纹：版本/权限/hosts 任一变化都要重新确认。
+    var permissionFingerprint: String {
+        ([version] + permissions.sorted() + hosts.sorted()).joined(separator: "|")
+    }
     var directoryURL: URL
     var scriptURL: URL { directoryURL.appendingPathComponent("index.js") }
 }
@@ -87,6 +145,20 @@ final class CodaPluginManager {
         let key = "codaPlugin.enabled.\(id)"
         if UserDefaults.standard.object(forKey: key) == nil { return true }
         return UserDefaults.standard.bool(forKey: key)
+    }
+
+    /// 该插件当前版本/权限/hosts 是否已被用户确认过。
+    func permissionsConfirmed(id: String) -> Bool {
+        guard let manifest = manifest(id: id) else { return false }
+        return UserDefaults.standard.string(
+            forKey: "codaPlugin.permissionsConfirmed.\(id)")
+            == manifest.permissionFingerprint
+    }
+
+    func confirmPermissions(id: String) {
+        guard let manifest = manifest(id: id) else { return }
+        UserDefaults.standard.set(manifest.permissionFingerprint,
+            forKey: "codaPlugin.permissionsConfirmed.\(id)")
     }
 
     func setEnabled(_ enabled: Bool, id: String) {
@@ -145,8 +217,12 @@ final class CodaPluginManager {
         var lines = [
             "「\(manifest.name)」注册成功（id：\(runtime.registeredID ?? manifest.id)）。",
             "能力（\(runtime.capabilities.count) 项）：\(runtime.capabilities.joined(separator: "、"))",
+            "权限：\(manifest.permissions.isEmpty ? "未声明" : manifest.permissions.joined(separator: "、"))",
             "网络白名单：\(runtime.allowedHostPatterns.joined(separator: "、"))",
         ]
+        if !manifest.unsupportedCapabilities.isEmpty {
+            lines.append("宿主暂不支持的能力（已降级跳过）：\(manifest.unsupportedCapabilities.joined(separator: "、"))")
+        }
         if manifest.id == "qishui" {
             let signerURL = URL(string: "http://103.236.75.83:8899/sign")!
             let allowed = CodaPluginRuntime.urlAllowed(
@@ -244,6 +320,7 @@ final class CodaPluginManager {
             author: (object["author"] as? String) ?? "未知作者",
             description: localized(object["description"]),
             hosts: (object["hosts"] as? [String]) ?? [],
+            permissions: (object["permissions"] as? [String]) ?? [],
             declaredCapabilities: capabilities,
             directoryURL: directoryURL
         )
@@ -523,7 +600,9 @@ final class CodaPluginRuntime {
         // storage：UserDefaults 按插件隔离，值以 JSON 字符串保存。
         let storageGet: @convention(block) (String) -> JSValue = { [weak self] key in
             let ctx = JSContext.current() ?? context
-            guard let self else { return JSValue(nullIn: ctx) }
+            guard let self, self.manifest.hasPermission("storage") else {
+                return JSValue(nullIn: ctx)
+            }
             let fullKey = "codaPlugin.storage.\(self.manifest.id).\(key)"
             if let text = UserDefaults.standard.string(forKey: fullKey) {
                 return JSValue(object: text, in: ctx)
@@ -533,7 +612,7 @@ final class CodaPluginRuntime {
         define("storageGet", storageGet)
 
         let storageSet: @convention(block) (String, String) -> Void = { [weak self] key, json in
-            guard let self else { return }
+            guard let self, self.manifest.hasPermission("storage") else { return }
             UserDefaults.standard.set(json, forKey: "codaPlugin.storage.\(self.manifest.id).\(key)")
         }
         define("storageSet", storageSet)
@@ -541,7 +620,8 @@ final class CodaPluginRuntime {
         // secrets：Keychain 按插件隔离；legacy 不交接旧凭据，恒为 nil。
         let secretGet: @convention(block) (String) -> JSValue = { [weak self] key in
             let ctx = JSContext.current() ?? context
-            guard let self, let value = Self.keychainGet(pluginID: self.manifest.id, key: key) else {
+            guard let self, self.manifest.hasPermission("secrets"),
+                  let value = Self.keychainGet(pluginID: self.manifest.id, key: key) else {
                 return JSValue(nullIn: ctx)
             }
             return JSValue(object: value, in: ctx)
@@ -549,7 +629,7 @@ final class CodaPluginRuntime {
         define("secretGet", secretGet)
 
         let secretSet: @convention(block) (String, String) -> Void = { [weak self] key, value in
-            guard let self else { return }
+            guard let self, self.manifest.hasPermission("secrets") else { return }
             Self.keychainSet(pluginID: self.manifest.id, key: key, value: value)
         }
         define("secretSet", secretSet)
@@ -715,10 +795,23 @@ final class CodaPluginRuntime {
             let result: (payload: [String: Any], bytes: Data?)
             switch kind {
             case "fetch":
+                guard manifest.hasPermission("net") else {
+                    throw CodaPluginHostError.message(
+                        "插件未声明 net 权限，网络请求已被拦截。")
+                }
                 result = try await performFetch(payload: payload, body: body, uploadFile: nil)
             case "upload":
+                guard manifest.hasPermission("net"),
+                      manifest.hasPermission("files.pick") else {
+                    throw CodaPluginHostError.message(
+                        "插件未声明 net/files.pick 权限，上传已被拦截。")
+                }
                 result = try await performFetch(payload: payload, body: nil, uploadFile: payload)
             case "describe":
+                guard manifest.hasPermission("files.pick") else {
+                    throw CodaPluginHostError.message(
+                        "插件未声明 files.pick 权限，文件访问已被拦截。")
+                }
                 result = (try describeFile(payload: payload), nil)
             default:
                 throw CodaPluginHostError.message("宿主不支持的调用：\(kind)")

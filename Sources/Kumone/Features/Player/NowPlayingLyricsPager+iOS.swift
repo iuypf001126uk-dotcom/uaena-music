@@ -109,6 +109,17 @@ final class NowPlayingLyricsPagerView: UIView, UIScrollViewDelegate {
                                  width: size.width, height: size.height)
     }
 
+    /// 分段切换直达评论页；无评论线程返回 false 由调用方提示。
+    @discardableResult
+    func showComments(animated: Bool = true) -> Bool {
+        guard comments != nil else { return false }
+        setPage(1, animated: animated)
+        return true
+    }
+
+    func showLyricsPage(animated: Bool = true) { setPage(0, animated: animated) }
+    var showsCommentsPage: Bool { page == 1 }
+
     private func setPage(_ page: Int, animated: Bool) {
         self.page = page
         indicator.setPage(page, animated: animated)

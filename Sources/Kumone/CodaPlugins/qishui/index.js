@@ -228,7 +228,16 @@ module.exports.activate = function (coda) {
     };
     const image = cover(imageURL(pick(object.url_cover, object.cover_url)));
     if (image) out.coverUrl = image;
-    if (obj(object.owner)) out.ownerId = str(object.owner.id);
+    const owner = obj(object.owner);
+    if (owner) {
+      out.ownerId = str(owner.id);
+      const nickname = str(owner.nickname).trim();
+      if (nickname) out.creatorName = nickname;
+      const avatar = cover(imageURL(pick(owner.medium_avatar_url, owner.thumb_avatar_url)));
+      if (avatar) out.creatorAvatarUrl = avatar;
+    }
+    const description = str(object.desc).trim();
+    if (description) out.description = description;
     if (type === 1) out.isLiked = true;
     return out;
   }
@@ -1460,7 +1469,9 @@ module.exports.activate = function (coda) {
           if (!Array.isArray(body.tracks)) throw invalid();
           const info = obj(body.album_info);
           const songs = list(body.tracks).map((track) => song(track.album === undefined ? Object.assign({}, track, { album: info }) : track)).filter(Boolean);
-          return { album: album(info) || { id: id, title: str(item.title) }, songs: songs };
+          const mapped = album(info) || { id: id, title: str(item.title) };
+          if (info && str(info.intro)) mapped.description = str(info.intro);
+          return { album: mapped, songs: songs };
         },
         async getArtistDetail(item) {
           const id = str(item && item.id);
@@ -1469,6 +1480,14 @@ module.exports.activate = function (coda) {
           const body = await send(PC, '/luna/pc/artists/' + id, { query: { aid: '386088' }, agent: PC33_AGENT });
           const meta = artist(body.artist_info);
           if (!meta && body.hot_tracks === undefined) throw invalid();
+          if (meta) {
+            const info = body.artist_info;
+            const profile = obj(info.artist_profile);
+            if (profile && str(profile.intro)) meta.description = str(profile.intro);
+            const songCount = integer(num(info.count_tracks)), albumCount = integer(num(info.count_albums));
+            if (songCount > 0) meta.songCount = songCount;
+            if (albumCount > 0) meta.albumCount = albumCount;
+          }
           const songs = uniqueSongs(list(body.hot_tracks).concat(await extra)).slice(0, 50);
           return { artist: meta || { id: id, name: str(item.name) }, songs: songs };
         },

@@ -1306,6 +1306,45 @@ final class PluginManagerViewController: UIViewController {
 // MARK: - 文件选择
 
 extension PluginManagerViewController: UIDocumentPickerDelegate {
+    /// 平台插件启用前权限确认（最高层弹窗，取消则保持停用）。
+    private func confirmPlatformPluginPermissions(_ manifest: CodaPluginManifest) {
+        var lines = ["版本 \(manifest.version) · \(manifest.author)", ""]
+        lines.append("该插件申请以下权限：")
+        if manifest.permissions.isEmpty {
+            lines.append("· 未声明权限（宿主不授予网络/存储/凭据能力）")
+        } else {
+            for permission in manifest.permissions {
+                lines.append("· \(permission)：\(CodaPluginManifest.permissionDescription(permission))")
+            }
+        }
+        lines.append("")
+        lines.append("可访问域名（白名单，重定向逐跳校验）：")
+        lines.append(manifest.hosts.isEmpty ? "无" : manifest.hosts.joined(separator: "、"))
+        if manifest.id == "qishui" {
+            lines.append("")
+            lines.append("注意：汽水签名请求会把含 Cookie 的请求头明文发往第三方签名服务 103.236.75.83:8899（仅此地址端口，你此前已放行）。")
+        }
+        if !manifest.unsupportedCapabilities.isEmpty {
+            lines.append("")
+            lines.append("宿主暂不支持的能力将降级跳过：\(manifest.unsupportedCapabilities.joined(separator: "、"))")
+        }
+        let alert = UIAlertController(
+            title: "启用「\(manifest.name)」？",
+            message: lines.joined(separator: "\n"),
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
+            self?.tableView.reloadData()
+        })
+        alert.addAction(UIAlertAction(title: "确认启用", style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.platformPlugins.confirmPermissions(id: manifest.id)
+            self.platformPlugins.setEnabled(true, id: manifest.id)
+            self.tableView.reloadData()
+            self.refreshHeader()
+        })
+        present(alert, animated: true)
+    }
+
     func documentPicker(_ controller: UIDocumentPickerViewController,
                         didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
@@ -1391,6 +1430,12 @@ extension PluginManagerViewController: UITableViewDataSource, UITableViewDelegat
             cell.configure(manifest: manifest, isEnabled: enabled, status: status)
             cell.onToggle = { [weak self] isOn in
                 guard let self else { return }
+                // 启用前权限确认：版本/权限/hosts 变化后重新确认，
+                // 列明权限与白名单，用户确认后才真正启用。
+                if isOn, !self.platformPlugins.permissionsConfirmed(id: manifest.id) {
+                    self.confirmPlatformPluginPermissions(manifest)
+                    return
+                }
                 self.platformPlugins.setEnabled(isOn, id: manifest.id)
                 self.tableView.reloadData()
                 self.refreshHeader()
@@ -1908,6 +1953,29 @@ enum CodaPluginAutoUpdater {
         let added = newHosts.subtracting(installed.hosts)
         guard added.isEmpty else {
             RunLog.warning(.plugin, "\(installed.name) 新版新增域名 \(added.sorted().joined(separator: ","))，审计未通过已拒绝更新")
+            return
+        }
+        // 审计：新版权限不得超出旧版；能力版本须在宿主支持范围内，
+        // 否则拒绝自动更新，保留旧版等用户手动确认。
+        let newPermissions = Set((object["permissions"] as? [String]) ?? [])
+        let addedPermissions = newPermissions.subtracting(installed.permissions)
+        guard addedPermissions.isEmpty else {
+            RunLog.warning(.plugin, "\(installed.name) 新版新增权限 \(addedPermissions.sorted().joined(separator: ","))，审计未通过已拒绝自动更新")
+            return
+        }
+        var newCapabilities: [String] = []
+        if let sources = object["sources"] as? [[String: Any]],
+           let requires = sources.first?["requires"] as? [String] {
+            newCapabilities = requires
+        }
+        let unsupported = newCapabilities.filter { raw in
+            let parsed = CodaPluginManifest.parseCapability(raw)
+            guard let supported = CodaPluginManifest.supportedCapabilities[parsed.name]
+            else { return true }
+            return parsed.version > supported
+        }
+        guard unsupported.isEmpty else {
+            RunLog.warning(.plugin, "\(installed.name) 新版要求宿主不支持的能力 \(unsupported.joined(separator: ","))，已拒绝自动更新")
             return
         }
         let directory = CodaPluginManager.updatesDirectory.appendingPathComponent(installed.id)

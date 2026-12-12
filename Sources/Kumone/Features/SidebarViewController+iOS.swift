@@ -435,7 +435,7 @@ private final class SidebarFooterView: UIView {
             settings.heightAnchor.constraint(equalToConstant: 40),
         ])
 
-        coalescedChanges(of: account, sync) { [weak self] in self?.refresh() }.store(in: &bag)
+        coalescedChanges(of: account, sync, PlatformAccountStore.shared) { [weak self] in self?.refresh() }.store(in: &bag)
         refresh()
     }
 
@@ -457,8 +457,11 @@ private final class SidebarFooterView: UIView {
 
     private func refresh() {
         for view in accountSlot.arrangedSubviews { view.removeFromSuperview() }
-        if let profile = account.profile {
-            chip.show(profile)
+        // 侧边栏底部跟随当前平台真实资料，点头像走五平台切换器，
+        // 与手机端一致，不再写死网易云。
+        let header = PlatformAccountStore.shared.headerProfile
+        if header.isLoggedIn {
+            chip.show(header)
             let wrapper = UIView()
             wrapper.addPinnedSubview(chip, insets: UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             accountSlot.addArrangedSubview(wrapper)
@@ -469,13 +472,29 @@ private final class SidebarFooterView: UIView {
     }
 
     private func showAccountCard() {
-        guard let profile = account.profile, let presenter else { return }
-        let card = AccountCardViewController(profile: profile, avatar: chip.avatarImage)
-        card.modalPresentationStyle = .popover
-        card.popoverPresentationController?.sourceView = chip
-        card.popoverPresentationController?.sourceRect = chip.bounds
-        card.popoverPresentationController?.permittedArrowDirections = [.down, .up]
-        presenter.present(card, animated: true)
+        guard let presenter else { return }
+        let switcher = AccountSwitcherViewController()
+        switcher.onSelect = { [weak self] platform in
+            guard let self else { return }
+            let store = PlatformAccountStore.shared
+            if store.isLoggedIn(platform) {
+                store.moveToFront(platform)
+                ToastCenter.shared.show(String(localized: "已切换到\(platform.displayName)，推荐跟随该账号"))
+            } else if platform == .netease {
+                AppRouter.shared.openLogin()
+            } else {
+                let login = PlatformLoginViewController(platform: platform)
+                let nav = UINavigationController(rootViewController: login)
+                nav.modalPresentationStyle = .pageSheet
+                presenter.present(nav, animated: true)
+            }
+            _ = self
+        }
+        switcher.modalPresentationStyle = .popover
+        switcher.popoverPresentationController?.sourceView = chip
+        switcher.popoverPresentationController?.sourceRect = chip.bounds
+        switcher.popoverPresentationController?.permittedArrowDirections = [.down, .up]
+        presenter.present(switcher, animated: true)
     }
 }
 
@@ -521,11 +540,12 @@ private final class AccountChipButton: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ profile: UserProfile) {
-        nameLabel.text = profile.nickname
-        vipLabel.isHidden = profile.vipType <= 0
-        avatar.setURL(profile.avatarUrl?.resizedImageURL(96))
-        accessibilityLabel = profile.nickname
+    func show(_ profile: PlatformHeaderProfile) {
+        nameLabel.text = profile.nickname ?? profile.platform.displayName
+        vipLabel.text = profile.isVIP ? String(localized: "会员") : profile.platform.displayName
+        vipLabel.isHidden = false
+        avatar.setURL(profile.avatarURL?.absoluteString.resizedImageURL(96))
+        accessibilityLabel = nameLabel.text
     }
 
     override var isHighlighted: Bool {

@@ -29,6 +29,11 @@ enum RunLogCategory: String, CaseIterable, Sendable {
     case source = "音源"
     case plugin = "插件"
     case network = "网络"
+    case download = "下载"
+    case storage = "存储"
+    case settings = "设置"
+    case sync = "同步"
+    case account = "账号"
     case exception = "异常"
 }
 

@@ -1189,6 +1189,9 @@ final class PlayerService: ObservableObject {
         enginePaused = false
 
         scrobbleIfNeeded(completed: false)
+        #if os(iOS)
+        if currentTrack != nil { ListeningStatsStore.finishLast(actualSeconds: progress) }
+        #endif
         currentTrack = track
         #if os(iOS)
         ListeningStatsStore.record(track, duration: track.duration)
@@ -1270,7 +1273,8 @@ final class PlayerService: ObservableObject {
             let resolution = await UnblockService.resolve(
                 track,
                 providers: AudioSourceLineup.current(),
-                excluding: []
+                excluding: [],
+                quality: SettingsManager.shared.audioQuality
             )
             if let unblocked = resolution.source {
                 url = unblocked.url

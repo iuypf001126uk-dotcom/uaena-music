@@ -66,6 +66,119 @@ module.exports.activate = function (coda) {
   // ---------------------------------------------------------------------------
   // Mapping (mirrors BodianMusicAPI.song / playlist / album / artist)
 
+  const TIER_ORDER = ['standard', 'exhigh', 'lossless', 'hires', 'jyeffect', 'sky', 'jymaster'];
+  const TIER_NAMES = {
+    standard: '标准', higher: '较高', exhigh: '极高', lossless: '无损', hires: 'Hi-Res',
+    jyeffect: '高清臻音（臻品音质）', sky: '全景声（臻品全景声）', jymaster: '母带（臻品母带）',
+  };
+  const ENCRYPTED_TIERS = ['jyeffect', 'sky', 'jymaster'];
+  const audioMetaCache = new Map();
+
+  function parseSizeBytes(value) {
+    if (typeof value === 'number' && isFinite(value) && value > 0) return Math.round(value);
+    const text = str(value).trim();
+    const m = /^(\d+(?:\.\d+)?)\s*(b|kb|mb|gb)?$/i.exec(text);
+    if (!m) return 0;
+    const n = parseFloat(m[1]);
+    if (!isFinite(n) || n <= 0) return 0;
+    const unit = (m[2] || 'b').toLowerCase();
+    const scale = unit === 'gb' ? 1024 * 1024 * 1024 : unit === 'mb' ? 1024 * 1024 : unit === 'kb' ? 1024 : 1;
+    return Math.round(n * scale);
+  }
+
+  /** Maps Bodian's `audios` list into per-tier byte counts for playable formats. */
+  function audioSizesFromList(audios) {
+    if (!Array.isArray(audios) || !audios.length) return null;
+    const sizes = {};
+    for (const row of audios) {
+      if (!row || typeof row !== 'object') continue;
+      const fmt = str(row.format).toLowerCase();
+      const br = int(row.bitrate) || 0;
+      let tier = null;
+      if (fmt === 'mp3' && br === 128) tier = 'standard';
+      else if (fmt === 'mp3' && br === 320) tier = 'exhigh';
+      else if (fmt === 'flac' && br === 2000) tier = 'lossless';
+      else if (fmt === 'flac' && br === 4000) tier = 'hires';
+      else if (fmt === 'mflac' && br === 20201) tier = 'jyeffect';
+      else if (fmt === 'mflac' && br === 20501) tier = 'sky';
+      else if (fmt === 'mflac' && br === 20900) tier = 'jymaster';
+      if (!tier) continue;
+      const bytes = parseSizeBytes(row.size);
+      if (!(tier in sizes) || bytes > sizes[tier]) sizes[tier] = bytes;
+    }
+    return Object.keys(sizes).length ? sizes : null;
+  }
+
+  function unifiedTitle(tier, reportedBitrate, byteCount, durationSeconds) {
+    const name = TIER_NAMES[tier] || tier;
+    let bitrate = typeof reportedBitrate === 'number' && isFinite(reportedBitrate) && reportedBitrate > 0 ? reportedBitrate : null;
+    let estimated = false;
+    if (bitrate == null && byteCount > 0 && durationSeconds > 0) {
+      bitrate = (byteCount * 8) / durationSeconds;
+      estimated = true;
+    }
+    if (!bitrate || !isFinite(bitrate)) return { title: name, bitrate: null };
+    let text = (bitrate / 1000).toFixed(1);
+    if (/\.0$/.test(text)) text = text.slice(0, -2);
+    return { title: name + ' · ' + (estimated ? '约' : '') + text + ' kbps', bitrate: Math.round(bitrate) };
+  }
+
+  function nominalBitrate(tier) {
+    if (tier === 'standard') return 128000;
+    if (tier === 'exhigh') return 320000;
+    return null;
+  }
+
+  function readAudioSizes(item) {
+    const data = item && item.data;
+    const raw = data && typeof data === 'object' ? data.audioSizes : null;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out = {};
+    for (const tier of TIER_ORDER) {
+      if (raw[tier] !== undefined) {
+        const bytes = parseSizeBytes(raw[tier]);
+        out[tier] = bytes;
+      }
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  function songSearchKeyword(item) {
+    const title = str(item && (item.title || item.name)).trim();
+    if (!title) return '';
+    let artist = '';
+    if (typeof item.artists === 'string') artist = item.artists.split('/')[0].trim();
+    else if (Array.isArray(item.artists) && item.artists.length) {
+      const first = item.artists[0];
+      artist = str(typeof first === 'string' ? first : first && first.name).trim();
+    }
+    return artist ? title + ' ' + artist : title;
+  }
+
+  async function resolveAudioMeta(item, ref) {
+    const durationMs = Math.max(0, int(item && item.durationMs) || 0);
+    const embedded = readAudioSizes(item);
+    if (embedded) return { sizes: embedded, durationMs: durationMs };
+    const cached = audioMetaCache.get(ref.musicID);
+    if (cached) return { sizes: cached.sizes, durationMs: durationMs || cached.durationMs };
+    const keyword = songSearchKeyword(item);
+    if (!keyword) return { sizes: null, durationMs: durationMs };
+    try {
+      const result = await searchPage('search/music/list', keyword, 10, 0, [['correct', '1']]);
+      const match = result.rows.find((row) => idString(row && row.id) === ref.musicID);
+      if (match) {
+        const sizes = audioSizesFromList(match.audios);
+        const dur = Math.max(0, int(match.duration) || 0) * 1000;
+        if (sizes) {
+          if (audioMetaCache.size >= 200) audioMetaCache.clear();
+          audioMetaCache.set(ref.musicID, { sizes: sizes, durationMs: dur });
+          return { sizes: sizes, durationMs: durationMs || dur };
+        }
+      }
+    } catch (_) { /* best-effort metadata lookup for legacy saved tracks */ }
+    return { sizes: null, durationMs: durationMs };
+  }
+
   function credits(item) {
     const rows = Array.isArray(item.artists) ? item.artists : [{ id: item.artistId, name: item.artist }];
     const list = [];
@@ -97,6 +210,8 @@ module.exports.activate = function (coda) {
     const coverUrl = cover(item.albumPic);
     if (coverUrl) out.coverUrl = coverUrl;
     if (freeSign) out.data.freeSign = freeSign;
+    const audioSizes = audioSizesFromList(item.audios);
+    if (audioSizes) out.data.audioSizes = audioSizes;
     return out;
   }
   const songs = (rows) => (Array.isArray(rows) ? rows.map(song).filter(Boolean) : []);
@@ -116,6 +231,13 @@ module.exports.activate = function (coda) {
     if (coverUrl) out.coverUrl = coverUrl;
     const owner = ownerID || idString(item.creatorId);
     if (owner) out.ownerId = owner;
+    const creatorName = str(item.creatorName).trim();
+    if (creatorName) out.creatorName = creatorName;
+    const creatorAvatar = cover(item.creatorIcon);
+    if (creatorAvatar) out.creatorAvatarUrl = creatorAvatar;
+    if (int(item.playNum) > 0) out.playCount = int(item.playNum);
+    const description = str(item.description).trim();
+    if (description) out.description = description;
     return out;
   }
 
@@ -523,7 +645,9 @@ module.exports.activate = function (coda) {
         async searchPlaylists(keyword, limit, offset) {
           const result = await searchPage('search/playlist/list', keyword, limit, offset);
           const items = result.rows.map((row) => {
-            const item = Object.assign({}, row, { musicCount: row.musicnum, creatorId: row.creator_id });
+            const item = Object.assign({}, row, {
+              musicCount: row.musicnum, creatorId: row.creator_id, creatorName: row.creator_name, playNum: row.playnum,
+            });
             return playlist(item, int(row.source) != null ? int(row.source) : 4);
           }).filter(Boolean);
           return { items: items, total: result.total };
@@ -545,7 +669,7 @@ module.exports.activate = function (coda) {
       },
 
       'playback.audio@1': {
-        qualities: ['standard', 'exhigh', 'lossless', 'hires', 'jyeffect', 'sky', 'jymaster'],
+        qualities: TIER_ORDER.slice(),
         async getAudioSource(item, quality) {
           const ref = songRef(item);
           const right = (await call('/api/play/music/v2/checkRight', {
@@ -557,10 +681,7 @@ module.exports.activate = function (coda) {
             throw loggedIn() ? fail('no-stream', '波点音乐暂无此歌曲的播放权限')
               : fail('auth-required', '波点音乐登录已失效，请使用波点音乐 App 重新扫码');
           }
-          const TIER_NAMES = {
-            standard: '标准', higher: '较高', exhigh: '极高', lossless: '无损', hires: 'Hi-Res',
-            jyeffect: '高清臻音（臻品音质）', sky: '全景声（臻品全景声）', jymaster: '母带（臻品母带）',
-          };
+          const embeddedSizes = readAudioSizes(item) || (audioMetaCache.get(ref.musicID) && audioMetaCache.get(ref.musicID).sizes) || null;
           const ladder = [];
           const push = (fmt, br, enc) => {
             if (enc && !loggedIn()) return;
@@ -621,19 +742,57 @@ module.exports.activate = function (coda) {
             else if (format === 'flac' || isMflac) served = 'lossless';
             else if (bitrate >= 320) served = 'exhigh';
             else served = 'standard';
+            const durationMs = (int(audio.duration) || 0) * 1000 || Math.max(0, int(item && item.durationMs) || 0);
+            const byteCount = (embeddedSizes && embeddedSizes[served]) || parseSizeBytes(audio.size) || 0;
+            // Bodian uses tier codes (2000/4000/20201/20501/20900) instead of real kbps for lossless/mflac.
+            const reportedBps = bitrate > 0 && bitrate <= 1000 ? bitrate * 1000 : nominalBitrate(served);
+            const labelled = unifiedTitle(served, reportedBps, byteCount, durationMs / 1000);
             const out = {
               url: address,
               format: isMflac ? 'flac' : format,
               quality: served,
-              title: TIER_NAMES[served] || served,
-              durationMs: (int(audio.duration) || 0) * 1000,
+              title: labelled.title,
+              durationMs: durationMs,
             };
-            if (bitrate > 0 && bitrate <= 10000) out.bitrate = bitrate * 1000;
+            if (labelled.bitrate) out.bitrate = labelled.bitrate;
+            if (byteCount > 0) out.size = byteCount;
             if (isMflac) out.encryption = { scheme: 'qmc', key: ekey };
             return out;
           }
           if (lastError) throw lastError;
           throw fail('no-stream', '波点音乐暂无此歌曲的可播放音频');
+        },
+        async qualityOptions(item) {
+          const ref = songRef(item);
+          const rightPromise = call('/api/play/music/v2/checkRight', {
+            params: [['musicId', ref.musicID], ['freeSign', ref.freeSign]], signed: true,
+          }).then((res) => ({ status: int(res.data && res.data.status), error: null }),
+            (error) => ({ status: null, error: error }));
+          const [right, meta] = await Promise.all([rightPromise, resolveAudioMeta(item, ref)]);
+          let globalRestriction = null;
+          if (right.error && right.error.code === 'auth-required') {
+            globalRestriction = '波点音乐登录已失效，请使用波点音乐 App 重新扫码';
+          } else if (right.status === 3) {
+            globalRestriction = '当前波点账号仅可试听此歌曲';
+          } else if (!right.error && (right.status === 7 || right.status == null)) {
+            globalRestriction = loggedIn() ? '波点音乐暂无此歌曲的播放权限' : '波点音乐未登录，请扫码登录';
+          }
+          const sizes = meta.sizes;
+          const durationSec = meta.durationMs / 1000;
+          const tiers = sizes
+            ? TIER_ORDER.filter((tier) => tier in sizes)
+            : (loggedIn() ? TIER_ORDER : ['standard', 'exhigh', 'lossless', 'hires']);
+          return tiers.map((tier) => {
+            const bytes = sizes ? sizes[tier] : 0;
+            const labelled = unifiedTitle(tier, nominalBitrate(tier), bytes, durationSec);
+            const option = { quality: tier, title: labelled.title };
+            if (globalRestriction) {
+              option.restriction = globalRestriction;
+            } else if (!loggedIn() && ENCRYPTED_TIERS.indexOf(tier) >= 0) {
+              option.restriction = '登录后可播放此音质';
+            }
+            return option;
+          });
         },
       },
 
@@ -779,7 +938,13 @@ module.exports.activate = function (coda) {
           ]);
           const meta = info && info.artistInfo;
           const mapped = (meta && artist(meta)) || { id: id, name: str(item.name) };
-          if (meta) mapped.description = str(meta.desc);
+          if (meta) {
+            mapped.description = str(meta.desc);
+            const alias = str(meta.aliasName).trim();
+            if (alias) mapped.aliases = [alias];
+            if (int(meta.musicCnt) > 0) mapped.songCount = int(meta.musicCnt);
+            if (int(meta.albumCnt) > 0) mapped.albumCount = int(meta.albumCnt);
+          }
           return { artist: mapped, songs: songs(list.resultList) };
         },
         async getArtistAlbums(item, limit, offset) {

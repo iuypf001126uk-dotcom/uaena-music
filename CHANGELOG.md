@@ -7,6 +7,45 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## 0.5.25 - 2026-12-13
+
+### Added
+
+- **Now playing after Coda**: fluid artwork-tinted background (drifting glows + breathing blurred cover, frozen on pause), artwork swipe to skip, and a glass 封面/歌词/评论/列表 panel switch.
+- **Listening report**: week/month/year/all periods, trend, time-of-day, streak, actual listened seconds, and a locally rendered share card.
+- **AMLL TTML lyrics**: human-timed word lyrics fetched at runtime as a fallback source, including background-vocal lines.
+- **Cover Flow**: playlist covers with reflection, snap scrolling and tap-to-open from the library.
+- **Plugin permission confirmation**: enabling a platform plugin first shows its permissions and host allowlist; capability versions are negotiated and unsupported ones degrade honestly.
+- **Actual-quality probe**: source preference probes file headers (8 KB range) and flags mislabeled quality with format/bitrate/size/response time.
+
+### Improved
+
+- **Playback resolver**: local-first, concurrent sources, play at expected quality, resume-position source switching and best-offer memory.
+- **Explore follows the current account platform** with that platform's own recommendations; library and iPad sidebar account areas follow the current platform too.
+- **Search aggregation**: stricter same-recording identity (version tags, duration) and representative source follows the user's platform order.
+- **Run log** starts at launch with download/storage/settings/sync/account categories; downloaded songs can be filtered in place.
+- **Five platform plugins updated to 1.0.1** after SHA-256 and diff audit (no new hosts, permissions or signer use).
+
+---
+
+### 新增
+
+- **播放界面按 Coda**：封面取色流动背景（光晕漂移+模糊封面呼吸，暂停冻结）、封面左右滑切歌、封面/歌词/评论/列表玻璃分段切换。
+- **听歌报告**：本周/本月/本年/全部、趋势、时段、连续天数、实际收听秒数与本地渲染分享卡。
+- **AMLL TTML 歌词**：人工逐字歌词运行时直取作回退源，含和声行。
+- **Cover Flow 封面流**：音乐库入口，倒影、吸附滚动、点中心打开歌单。
+- **插件权限确认**：启用平台插件前展示权限与 hosts 白名单，能力版本协商，不支持的能力明示降级。
+- **实际音质探针**：音源优选只探 8KB 文件头，标称不符明确标出，逐项列格式/码率/大小/响应时间。
+
+### 改进
+
+- **播放 resolver 统一**：本地优先、多源并发、达期望音质即播、当前位置换源、最佳报价记忆。
+- **探索跟随当前账号平台**用本平台推荐；音乐库与 iPad 侧边栏账号区同步跟随。
+- **搜索聚合**：同曲判定加版本标记与时长，代表来源服从用户平台顺序。
+- **运行日志**启动即记录并新增下载/存储/设置/同步/账号分类；已下载可页内搜索过滤。
+- **五平台插件更新到 1.0.1**：SHA-256 与差异审计通过，无新增域名、权限或签名调用。
+
+
 ## 0.5.7 - 2026-12-11
 
 ### Fixed
