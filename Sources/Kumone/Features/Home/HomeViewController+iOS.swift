@@ -11,7 +11,7 @@ import UIKit
 final class HomeViewController: UIViewController, UICollectionViewDelegate {
     private enum Section: Hashable { case features, modes, playlists, radar, toplists, albums, artists, platformShelf(Int) }
 
-    /// 听歌模式彩色网格（参考 Coda/HAoMusic 推荐页格局）。
+    /// 听歌模式入口：单色玻璃胶囊横滑行（2026-12-12 用户嫌彩色大色块太丑）。
     enum Mode: Hashable, CaseIterable {
         case shazam, stats, daily, fm, heartbeat, toplists, recents, collections
         var title: String {
@@ -29,25 +29,13 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         var symbol: String {
             switch self {
             case .shazam: return "waveform.badge.magnifyingglass"
-            case .stats: return "chart.bar.fill"
+            case .stats: return "chart.bar"
             case .daily: return "calendar"
-            case .fm: return "wave.3.right.circle.fill"
-            case .heartbeat: return "heart.circle.fill"
-            case .toplists: return "chart.bar.fill"
+            case .fm: return "wave.3.right"
+            case .heartbeat: return "heart"
+            case .toplists: return "chart.bar"
             case .recents: return "clock.arrow.circlepath"
-            case .collections: return "star.circle.fill"
-            }
-        }
-        var colors: (UIColor, UIColor) {
-            switch self {
-            case .shazam: return (UIColor(red: 0.15, green: 0.65, blue: 0.95, alpha: 1), UIColor(red: 0.35, green: 0.85, blue: 1.00, alpha: 1))
-            case .stats: return (UIColor(red: 0.55, green: 0.35, blue: 0.95, alpha: 1), UIColor(red: 0.80, green: 0.55, blue: 1.00, alpha: 1))
-            case .daily: return (UIColor(red: 0.92, green: 0.30, blue: 0.35, alpha: 1), UIColor(red: 0.98, green: 0.55, blue: 0.40, alpha: 1))
-            case .fm: return (UIColor(red: 0.45, green: 0.35, blue: 0.95, alpha: 1), UIColor(red: 0.65, green: 0.45, blue: 1.00, alpha: 1))
-            case .heartbeat: return (UIColor(red: 0.95, green: 0.35, blue: 0.60, alpha: 1), UIColor(red: 1.00, green: 0.60, blue: 0.75, alpha: 1))
-            case .toplists: return (UIColor(red: 0.98, green: 0.60, blue: 0.20, alpha: 1), UIColor(red: 1.00, green: 0.78, blue: 0.35, alpha: 1))
-            case .recents: return (UIColor(red: 0.25, green: 0.60, blue: 0.98, alpha: 1), UIColor(red: 0.45, green: 0.80, blue: 1.00, alpha: 1))
-            case .collections: return (UIColor(red: 0.20, green: 0.78, blue: 0.55, alpha: 1), UIColor(red: 0.45, green: 0.92, blue: 0.70, alpha: 1))
+            case .collections: return "star"
             }
         }
     }
@@ -158,21 +146,9 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
                 shelf = BrowseLayout.shelf(itemWidth: FeatureCardModel.size.width, height: FeatureCardModel.size.height,
                                            hasHeader: true)
             case .modes:
-                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                    widthDimension: .fractionalWidth(0.5), heightDimension: .fractionalHeight(1)))
-                item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
-                let group = NSCollectionLayoutGroup.horizontal(
-                    layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
-                                                       heightDimension: .absolute(68)),
-                    subitems: [item])
-                let grid = NSCollectionLayoutSection(group: group)
-                grid.interGroupSpacing = 12
-                grid.contentInsets = NSDirectionalEdgeInsets(
-                    top: Theme.Layout.sectionHeaderSpacing, leading: Theme.Layout.contentInset - 6,
-                    bottom: 0, trailing: Theme.Layout.contentInset - 6)
-                grid.boundarySupplementaryItems = [BrowseLayout.header()]
-                shelf = grid
-                shelf.contentInsets.top += 8
+                // 小尺寸玻璃胶囊横滑行：无分区标题、不占屏，封面货架做主角。
+                shelf = BrowseLayout.shelf(itemWidth: 118, height: 44, spacing: 10,
+                                           inset: 20, verticalPadding: 2, hasHeader: false)
             case .radar, .toplists:
                 shelf = BrowseLayout.shelf(itemWidth: Theme.Layout.cardSize,
                                            height: CoverCardView.rowHeight(for: covers)
@@ -338,16 +314,17 @@ final class HomeViewController: UIViewController, UICollectionViewDelegate {
         // 顶部专属推荐大标题与每日30首大渐变卡整块去掉，直接以
         // 歌曲货架排布；平台切换走点头像，第一位启用账号决定推荐。
         // 2026-12-12 首页重做（QQ/Spotify/Apple Music 融合，只借布局）：
-        // 快捷入口宫格 → 歌单大卡货架 → 歌曲货架(4首) → 雷达/榜单
+        // 歌单大卡货架 → 玻璃胶囊入口行 → 歌曲货架(4首) → 雷达/榜单
         // 横滑 → 新歌货架(4首) → 新碟/歌手 → 其余歌曲分区。歌曲不再
         // 全屏堆叠，封面货架与玻璃歌曲行混排有呼吸感。
         let settings = SettingsManager.shared
-        add(.modes, Mode.allCases.filter {
-            ($0 != .shazam || settings.showHomeShazam) && ($0 != .stats || settings.showHomeStats)
-        }.map(Item.mode))
+        // 歌单封面大卡横滑做首页主角，功能入口缩成一行玻璃胶囊跟在后面。
         add(.playlists, model.recommendPlaylists.prefix(8).map {
             .cover(.playlist($0, subtitle: $0.copywriter, titleLines: lines, idPrefix: "home-rec"))
         })
+        add(.modes, Mode.allCases.filter {
+            ($0 != .shazam || settings.showHomeShazam) && ($0 != .stats || settings.showHomeStats)
+        }.map(Item.mode))
         func songShelf(_ index: Int) {
             guard let shelf = model.platformShelves[safe: index] else { return }
             add(.platformShelf(index), shelf.songs.prefix(4).map(Item.platformSong))
@@ -459,36 +436,46 @@ private final class HomeSkeletonView: UIView {
     }
 }
 
-/// 听歌模式彩色玻璃瓷砖：半透明彩色渐变 + 白色高光描边，透出背景。
+/// 听歌模式入口胶囊：高透明玻璃（超薄模糊+白雾+高光描边），
+/// 单色图标加文字，无彩色填充——克制高级，不抢封面货架。
 private final class ModeTileCell: UICollectionViewCell {
     static let reuseIdentifier = "ModeTileCell"
-    private let gradient = CAGradientLayer()
     private let icon = UIImageView()
     private let label = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.layer.cornerRadius = 18
+        contentView.layer.cornerRadius = 22
         contentView.layer.cornerCurve = .continuous
         contentView.clipsToBounds = true
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor
-        gradient.startPoint = CGPoint(x: 0, y: 0)
-        gradient.endPoint = CGPoint(x: 1, y: 1)
-        contentView.layer.addSublayer(gradient)
-        icon.tintColor = .white
+        contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        contentView.backgroundColor = UIColor.white.withAlphaComponent(0.10)
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(blur)
+        NSLayoutConstraint.activate([
+            blur.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            blur.topAnchor.constraint(equalTo: contentView.topAnchor),
+            blur.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        icon.tintColor = .label
         icon.contentMode = .center
-        label.font = .systemFont(ofSize: 16, weight: .bold)
-        label.textColor = .white
+        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.textColor = .label
+        label.lineBreakMode = .byTruncatingTail
         let stack = UIStackView(arrangedSubviews: [icon, label])
         stack.axis = .horizontal
-        stack.spacing = 10
+        stack.spacing = 7
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            stack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -12),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -498,21 +485,10 @@ private final class ModeTileCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(mode: HomeViewController.Mode) {
-        // Translucent colour so the backdrop shows through the glass tile.
-        gradient.colors = [mode.colors.0.withAlphaComponent(0.72).cgColor,
-                           mode.colors.1.withAlphaComponent(0.72).cgColor]
         icon.image = UIImage(systemName: mode.symbol,
-                             withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold))
+                             withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium))
         label.text = mode.title
         accessibilityLabel = mode.title
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.frame = contentView.bounds
-        CATransaction.commit()
     }
 }
 
