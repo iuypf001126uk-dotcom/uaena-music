@@ -92,9 +92,13 @@ enum UnblockService {
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
                          forHTTPHeaderField: "User-Agent")
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            // 流式早停：只读响应头+首块即取消，服务器忽略 Range 返回
+            // 200 时也不会把整首无损下进内存。
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            var iterator = bytes.makeAsyncIterator()
+            let firstByte = try await iterator.next()
             guard let http = response as? HTTPURLResponse,
-                  http.statusCode == 200 || http.statusCode == 206, !data.isEmpty else {
+                  http.statusCode == 200 || http.statusCode == 206, firstByte != nil else {
                 log.error("verify failed status=\((response as? HTTPURLResponse)?.statusCode ?? -1) host=\(url.host ?? "?")")
                 return false
             }

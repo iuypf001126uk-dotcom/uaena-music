@@ -552,7 +552,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
         #if DEBUG
         if let frozen = NowPlayingDebugHooks.frozenTime { return frozen }
         #endif
-        return PlayerService.shared.livePlaybackTime
+        return PlayerService.shared.livePlaybackTime + SettingsManager.shared.lyricsOffsetSeconds // 逐字与行切换同一偏移口径
     }
 
     private func updateWipe() {

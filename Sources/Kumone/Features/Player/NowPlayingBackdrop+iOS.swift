@@ -256,12 +256,26 @@ final class NowPlayingKaraokeBackdropView: UIView {
         }
     }
 
+    private static let blurCache: NSCache<NSNumber, CGImageBox> = {
+        let cache = NSCache<NSNumber, CGImageBox>()
+        cache.countLimit = 8
+        return cache
+    }()
+    private static let blurContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    final class CGImageBox { let image: CGImage; init(_ image: CGImage) { self.image = image } }
+
     nonisolated static func blur(_ image: CGImage) -> CGImage? {
+        // 普通/卡拉 OK 背景共用同一模糊结果，避免切歌重复计算。
+        let key = NSNumber(value: Int(bitPattern: Unmanaged.passUnretained(image).toOpaque()))
+        if let cached = blurCache.object(forKey: key) { return cached.image }
         let input = CIImage(cgImage: image)
         let scale = 160 / max(input.extent.width, 1)
         let small = input.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let blurred = small.clampedToExtent().applyingGaussianBlur(sigma: 7).cropped(to: small.extent)
-        return CIContext(options: [.useSoftwareRenderer: false]).createCGImage(blurred, from: small.extent)
+        let result = blurContext.createCGImage(blurred, from: small.extent)
+        if let result { blurCache.setObject(CGImageBox(result), forKey: key) }
+        return result
     }
 
     override func layoutSubviews() {
